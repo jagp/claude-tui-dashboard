@@ -205,7 +205,8 @@ function needle(rampId, scope) {
 
 /* A stop's field is itself a template over the same readings. It may not
    point at another ramp (no ramps in its scope), so references can't loop.
-   `say` (a word list) is not expanded yet: as a single value it drops. */
+   `say` is a word list, not a string: tooltipWords expands "{@id.say}";
+   anywhere else it drops. */
 function needleField(rampId, field, scope) {
   const stop = needle(rampId, scope);
   if (!stop || typeof stop[field] !== "string") return undefined;
@@ -304,6 +305,17 @@ function tooltipWords(tooltip, scope) {
   const words = typeof tooltip === "string" ? tooltip.split("+").filter(Boolean) : (Array.isArray(tooltip) ? tooltip : []);
   const out = [];
   for (const word of words) {
+    /* "{@ramp.say}" as a whole word: the needle's own word list, expanded
+       like a nested group (all of it or none of it); its words see the
+       readings but no ramps, as needleField's do. No say -> nothing. */
+    const say = typeof word === "string" && /^\{@([\w-]+)\.say\}$/.exec(word);
+    if (say) {
+      const stop = needle(say[1], scope);
+      if (!stop || !Array.isArray(stop.say)) continue;
+      const group = tooltipWords(stop.say, Object.assign({}, scope, { ramps: {}, needles: {} }));
+      if (group.length === stop.say.length) out.push(...group);
+      continue;
+    }
     if (Array.isArray(word)) {
       const group = tooltipWords(word, scope);
       if (group.length === word.length) out.push(...group);   /* every word of the group survived */
