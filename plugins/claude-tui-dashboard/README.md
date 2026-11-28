@@ -7,13 +7,20 @@ vital signs read off self-ordering glyphs and threshold colors — no legend
 needed.
 
 ```
-🏆● ▅ 42% ⚠   ⌛ 77% [15:20] | 📅 39% [8/5 19:20] | 🔋 4.2%/h empty ~18:40 | Σ 96310 | ~$3.42 | 💸 $2.28/h | ⏱ 1h30m | 🔥 4:12   my-session +120-30 NORMAL 💭 ⚡ 🎨 explanatory 👤 🐉 14:32:07
-⑂ f/my-feature ↑2 ●3 ✚1 …1   🔗 PR #12   🚦 2/3   [📒] [📜] [🌳]
+🏆● ▅ 42%  ⚠           ⌛ 77% [15:20]  │ 📅 39% [8/5 19:20]    🔋 4.2%/h empty ~18:40   Σ 96310     ~$3.42
+💸 $2.28/h ⏱ 1h30m   🔥 4:12  my-session            +120-30      NORMAL  💭 ⚡ 🎨 explanatory  👤 🐉 14:32:07
+⑂ f/my-feature                   ●3 ✚1 …1                                      🔗 PR #12     🚦 2/3
+🌐 you/my-repo                   🐛 issues 📁 cwd [📒] [📜] [🌳]
 ```
+
+Every row is a **manifest** (`statusline/dashboard.default.json`, or your own
+`~/.claude/dashboard.json`): widgets with fixed widths, so nothing shifts
+from render to render. A widget waiting for data shows a dim spinning ◐; one
+with nothing to say stays blank at its width. See [The manifest](#the-manifest).
 
 ## What each piece means
 
-**Line 1 — vitals** (green/yellow/red = each meter's own thresholds)
+**Rows 1–2 — vitals** (green/yellow/red = each meter's own thresholds)
 
 | Piece | Meaning |
 |-------|---------|
@@ -22,7 +29,7 @@ needed.
 | ▁▃▅▇█ `42%` | Context-window fill. Colored by the honest **autocompact-aware usable %** (window − 33k reserve — hover for the math), so it warns *before* autocompact looms |
 | ⚠ | 1M-context / usage-credit trap: a `[1m]` model or >200k session burns credits fast |
 | ⌛ `77% [15:20]` | 5-hour rate-limit window: **remaining** % (colored) and the reset time |
-| 📅 `39% [8/5 19:20]` | 7-day window, same format (any future window renders generically) |
+| 📅 `39% [8/5 19:20]` | 7-day window, same format (`usage n/a` when the payload reports no windows) |
 | 🔋/🪫 `4.2%/h empty ~18:40` | Burn rate + depletion ETA, projected from render-to-render history. 🪫 red = you run dry **before** the reset |
 | Σ `96310` | Exact session token count — raw digits, never abbreviated (hover: per-stream breakdown + cache hit rate) |
 | ~$`3.42` | Estimated session cost (hover: wall vs API time) |
@@ -31,23 +38,43 @@ needed.
 | 🔥 `4:12` / 🧊 | Prompt-cache warmth: countdown to TTL expiry, sensed from the transcript tail; 🧊 = cold, next message re-pays the cache write |
 | `my-session` | Session chip, hue hashed from the session id (stable across panes); click copies the id |
 | `+120-30` | Lines added/removed this session (hidden at zero) |
-| `NORMAL` 💭 ⚡ 🤖 🎨 📂+n | Mode chips, smart-hidden when absent: vim mode (INSERT green / VISUAL magenta), thinking, fast mode, agent, output style, added workspace dirs |
+| `NORMAL` 💭 ⚡ 🤖 🎨 📂+n | Mode chips, blank when off: vim mode (INSERT green / VISUAL magenta), thinking, fast mode, agent, output style, added workspace dirs |
 | 👤 | Account chip — hover shows which account this terminal burns quota on |
 | 🥚🐣🐥🦕🐉 | Session buddy: grows with lines + minutes + tokens; hover shows its level, kaomoji mood (reads real context/quota pressure), and vitals. `CLAUDE_TUI_DASHBOARD_NO_PET=1` hides it |
 | `14:32:07` | Staleness clock: when this render happened; turns yellow with a `*` when the payload has been frozen >2.5 min (long turn) |
 
-**Line 2 — navigation (every item is an OSC 8 hyperlink; Ctrl/Alt+click)**
+**Rows 3–4 — navigation (every item is an OSC 8 hyperlink; Ctrl/Alt+click)**
 
 | Link | Opens |
 |------|-------|
-| ⑂ `f/branch-name` | The branch/worktree folder in your file manager (branch names compact to `f/first-three-words`) |
+| ⑂ `f/branch-name` / 📂 `folder` | The branch/worktree folder in your file manager (branch names compact to `f/first-three-words`; 📂 and the folder name when there is no branch) |
+| 📂 `worktree-name` | The worktree, when it is named differently from its branch |
 | ↑2 ↓1 ●3 ✚1 …1 ✖1 ⚑2 | Git intel: ahead/behind, staged, modified, untracked, conflicts, stash — plus a red `MERGE`/`REBASE`/`CHERRY-PICK`/`BISECT` flag when an operation is in progress; a lone green ✔ = clean |
 | 🔗 `PR #12` | The pull request on GitHub, colored by review state (green approved · red changes requested · yellow pending · dim draft); hidden along with 🚦 once `gh` reports it merged or closed |
 | 🚦 `2/3` | CI check rollup (via `gh`, refreshed in a detached child — renders never block); click opens the checks page |
-| 🌐 / 🐛 / 📁 | Fallback links (repo, issues, cwd) so line 2 always has at least two |
+| 🌐 / 🐛 / 📁 | The repo and its issues on GitHub (when the payload names a repo), and the current folder |
 | [📒] | The Claude Code logs folder for this session |
 | [📜] | The session transcript file |
 | [🌳] | The base branch on GitHub (or the trunk folder locally) |
+
+## The manifest
+
+The bar is `~/.claude/dashboard.json` when that file is a valid `version: 2`
+manifest, else the shipped `dashboard.default.json`. (A missing file, bad
+JSON, or an old `version: 1` export all fall back to the default, silently.)
+The webapp in `webapp/` edits and exports the same format; the full rules are
+in `docs/superpowers/specs/2026-11-22-widget-engine-lean.md`.
+
+- **`rows`**: in order, each with a default `separator` (`space` or `pipe`)
+  and a `budget` (its width in cells, which the webapp enforces).
+- **`widgets`**: each has an `id`, a `row`, a `slot` (sort order), a
+  `width` in cells, the `sensors` it reads, and a `label` template such as
+  `"Σ {total}"`, plus optional `tooltip`, `action`, `color`, `dress`
+  (`plain` · `link` · `button`), `ramps` (thresholds → glyphs and colors)
+  and `hideAbsent` (blank instead of the ◐ placeholder while it has no data).
+- A widget always takes exactly its `width`: short text is padded, long text
+  ends in `…`. The engine never reflows a row, even when the terminal is
+  narrower than it.
 
 ## Hover tooltips
 
@@ -99,14 +126,16 @@ The install skill:
 2. On Windows, registers `claudectl://` (HKCU, no admin) and adds a
    **Settings > Apps** entry ("Claude Control Protocol (claudectl)") so the
    OS-standard uninstall flow works too
-3. Deploys `statusline.js` and `statusline-contract.js` to `~/.claude/` and points
-   `settings.json > statusLine` at it
+3. Deploys `statusline.js`, `statusline-contract.js` and `dashboard.default.json`
+   to `~/.claude/` and points `settings.json > statusLine` at it (your own
+   `~/.claude/dashboard.json` is never touched)
 4. Verifies by piping a sample payload through the deployed script
 
 ### Manual install
 
-Copy `statusline/statusline.js` and `statusline/statusline-contract.js` into
-`~/.claude/` (the first loads the second from its own folder), then add to
+Copy `statusline/statusline.js`, `statusline/statusline-contract.js` and
+`statusline/dashboard.default.json` into `~/.claude/` (the first loads the
+other two from its own folder), then add to
 `~/.claude/settings.json`:
 
 ```json
@@ -159,6 +188,7 @@ sequences; text-glyph ramps are the width-safe choice).
 ```
 statusline/statusline.js           the statusline (deployed to ~/.claude)
 statusline/statusline-contract.js  widget-engine rules, shared with the webapp (deployed beside it)
+statusline/dashboard.default.json  the shipped bar: a v2 manifest (deployed beside it)
 statusline/claudectl-register.ps1  Windows protocol installer (idempotent, HKCU)
 statusline/claudectl-handler.ps1   protocol handler — read-only, Explorer-only
 statusline/claudectl-unregister.ps1  full reversal incl. statusline restore

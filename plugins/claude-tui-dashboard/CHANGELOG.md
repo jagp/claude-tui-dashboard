@@ -2,6 +2,33 @@
 
 All notable changes to the claude-tui-dashboard plugin.
 
+## Unreleased
+
+### Widget engine v2
+
+- **The bar is a manifest.** `statusline.js` is now an engine plus sensors.
+  Every row comes from `~/.claude/dashboard.json` (`version: 2`) when it is
+  valid, else from the shipped `dashboard.default.json`, which re-creates
+  the old bar as four rows of widgets. Spec:
+  `docs/superpowers/specs/2026-11-22-widget-engine-lean.md`.
+- **Fixed widths.** Every widget takes exactly its declared width: short
+  text is padded and long text ends in `…`, so nothing shifts between
+  renders. A widget waiting for data shows a dim spinning ◐ (or blank space
+  with `hideAbsent`).
+- **One set of rules, two users.** Cell width, fitting, layout, templates,
+  ramps and validation live in `statusline/statusline-contract.js`, which
+  the statusline and the webapp both load. Activation now deploys three
+  files: `statusline.js`, `statusline-contract.js` and
+  `dashboard.default.json`. Deactivation removes the last two.
+- **Breaking — v1 retired.** The old `dashboard.json` row-3 format
+  (`version: 1`) is no longer read; such a file falls back to the default
+  bar. The "line 2 always shows two links" padding is gone: repo, issues
+  and cwd are ordinary widgets on row 4.
+- The badge glyphs, gauge blocks, thresholds and colors moved from code into
+  the default manifest's ramps (see `docs/customizing-glyphs.md`).
+- Without `statusline-contract.js` beside it, the statusline prints one line
+  naming the missing file and the fix.
+
 ## 1.1.0 — 2026-11-14
 
 ### Fixes

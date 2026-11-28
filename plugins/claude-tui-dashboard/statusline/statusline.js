@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// Claude Code status line — reads live session JSON from stdin and prints two
-// rows (plus an optional third exported from the dashboard).
+// Claude Code status line — reads live session JSON from stdin and prints the
+// bar a v2 manifest describes (widget engine v2: an engine plus sensors).
 // Docs: https://code.claude.com/docs/en/statusline
 // Plain CommonJS, no deps. Must always print (and never throw), or the bar hides.
 //
-// Layout (goal state — the full T0 "wire-up-now" shelf from the possibility-
-// space catalog, docs/superpowers/specs/2026-08-01-dashboard-possibility-space.md):
-//   every row comes from the v2 manifest (~/.claude/dashboard.json, else
-//   dashboard.default.json; see "manifest" near the end of this file):
+// How a tick works (spec: docs/superpowers/specs/2026-11-22-widget-engine-lean.md):
+//   1. load the manifest: ~/.claude/dashboard.json if it is a valid
+//      version-2 file, else dashboard.default.json beside this file
+//   2. run each sensor a widget binds (SENSORS: plain readings, no colors)
+//   3. render each widget at exactly its declared width (rules shared with
+//      the webapp in statusline-contract.js; colors and links added here)
+//   4. join each row's widgets with separators; print the rows
+// The shipped default (dashboard.default.json) lays out today's bar:
 //     1  <model><effort> <ctx gauge> [⚠] ⌛ 5h │ 📅 7d 🔋 burn Σ tokens ~$cost
 //     2  💸 $/h ⏱ wall 🔥 cache <session> <±churn> <chips> 👤 🐉 <clock>
 //     3  ⑂ <short branch> <git intel> 📂 <worktree> 🔗 PR #<n> 🚦 <ci>
@@ -17,14 +21,15 @@
 // ranking reads straight off the glyphs. Σ is the exact token count (raw
 // digits, no abbreviation). Branches show as f/first-three-words.
 //
-// Tooltips: most line-1 segments are OSC 8 links whose URI is designed prose —
+// Tooltips: most widgets are OSC 8 links whose URI is designed prose —
 // claudectl://tip/<plus-separated-words>. Hovering a link shows the raw URI,
 // so the URI *is* the tooltip. Physics: VS Code collapses the hover to the
 // word "Link" if the URI carries ANY whitespace, Windows Terminal shows only
 // the first 1024 chars, and only bytes 32-126 survive — so tips join words
 // with + (never spaces) and '%' travels as %25. The handler treats "tip" as a
 // no-op; a "/do/<encoded action>" suffix (session chip → copy id) confirms
-// then dispatches through the normal allowlist.
+// then dispatches through the normal allowlist. A widget's tooltip and action
+// fields compose that URI (August spec §5.6).
 //
 // T0 boundary (sacred): everything here is payload fields plus cheap local
 // reads — state files under ~/.claude/dashboard-state/, the transcript tail,
@@ -33,10 +38,10 @@
 // Render cost stays well under CC's 300ms debounce; every sensor swallows
 // its own errors — telemetry must never cost the statusline.
 //
-// Line 2 always carries at least two links — when the session has no worktree
-// or PR it pads from repo → issues → cwd fallbacks — plus the emoji controls
-// (📒 logs folder · 📜 transcript · 🌳 base branch). Every link is an OSC 8
-// hyperlink (Ctrl/Alt+click).
+// Rows 3-4 carry the links: branch or folder, worktree, PR and CI checks,
+// repo, issues, cwd, and the emoji controls (📒 logs folder · 📜 transcript ·
+// 🌳 base branch). Every link is an OSC 8 hyperlink (Ctrl/Alt+click). A
+// widget with nothing to show stays blank at its width: nothing reflows.
 //
 // Local paths: on Windows they use the custom claudectl:// scheme. VS Code's
 // terminal hijacks file:// links into Quick Open, but it must hand an unknown
