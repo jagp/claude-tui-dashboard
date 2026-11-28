@@ -170,12 +170,14 @@ function modelTier(model) {
   return ["fable", "opus", "sonnet", "haiku"].find((key) => s.includes(key)) || "unknown";
 }
 
-// Readings: model.tier, model.name, effort.level ("default" when unset),
-// version. Never absent: there is always a model to name, even "unknown".
+// Readings: model.tier, model.name, effort.level (one of EFFORT_LEVELS, else
+// "default"), version. Never absent: there is always a model to name.
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];   // xhigh = ultracode
+
 function identitySensor(d) {
   return {
     model: { tier: modelTier(d?.model), name: d?.model?.display_name || d?.model?.id || "unknown" },
-    effort: { level: d?.effort?.level || "default" },
+    effort: { level: EFFORT_LEVELS.includes(d?.effort?.level) ? d.effort.level : "default" },
     version: d?.version || null,
   };
 }

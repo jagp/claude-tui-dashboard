@@ -58,13 +58,13 @@
 
     { "id": "tokens", "row": 1, "slot": 7, "width": 11, "sensor": "tokens",
       "label": "Σ {total}",
-      "tooltip": ["in", "{in}", "out", "{out}", "cache-r", "{cacheRead}", "cache-w", "{cacheWrite}", ["cache-hit", "{cacheHit}"]],
+      "tooltip": ["in", "{in}", "out", "{out}", "cache-r", "{cacheRead}", "cache-w", "{cacheWrite}", ["cache-hit", "{cacheHit}"], "total", "{total}"],
       "meta": { "widthNote": "Σ 1 + space 1 + 9 digits (under a billion tokens) = 11" } },
 
-    { "id": "cost", "row": 1, "slot": 8, "width": 8, "sensor": "cost",
+    { "id": "cost", "row": 1, "slot": 8, "width": 10, "sensor": "cost",
       "label": "~{usd}",
       "tooltip": ["estimated", "{usd}", "wall", "{wall}", "api", "{api}"],
-      "meta": { "widthNote": "~ 1 + \"$999.99\" 7 = 8" } },
+      "meta": { "widthNote": "~ 1 + \"$9999.99\" 8 = 9, +1 spare = 10" } },
 
     { "id": "spend", "row": 2, "slot": 1, "width": 10, "sensor": "cost",
       "ramps": { "spend": { "on": "rate", "stops": [
