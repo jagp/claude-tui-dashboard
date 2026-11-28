@@ -7,10 +7,10 @@ vital signs read off self-ordering glyphs and threshold colors — no legend
 needed.
 
 ```
-🏆● ▅ 42%  ⚠           ⌛ 77% [15:20]  │ 📅 39% [8/5 19:20]    🔋 4.2%/h empty ~18:40   Σ 96310     ~$3.42
-💸 $2.28/h ⏱ 1h30m   🔥 4:12  my-session            +120-30      NORMAL  💭 ⚡ 🎨 explanatory  👤 🐉 14:32:07
-⑂ f/my-feature                   ●3 ✚1 …1                                      🔗 PR #12     🚦 2/3
-🌐 you/my-repo                   🐛 issues 📁 cwd [📒] [📜] [🌳]
+🏆● ▅ 42%  ⚠           ⌛ 77% [10:40]  │ 📅 39% [8/5 19:20]    ◐                       Σ 96310     ~$3.42
+💸 $2.28/h ⏱ 1h30m   ◐        dashboard-possibility +120-30      NORMAL  💭 ⚡ 🤖 reviewer     🎨 explanatory          🐉 14:32:07
+⑂ f/dashboard-possibility-space  ✚7 ⚑1                    📂 dashboard-possibility-space 🔗 PR #12
+                                         📁 cwd [📒] [📜] [🌳]
 ```
 
 Every row is a **manifest** (`statusline/dashboard.default.json`, or your own
@@ -116,7 +116,7 @@ by any web page and probing a UNC path would auto-send NTLM credentials.
 ```
 /plugin marketplace add jagp/interface-layer
 /plugin install claude-tui-dashboard@interface-layer
-/claude-tui-dashboard:install
+/claude-tui-dashboard:activate-dashboard
 ```
 
 The install skill:
@@ -153,7 +153,7 @@ On Windows, additionally run
 ## Uninstall
 
 ```
-/claude-tui-dashboard:uninstall
+/claude-tui-dashboard:deactivate-dashboard
 ```
 
 Restores the statusline and `statusLine` setting that were live before
@@ -193,7 +193,7 @@ statusline/claudectl-register.ps1  Windows protocol installer (idempotent, HKCU)
 statusline/claudectl-handler.ps1   protocol handler — read-only, Explorer-only
 statusline/claudectl-unregister.ps1  full reversal incl. statusline restore
 statusline/claudectl.vbs           windowless launcher (no console flash)
-skills/install, skills/uninstall   the /claude-tui-dashboard:* skills
+skills/activate-dashboard, skills/deactivate-dashboard, skills/diagnose   the /claude-tui-dashboard:* skills
 skills/diagnose                    gate-by-gate link troubleshooting
 docs/customizing-glyphs.md         alternative glyph ramps + caveats
 ```

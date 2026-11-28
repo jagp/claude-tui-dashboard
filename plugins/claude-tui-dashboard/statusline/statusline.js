@@ -68,7 +68,7 @@ const RUN_AS_PROGRAM = require.main === module;
 // width fitting, row layout, templates, manifest validation) live in ONE file,
 // statusline-contract.js, beside this one. The webapp loads the same file, so
 // its preview cannot drift from what prints here. activate-dashboard deploys
-// both files to ~/.claude.
+// it to ~/.claude beside this file (and dashboard.default.json too).
 // Loaded defensively: if the file is missing, CONTRACT stays null and the
 // bar is one line naming the missing file and the fix (CONTRACT_MISSING;
 // the widgets can't render without it, and the engine must never throw).
@@ -1077,7 +1077,7 @@ function renderWidget(def, manifest, readings, now) {
 //   1. the user's file: $DASHBOARD_JSON, else ~/.claude/dashboard.json,
 //      only if it parses AND passes validateManifest (version 2, widths…)
 //   2. the shipped default: $DASHBOARD_DEFAULT_JSON, else
-//      dashboard.default.json beside this file (activate deploys both)
+//      dashboard.default.json beside this file (activate deploys it)
 //   3. null: no manifest at all, and render() prints "status"
 // A v1 file, bad JSON, or a missing file all just fall through. Never throws.
 function readManifest(file) {

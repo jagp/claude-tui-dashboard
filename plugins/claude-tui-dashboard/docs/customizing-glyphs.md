@@ -14,7 +14,7 @@ Two badges use these scales:
   (`xhigh` = ultracode). A scale needs **five** glyphs, monotonic.
 
 Keep the two badges in **different visual families** so they never blur (they
-sit adjacent on line 1).
+sit adjacent in the badge widget on row 1).
 
 ---
 
@@ -87,8 +87,8 @@ Ordered `haiku → sonnet → opus → fable`. (The live scale is medals.)
   `🌡️ ⛅ 🌤️ ❤️`) usually work but occasionally render narrow/monochrome in
   older terminals. Test before shipping.
 - **Width**: emoji are double‑width. Model badge is already emoji; if effort
-  goes emoji too, line 1 opens with two emoji (e.g. `🥇🤯`) — fine, just a wider
-  badge. Text‑glyph effort keeps the badge one emoji + one narrow glyph.
+  goes emoji too, row 1 opens with two emoji (e.g. `🥇🤯`), which needs a wider
+  badge: raise its `width` from 3 to 4, or the face is cut to `🥇…`. Text‑glyph effort keeps the badge one emoji + one narrow glyph.
 - **Keep the families distinct** — don't pair, say, medals (model) with moon
   circles (effort) that echo the medal shapes; the two badges should be
   instantly separable.
