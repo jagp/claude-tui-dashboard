@@ -35,6 +35,8 @@ const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const deepCopy = value => JSON.parse(JSON.stringify(value));
 const isPositiveInteger = value => Number.isInteger(value) && value > 0;
+/* own key only: a manifest name like "constructor" must not find Object.prototype */
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 /* ---------- cell width (lean §5.1) ----------
    1. strip escape sequences: OSC (ends in BEL or ESC \), then CSI
@@ -113,8 +115,8 @@ function sortRowWidgets(defs) {
 
 function separatorBefore(def, rowDef, separators) {
   const types = separators || DEFAULT_SEPARATORS;
-  if (def.sep && types[def.sep]) return types[def.sep];
-  return types[rowDef.separator] || FALLBACK_SEPARATOR;
+  if (def.sep && hasOwn(types, def.sep)) return types[def.sep];
+  return hasOwn(types, rowDef.separator) ? types[rowDef.separator] : FALLBACK_SEPARATOR;
 }
 
 /* items: [{ def, text }] already sorted, text already exactly def.width cells */
@@ -156,7 +158,7 @@ function readPath(root, path) {
    one bound sensor a bare "path" reads it. Templates and ramps share this. */
 function readReading(name, scope) {
   const path = String(name).split(".");
-  if (Object.prototype.hasOwnProperty.call(scope.data, path[0])) return readPath(scope.data[path[0]], path.slice(1));
+  if (hasOwn(scope.data, path[0])) return readPath(scope.data[path[0]], path.slice(1));
   if (scope.single !== undefined) return readPath(scope.single, path);
   return undefined;
 }
@@ -186,14 +188,14 @@ const MATCHERS = {
 };
 
 function stopMatches(stop, ramp, scope) {
-  const matcher = Object.keys(MATCHERS).find(name => Object.prototype.hasOwnProperty.call(stop, name));
+  const matcher = Object.keys(MATCHERS).find(name => hasOwn(stop, name));
   if (!matcher) return true;                                      /* catch-all */
   return MATCHERS[matcher](readReading(stop.on || ramp.on, scope), stop[matcher]);
 }
 
 /* the matched stop, worked out once per widget per tick (scope.needles) */
 function needle(rampId, scope) {
-  if (!Object.prototype.hasOwnProperty.call(scope.needles, rampId)) {
+  if (!hasOwn(scope.needles, rampId)) {
     const ramp = scope.ramps[rampId];
     const stops = ramp && Array.isArray(ramp.stops) ? ramp.stops : [];
     scope.needles[rampId] = stops.find(stop => stop && stopMatches(stop, ramp, scope)) || null;
