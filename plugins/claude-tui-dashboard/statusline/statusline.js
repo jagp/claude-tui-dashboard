@@ -6,11 +6,12 @@
 //
 // Layout (goal state — the full T0 "wire-up-now" shelf from the possibility-
 // space catalog, docs/superpowers/specs/2026-08-01-dashboard-possibility-space.md):
-//   line 1:  <model><effort> <ctx gauge> [⚠]   ⌛ <rem5h>% [<reset>] | 📅 <rem7d>% [<reset>] | 🔋 <burn> | Σ <tokens> | ~$<cost> | 💸 <$/h> | ⏱ <wall> | 🔥 <cache>   <session> <±churn> <chips> 👤 🐉 <clock>
-//   line 2:  ⑂ <short branch> <git intel>   🔗 PR #<n>   🚦 <ci>   [📒] [📜] [🌳]
-//   above both: the v2 manifest's rows (~/.claude/dashboard.json, else
-//            dashboard.default.json; see "manifest" near the end of this file).
-//            Lines 1-2 shrink as widgets move into the manifest (plan Tasks 5-8).
+//   rows 1-2: the v2 manifest's widgets (~/.claude/dashboard.json, else
+//            dashboard.default.json; see "manifest" near the end of this file):
+//            <model><effort> <ctx gauge> [⚠] ⌛ 5h │ 📅 7d 🔋 burn Σ tokens ~$cost
+//            💸 $/h ⏱ wall 🔥 cache <session> <±churn> <chips> 👤 🐉 <clock>
+//   then the legacy line 2 (until plan Task 8 ports it):
+//            ⑂ <short branch> <git intel>   🔗 PR #<n>   🚦 <ci>   [📒] [📜] [🌳]
 //
 // Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆); the
 // ranking reads straight off the glyphs. Σ is the exact token count (raw
@@ -133,7 +134,7 @@ if (RUN_AS_PROGRAM) {
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => (raw += chunk));
   process.stdin.on("end", () => {
-    let line = "status";
+    let line = CONTRACT ? "status" : CONTRACT_MISSING;   // unparseable stdin still names a missing contract
     try {
       line = render(JSON.parse(raw), raw);
     } catch {

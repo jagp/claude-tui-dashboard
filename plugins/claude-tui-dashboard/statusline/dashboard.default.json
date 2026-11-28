@@ -4,7 +4,7 @@
   "hideAbsent": false,
   "rows": [
     { "row": 1, "separator": "space", "budget": 110 },
-    { "row": 2, "separator": "space", "budget": 130 }
+    { "row": 2, "separator": "space", "budget": 140 }
   ],
   "widgets": [
     { "id": "badge", "row": 1, "slot": 1, "width": 3, "sensor": "identity",
@@ -103,10 +103,10 @@
       "tooltip": ["session", "{id}", "click", "copies", "id"], "action": "claudectl://copy/{id}",
       "meta": { "widthNote": "a session name of 21 (\"dashboard-possibility\"); longer names end in …, the id is 8" } },
 
-    { "id": "churn", "row": 2, "slot": 5, "width": 10, "sensor": "churn", "hideAbsent": true,
+    { "id": "churn", "row": 2, "slot": 5, "width": 12, "sensor": "churn", "hideAbsent": true,
       "label": [ { "text": "+{added}", "color": "green" }, { "text": "-{removed}", "color": "red" } ],
       "tooltip": ["lines", "added", "{added}", "removed", "{removed}", "net={net}"],
-      "meta": { "widthNote": "\"+9999-9999\" = 10" } },
+      "meta": { "widthNote": "\"+99999-99999\" = 12" } },
 
     { "id": "vim", "row": 2, "slot": 6, "width": 7, "sensor": "modes",
       "ramps": { "vimc": { "on": "vim", "stops": [ { "is": "INSERT", "color": "green" }, { "is": "VISUAL", "color": "magenta" }, { "color": "dim" } ] } },
