@@ -8,7 +8,9 @@
 // space catalog, docs/superpowers/specs/2026-08-01-dashboard-possibility-space.md):
 //   line 1:  <model><effort> <ctx gauge> [⚠]   ⌛ <rem5h>% [<reset>] | 📅 <rem7d>% [<reset>] | 🔋 <burn> | Σ <tokens> | ~$<cost> | 💸 <$/h> | ⏱ <wall> | 🔥 <cache>   <session> <±churn> <chips> 👤 🐉 <clock>
 //   line 2:  ⑂ <short branch> <git intel>   🔗 PR #<n>   🚦 <ci>   [📒] [📜] [🌳]
-//   line 3:  only when ~/.claude/dashboard.json exists — the exported button row
+//   above both: the v2 manifest's rows (~/.claude/dashboard.json, else
+//            dashboard.default.json; see "manifest" near the end of this file).
+//            Lines 1-2 shrink as widgets move into the manifest (plan Tasks 5-8).
 //
 // Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆); the
 // ranking reads straight off the glyphs. Σ is the exact token count (raw
@@ -971,65 +973,6 @@ function ciSegment(d, status) {
   }
 }
 
-// --- dashboard row (line 3) ---------------------------------------------------
-
-// The webapp exports ~/.claude/dashboard.json (v1: {version, row:[…]}); when
-// it parses and matches, its row renders as a third line. Buttons compose
-// their URI per the shared tip/do contract, dividers render dim, flex items
-// become padding — spread across COLUMNS when the terminal reports a width,
-// else a fixed three-space gap. Anything invalid (missing file, bad JSON,
-// wrong version, junk items) silently yields no row: the statusline must
-// never wear its config file's mistakes.
-function dashboardRow() {
-  try {
-    const file =
-      process.env.DASHBOARD_JSON || path.join(os.homedir(), ".claude", "dashboard.json");
-    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (!doc || doc.version !== 1 || !Array.isArray(doc.row)) return null;
-    const items = [];
-    let flexCount = 0;
-    let plainLen = 0;
-    for (const it of doc.row) {
-      if (!it || typeof it !== "object") continue;
-      if (it.type === "flex") {
-        items.push({ flex: true });
-        flexCount++;
-        continue;
-      }
-      const glyph =
-        typeof it.glyph === "string" && it.glyph ? it.glyph : it.type === "divider" ? "|" : null;
-      if (!glyph) continue;
-      if (it.type === "divider") {
-        items.push({ text: `\x1b[2m${glyph}\x1b[22m` });
-        plainLen += glyph.length;
-        continue;
-      }
-      if (it.type !== "button") continue;
-      // URI composition per the shared contract: tip alone, action alone, or
-      // tip + "/do/" + encoded action. Tooltips are re-sanitized here so a
-      // sloppy exporter can't smuggle a space into the hover.
-      const tooltip = typeof it.tooltip === "string" ? tipText(it.tooltip).slice(0, 1000) : "";
-      const action = typeof it.action === "string" ? it.action : "";
-      let uri = null;
-      if (tooltip && action) uri = "claudectl://tip/" + tooltip + "/do/" + encodeURIComponent(action);
-      else if (tooltip) uri = "claudectl://tip/" + tooltip;
-      else if (action) uri = action;
-      items.push({ text: uri ? osc8(uri, glyph) : glyph });
-      plainLen += glyph.length;
-    }
-    if (!items.length) return null;
-    let gap = "   ";
-    const cols = parseInt(process.env.COLUMNS, 10);
-    if (flexCount && cols > 0) {
-      const spare = cols - plainLen - (items.length - 1);
-      gap = " ".repeat(Math.max(1, Math.floor(spare / flexCount)));
-    }
-    return items.map((i) => (i.flex ? gap : i.text)).join(" ");
-  } catch {
-    return null;
-  }
-}
-
 // --- local-path links ---------------------------------------------------------
 
 // "C:\a b\c" → "C:/a%20b/c". Every segment percent-encoded (spaces, #, etc.
@@ -1236,9 +1179,11 @@ function render(d, rawJson) {
 
   const lines = [line1];
   if (line2Parts.length) lines.push(line2Parts.join("   "));
-  const row3 = dashboardRow();
-  if (row3) lines.push(row3);
-  return lines.join("\n");
+  // Bridge while the sensors move into the manifest (plan Tasks 5-8; deleted
+  // in Task 8): the manifest's rows print first (renderBar, below), then
+  // today's hard-coded lines for every segment not ported yet.
+  const bar = renderBar(loadManifest(), d, rawJson, Date.now());
+  return (bar ? [bar] : []).concat(lines).join("\n");
 }
 
 // --- widget render (engine v2) ---------------------------------------------
@@ -1288,6 +1233,81 @@ function renderWidget(def, manifest, readings, now) {
   }
 }
 
+// --- manifest (engine v2, lean D2/D11) ------------------------------------------
+//
+// Where the bar's layout comes from; the first that works wins:
+//   1. the user's file: $DASHBOARD_JSON, else ~/.claude/dashboard.json,
+//      only if it parses AND passes validateManifest (version 2, widths…)
+//   2. the shipped default: $DASHBOARD_DEFAULT_JSON, else
+//      dashboard.default.json beside this file (activate deploys both)
+//   3. null: no manifest rows (the legacy lines still print)
+// A v1 file, bad JSON, or a missing file all just fall through. Never throws.
+function readManifest(file) {
+  try {
+    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+    return CONTRACT.validateManifest(doc).ok ? doc : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadManifest() {
+  if (!CONTRACT) return null;
+  const user = process.env.DASHBOARD_JSON || path.join(os.homedir(), ".claude", "dashboard.json");
+  const fallback = process.env.DASHBOARD_DEFAULT_JSON || path.join(__dirname, "dashboard.default.json");
+  return readManifest(user) || readManifest(fallback);
+}
+
+// --- sensors and the tick (August §6.1) -----------------------------------------
+//
+// SENSORS: sensor id -> (payload, args, tick) => readings object | null.
+// Empty for now; plan Tasks 5-8 move each *Segment / *Chip in here.
+// A sensor returns plain readings, never escape codes (the engine colors).
+//
+// One tick = one render. Each sensor runs at most once per tick for each
+// distinct `args` (two widgets on the same window share one run), and a
+// sensor that throws counts as absent (null).
+const SENSORS = {};
+
+// readings for one widget, keyed by sensor id, as resolveWidget expects
+function widgetReadings(def, payload, tick) {
+  const readings = {};
+  for (const id of Object.values(CONTRACT.boundSensors(def))) {
+    if (!Object.prototype.hasOwnProperty.call(SENSORS, id)) continue;   // unknown sensor -> absent
+    const args = def.args && typeof def.args === "object" ? def.args : {};
+    const key = id + " " + JSON.stringify(args);
+    if (!tick.memo.has(key)) {
+      let reading = null;
+      try { reading = SENSORS[id](payload, args, tick); } catch {}
+      tick.memo.set(key, reading);
+    }
+    readings[id] = tick.memo.get(key);
+  }
+  return readings;
+}
+
+// The manifest's rows, joined by "\n" (lean §4):
+//   for each row in `rows` order -> its widgets in slot order -> each
+//   rendered at exactly its width -> separators between neighbours.
+// A row that has no widgets prints no line. Any throw -> "" (the legacy
+// lines still print; the outer catch in render mode prints "status").
+function renderBar(manifest, payload, raw, now) {
+  if (!CONTRACT || !manifest) return "";
+  try {
+    const tick = { now, raw, memo: new Map() };
+    return manifest.rows
+      .map(rowDef => CONTRACT.sortRowWidgets(manifest.widgets.filter(def => def.row === rowDef.row)))
+      .map((defs, index) => defs.length === 0 ? null : CONTRACT.layoutRow(manifest.rows[index],
+        defs.map(def => ({ def, text: renderWidget(def, manifest, widgetReadings(def, payload, tick), now) })),
+        manifest.separators))
+      .filter(line => line !== null)
+      .join("\n");
+  } catch {
+    return "";
+  }
+}
+
 // For tests/engine.tests.js: when required (not run as a program), hand over
 // the contract functions this engine runs on, plus the engine's own.
-if (!RUN_AS_PROGRAM) module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget }) : {};
+if (!RUN_AS_PROGRAM)
+  module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget, renderBar, loadManifest, SENSORS }) : {};

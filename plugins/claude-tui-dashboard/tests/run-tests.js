@@ -130,12 +130,15 @@ for (const garbage of ["{", "", "null", "[1,2", "\x00\x01"]) {
   );
 }
 
-// --- dashboard.json row 3 ------------------------------------------------------
-const dashEnv = { DASHBOARD_JSON: path.join(FIX, "dashboard-sample.json") };
+// --- dashboard.json (v2 manifest) ------------------------------------------------
+// A valid v2 file renders its rows (first, while the legacy bridge still
+// prints today's two lines under them; plan Task 4). Anything else (a v1 file,
+// a missing file, bad JSON) silently falls back to the default manifest, which
+// renders no rows of its own yet: just the two legacy lines, exit 0.
+const dashEnv = { DASHBOARD_JSON: path.join(FIX, "manifest-v2.json") };
 r = run(full, dashEnv);
 ok(r.status === 0, "dash: exit 0");
-ok(r.stdout.includes("🔥"), "dash: button glyph on row 3");
-ok(r.stdout.includes("📈"), "dash: second button glyph");
+ok(r.stdout.split("\n")[0].includes("🔥") && r.stdout.split("\n")[0].includes("📈"), "dash: v2 widgets on the first row");
 ok(
   r.stdout.includes(
     "claudectl://tip/cache+hot+4:12+left/do/" +
@@ -143,21 +146,26 @@ ok(
   ),
   "dash: tip+do URI composition",
 );
-ok(r.stdout.includes("claudectl://tip/tokens+today+81k"), "dash: tooltip-only button URI");
-ok(r.stdout.split("\n").filter(Boolean).length === 3, "dash: exactly three rows");
+ok(r.stdout.includes("claudectl://tip/tokens+today+81k"), "dash: tooltip-only URI");
+ok(r.stdout.includes(" │ "), "dash: widget sep \"pipe\" between the two");
+ok(r.stdout.split("\n").filter(Boolean).length === 3, "dash: manifest row + two legacy rows");
 
-// flex spreads across COLUMNS when the terminal reports a width
-r = run(full, { ...dashEnv, COLUMNS: "80" });
-ok(r.status === 0 && /  {10,}/.test(r.stdout.split("\n")[2] || ""), "dash: flex gap widens under COLUMNS=80");
-
-// invalid file → silently no row 3
 const badPath = path.join(fakeHome, "bad.json");
-fs.writeFileSync(badPath, "{nope");
-r = run(full, { DASHBOARD_JSON: badPath });
-ok(r.status === 0 && !r.stdout.includes("🔥"), "dash-invalid: bad JSON silently skipped");
-fs.writeFileSync(badPath, JSON.stringify({ version: 2, row: [] }));
-r = run(full, { DASHBOARD_JSON: badPath });
-ok(r.status === 0 && r.stdout.split("\n").filter(Boolean).length === 2, "dash-invalid: wrong version skipped");
+const fallbacks = [
+  ["v1 file", JSON.stringify({ version: 1, row: [{ type: "button", glyph: "🔥" }] })],
+  ["bad JSON", "{nope"],
+  ["missing file", null],
+];
+for (const [name, body] of fallbacks) {
+  if (body === null) fs.rmSync(badPath, { force: true });
+  else fs.writeFileSync(badPath, body);
+  r = run(full, { DASHBOARD_JSON: badPath });
+  ok(
+    r.status === 0 && !r.stdout.includes("🔥") && r.stdout.split("\n").filter(Boolean).length === 2,
+    `dash-fallback: ${name} renders the default bar`,
+    `status=${r.status} stdout=${JSON.stringify(r.stdout)}`,
+  );
+}
 
 // --- goal-state T0 segments ----------------------------------------------------
 // (possibility-space catalog §2/§3: churn, clock, spend rate, usable %, colored

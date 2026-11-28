@@ -1,0 +1,7 @@
+{
+  "$comment": "The shipped bar (lean spec D10), used when ~/.claude/dashboard.json is missing or invalid. Widgets arrive one sensor at a time (plan Tasks 5-8); until then statusline.js prints today's hard-coded lines under these rows.",
+  "version": 2,
+  "hideAbsent": false,
+  "rows": [],
+  "widgets": []
+}

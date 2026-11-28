@@ -519,6 +519,7 @@ if (typeof module !== "undefined" && module.exports) {
     EAST_ASIAN_WIDE, DEFAULT_SEPARATORS, DEFAULT_PLACEHOLDER, DEFAULT_BUDGET,
     stripAnsi, cellWidth, fitText, layoutRow, rowWidth, validateManifest,
     resolveWidget, resolveTooltip, composeUri, previewLayout, previewRows,
+    boundSensors, sortRowWidgets,
     defaultManifest, toManifest, fromManifest
   };
 }

@@ -1,0 +1,11 @@
+{
+  "$comment": "A small v2 manifest for run-tests.js: two static widgets on one row, one with tooltip + action (tip/do URI), one tooltip-only, joined by a pipe.",
+  "version": 2,
+  "rows": [{ "row": 1, "separator": "space", "budget": 20 }],
+  "widgets": [
+    { "id": "fire", "row": 1, "slot": 1, "width": 2, "label": "🔥",
+      "tooltip": ["cache", "hot", "4:12", "left"], "action": "claudectl://open/C:/Users/jared" },
+    { "id": "chart", "row": 1, "slot": 2, "width": 2, "label": "📈", "sep": "pipe",
+      "tooltip": ["tokens", "today", "81k"] }
+  ]
+}

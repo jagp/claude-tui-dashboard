@@ -227,5 +227,87 @@ check("renderWidget never throws, even on a width too big to print", () =>
     });
 });
 
+/* 12. the whole bar (plan Task 4; lean §4, August §6.1)
+       renderBar(manifest, payload, raw, now) -> rows joined by "\n".
+       Sensors come from E.SENSORS; tests add throwaway ones and remove them. */
+const plainBar = (manifest, now) => E.stripAnsi(E.renderBar(manifest, {}, "", now || 0)).split("\n");
+const oneRow = (widgets, extra) => Object.assign({ version: 2, rows: [{ row: 1, separator: "space" }], widgets }, extra || {});
+function withSensor(id, fn, body) {
+  E.SENSORS[id] = fn;
+  try { body(); } finally { delete E.SENSORS[id]; }
+}
+
+readJson("layout.vectors.json").cases.forEach(c =>
+  check("renderBar layout " + c.name, () => assert.deepStrictEqual(plainBar(c.manifest), c.expectRows)));
+check("unknown sensor: placeholder, rest of the row intact", () =>
+  assert.deepStrictEqual(plainBar(oneRow([
+    { id: "a", row: 1, slot: 1, width: 1, label: "a" },
+    { id: "b", row: 1, slot: 2, width: 2, sensor: "no-such-sensor", label: "{x}" },
+    { id: "c", row: 1, slot: 3, width: 1, label: "c" }])), ["a ◐  c"]));
+check("unknown sep: the row default", () =>
+  assert.deepStrictEqual(plainBar(oneRow([
+    { id: "a", row: 1, slot: 1, width: 1, label: "a" },
+    { id: "b", row: 1, slot: 2, width: 1, label: "b", sep: "nope" }])), ["a b"]));
+check("hideAbsent matrix (D5): either level hides, a widget can't un-hide", () => {
+  const absent = hide => ({ id: "x", row: 1, slot: 1, width: 2, sensor: "no-such-sensor", label: "{x}", hideAbsent: hide });
+  assert.deepStrictEqual(plainBar(oneRow([absent(false)], { hideAbsent: true })), ["  "]);
+  assert.deepStrictEqual(plainBar(oneRow([absent(true)], { hideAbsent: false })), ["  "]);
+  assert.deepStrictEqual(plainBar(oneRow([absent(false)], { hideAbsent: false })), ["◐ "]);
+});
+check("every label fragment drops: width blank cells, not the placeholder", () =>
+  withSensor("test-modes", () => ({ plan: null, fast: null }), () =>
+    assert.deepStrictEqual(plainBar(oneRow([
+      { id: "m", row: 1, slot: 1, width: 3, sensor: "test-modes", label: ["{plan}", "{fast}"] },
+      { id: "z", row: 1, slot: 2, width: 1, label: "z" }])), ["    z"])));
+check("a sensor runs once per id + args per tick, and sees its args", () => {
+  const calls = [];
+  withSensor("test-count", (payload, args) => { calls.push(args.key); return { key: args.key }; }, () => {
+    assert.deepStrictEqual(plainBar(oneRow([
+      { id: "a", row: 1, slot: 1, width: 1, sensor: "test-count", args: { key: "x" }, label: "{key}" },
+      { id: "b", row: 1, slot: 2, width: 1, sensor: "test-count", args: { key: "x" }, label: "{key}" },
+      { id: "c", row: 1, slot: 3, width: 1, sensor: "test-count", args: { key: "y" }, label: "{key}" }])), ["x x y"]);
+  });
+  assert.deepStrictEqual(calls, ["x", "y"]);
+});
+check("a sensor that throws is absent; the bar still prints", () =>
+  withSensor("test-boom", () => { throw new Error("boom"); }, () =>
+    assert.deepStrictEqual(plainBar(oneRow([{ id: "a", row: 1, slot: 1, width: 1, sensor: "test-boom", label: "{x}" }])), ["◐"])));
+check("several rows, in rows order", () =>
+  assert.deepStrictEqual(plainBar({ version: 2, rows: [{ row: 2, separator: "space" }, { row: 1, separator: "space" }],
+    widgets: [{ id: "a", row: 1, slot: 1, width: 1, label: "a" }, { id: "b", row: 2, slot: 1, width: 1, label: "b" }] }), ["b", "a"]));
+
+/* loadManifest: the user's file when valid v2, else the shipped default
+   (both paths redirectable for tests), else null. Never throws. */
+check("loadManifest: user file, else default, else null", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "manifest-load-"));
+  const saved = { user: process.env.DASHBOARD_JSON, fallback: process.env.DASHBOARD_DEFAULT_JSON };
+  try {
+    const user = path.join(dir, "dashboard.json"), fallback = path.join(dir, "dashboard.default.json");
+    const good = oneRow([{ id: "u", row: 1, slot: 1, width: 1, label: "u" }]);
+    const shipped = oneRow([{ id: "d", row: 1, slot: 1, width: 1, label: "d" }]);
+    fs.writeFileSync(fallback, JSON.stringify(shipped));
+    process.env.DASHBOARD_JSON = user;
+    process.env.DASHBOARD_DEFAULT_JSON = fallback;
+    fs.writeFileSync(user, JSON.stringify(good));
+    assert.deepStrictEqual(E.loadManifest(), good, "valid v2");
+    for (const body of [JSON.stringify({ version: 1, row: [] }), "{nope", JSON.stringify(oneRow([{ id: "w", row: 1, slot: 1 }]))]) {
+      fs.writeFileSync(user, body);
+      assert.deepStrictEqual(E.loadManifest(), shipped, "fallback for " + body);
+    }
+    fs.rmSync(user);
+    assert.deepStrictEqual(E.loadManifest(), shipped, "missing user file");
+    fs.rmSync(fallback);
+    assert.strictEqual(E.loadManifest(), null, "no default either");
+  } finally {
+    for (const [key, name] of [["user", "DASHBOARD_JSON"], ["fallback", "DASHBOARD_DEFAULT_JSON"]])
+      if (saved[key] === undefined) delete process.env[name]; else process.env[name] = saved[key];
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+check("the shipped dashboard.default.json is a valid v2 manifest", () =>
+  assert.deepStrictEqual(E.validateManifest(JSON.parse(fs.readFileSync(path.join(__dirname, "..", "statusline", "dashboard.default.json"), "utf8"))), { ok: true }));
+check("the v1 row reader is gone", () =>
+  assert.ok(!/dashboardRow/.test(fs.readFileSync(STATUSLINE, "utf8"))));
+
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
