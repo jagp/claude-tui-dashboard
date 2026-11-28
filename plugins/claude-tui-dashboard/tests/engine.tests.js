@@ -781,6 +781,22 @@ check("activate deploys dashboard.default.json; unregister and deactivate remove
   assert.ok(!/\bv1\b|row 3/.test(read("skills/diagnose/SKILL.md")), "diagnose no longer mentions v1 or row 3");
 });
 
+/* Claude Code cuts a line at the pane width, so widgets that are always
+   there must come before the ones that are often blank: on a typical
+   payload (no vim, agent, style or added dirs; no repo) the clock, pet and
+   cwd stay inside the first 80 cells */
+check("default order: always-present widgets before often-blank ones", () => withHome(() => {
+  const typical = JSON.parse(JSON.stringify(FULL));
+  delete typical.vim; delete typical.agent; delete typical.output_style; delete typical.thinking; delete typical.fast_mode;
+  const rows = E.stripAnsi(E.renderBar(DEFAULT_MANIFEST, typical, JSON.stringify(typical), Date.now())).split("\n");
+  const within80 = (row, text) => { const at = rows[row].indexOf(text); assert.ok(at >= 0 && E.cellWidth(rows[row].slice(0, at)) + E.cellWidth(text) <= 80, JSON.stringify(text) + " in row " + (row + 1) + ": " + rows[row]); };
+  within80(1, "🐉");
+  assert.match(rows[1].slice(0, 80), /\d\d:\d\d:\d\d/, "the clock");
+  within80(3, "📁 cwd");
+  within80(3, "[🌳]");
+  within80(2, "🔗 PR #12");
+}));
+
 /* activate's JSON-argument mode: run the skill's own bash block, as an agent
    following it would, on the shipped default (it contains apostrophes), a
    bad manifest, bad JSON, and an object that tries to inject a command */

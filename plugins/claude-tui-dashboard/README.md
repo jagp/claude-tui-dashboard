@@ -7,10 +7,10 @@ vital signs read off self-ordering glyphs and threshold colors — no legend
 needed.
 
 ```
-🏆● ▅ 42%  ⚠           ⌛ 77% [10:40]  │ 📅 39% [8/5 19:20]    ◐                       Σ 96310     ~$3.42
-💸 $2.28/h ⏱ 1h30m   ◐        dashboard-possibility +120-30      NORMAL  💭 ⚡ 🤖 reviewer     🎨 explanatory          🐉 14:32:07
-⑂ f/dashboard-possibility-space  ✚7 ⚑1                    📂 dashboard-possibility-space 🔗 PR #12
-                                         📁 cwd [📒] [📜] [🌳]
+🏆● ▅ 42%  ⚠ ⌛ 77% [10:40]  │ 📅 39% [8/5 19:20]    ◒                       Σ 96310     ~$3.42
+💸 $2.28/h ⏱ 1h30m   ◒        dashboard-possibility    🐉 14:32:07  +120-30      NORMAL  💭 ⚡ 🤖 reviewer     🎨 explanatory
+⑂ f/dashboard-possibility-space  ●3 ✚1                    🔗 PR #12                 📂 dashboard-possibility-space
+📁 cwd [📒] [📜] [🌳]
 ```
 
 Every row is a **manifest** (`statusline/dashboard.default.json`, or your own
