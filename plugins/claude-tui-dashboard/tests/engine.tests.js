@@ -597,6 +597,46 @@ check("default session, churn and mode-chip widgets", () => {
   assert.ok(dirs.includes("📂+2") && dirs.includes("claudectl://tip/added-dirs+C:\\one+C:\\two"));
 });
 
+check("session hue is pinned: the fixture id, and one reflected off near-black", () => {
+  assert.strictEqual(sense("session", FULL).hue, 143);
+  assert.strictEqual(sense("session", { session_id: "a" }).hue, 78);     /* h=97: r1 g4 b2, sum 7 -> 16+36+24+2 */
+  assert.strictEqual(sense("session", { session_id: "abc" }).hue, 213);  /* h=96354: r0 g3 b0, sum 3 < 4 -> reflected r5 g2 b5 -> 16+180+12+5 */
+});
+check("churn: only adds or only removes still show; net at zero is +0", () => {
+  assert.deepStrictEqual(sense("churn", { cost: { total_lines_added: 4 } }), { added: 4, removed: 0, net: "+4" });
+  assert.deepStrictEqual(sense("churn", { cost: { total_lines_removed: 4 } }), { added: 0, removed: 4, net: "-4" });
+  assert.strictEqual(sense("churn", { cost: { total_lines_added: 3, total_lines_removed: 3 } }).net, "+0");
+  assert.strictEqual(E.resolveWidget(defaultWidget("churn"), DEFAULT_MANIFEST, {}, 0).state, "hidden");
+  assert.ok(!E.stripAnsi(faceOf("churn", { cost: { total_lines_added: 12345, total_lines_removed: 67890 } })).includes("…"));
+});
+check("default chip tooltips and faces read the right readings", () => {
+  const long = { agent: { name: "a-very-long-agent-name" }, vim: { mode: "insert" }, thinking: { enabled: true }, fast_mode: true, output_style: { name: "learning" } };
+  const agent = faceOf("agent", long);
+  assert.ok(E.stripAnsi(agent).startsWith("🤖 a-very-long-") && agent.includes("claudectl://tip/agent+a-very-long-agent-name"));
+  assert.ok(faceOf("vim", long).includes("claudectl://tip/vim+INSERT"));
+  assert.ok(faceOf("thinking", long).includes("claudectl://tip/thinking+enabled"));
+  assert.ok(faceOf("fast", { fast_mode: true }).includes("⚡") && !faceOf("fast", { thinking: { enabled: true } }).includes("⚡"));
+  assert.ok(faceOf("fast", { fast_mode: true }).includes("claudectl://tip/fast-mode+on"));
+  assert.ok(faceOf("style", long).includes("claudectl://tip/output-style+learning"));
+  assert.ok(faceOf("session", FULL).includes("claudectl://tip/session+" + FULL.session_id + "+click+copies+id/do/"));
+});
+check("a tooltip word made only of non-ASCII drops whole (no trailing +)", () =>
+  assert.strictEqual(E.resolveTooltip(["agent", "{name}"], { s: { name: "审查" } }, ["s"]), "agent"));
+check("without statusline-contract.js, even unparseable stdin prints the named fix", () => {
+  const lonely = fs.mkdtempSync(path.join(os.tmpdir(), "statusline-alone-"));
+  try {
+    fs.copyFileSync(STATUSLINE, path.join(lonely, "statusline.js"));
+    for (const input of ["", "{", "[1,2", "\x00\x01"]) {
+      const run = spawnSync(process.execPath, [path.join(lonely, "statusline.js")], {
+        input, encoding: "utf8", env: { ...process.env, HOME: lonely, USERPROFILE: lonely, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1" } });
+      assert.strictEqual(run.status, 0);
+      assert.ok(run.stdout.includes("statusline-contract.js"), JSON.stringify(input) + " printed " + JSON.stringify(run.stdout));
+    }
+  } finally {
+    fs.rmSync(lonely, { recursive: true, force: true });
+  }
+});
+
 /* the webapp previews with sensors.sample.json, so its keys must be the
    engine's real reading keys (plan Task 9, checked per sensor as it lands) */
 [["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL],
