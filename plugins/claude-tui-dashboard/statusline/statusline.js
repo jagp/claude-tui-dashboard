@@ -640,7 +640,7 @@ function burnSensor(d) {
   }
 }
 
-// --- git intel (line 2) -------------------------------------------------------
+// --- git intel (the "git" sensor below) ----------------------------------------
 
 // The enriched ⑂: ahead/behind, staged/modified/untracked/conflicts, stash
 // depth, and in-progress operations (MERGE/REBASE/CHERRY-PICK/BISECT — the
@@ -1027,7 +1027,7 @@ function render(d, rawJson) {
 // only adds the escape codes, per August §5.5:
 //
 //   color      plain dress          link dress
-//   none       as-is                \e[4;36m … \e[24;39m   (osc8's look)
+//   none       as-is                \e[4;36m … \e[24;39m   (the classic link look)
 //   red etc.   \e[3Xm … \e[39m      \e[4;3Xm … \e[24;39m
 //   dim        \e[2m … \e[22m       \e[2;4m … \e[22;24m
 //   256:N      \e[38;5;Nm … \e[39m  \e[4;38;5;Nm … \e[24;39m
@@ -1035,7 +1035,7 @@ function render(d, rawJson) {
 //   1. wrap each segment in its color (link look when dress is link/button)
 //   2. a URI wraps all the content once in an OSC 8 envelope (linkWrap);
 //      on a plain widget that envelope is the hover tooltip, unstyled
-//   3. button: dim "[" … "]" around it (as button() above does)
+//   3. button: dim "[" … "]" around it
 //   4. padding last, bare: never colored, never inside the link
 function sgrPair(color, linked) {
   const c256 = /^256:(\d{1,3})$/.exec(color);
