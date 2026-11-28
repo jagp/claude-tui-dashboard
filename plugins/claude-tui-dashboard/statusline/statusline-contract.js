@@ -327,18 +327,25 @@ function tooltipWords(tooltip, scope) {
   return out;
 }
 
-function sanitizeTooltip(text) {
+/* one word: % -> %25, whitespace -> +, anything outside ASCII 32-126 dropped */
+function sanitizeWord(text) {
   let out = "";
   for (const character of text.replace(/%/g, "%25").replace(/\s+/g, "+")) {
     const code = character.codePointAt(0);
     if (code >= 32 && code <= 126) out += character;
   }
-  return out.slice(0, TOOLTIP_MAX);
+  return out;
 }
 
-/* data: alias -> readings object; aliases: bound aliases; def optional (glyph, ramps) */
+/* data: alias -> readings object; aliases: bound aliases; def optional (glyph, ramps).
+   Sanitised word by word, so a word made only of non-ASCII drops whole
+   instead of leaving a stray "+"; then joined and clipped to 1000. */
 function resolveTooltip(tooltip, data, aliases, def) {
-  return sanitizeTooltip(tooltipWords(tooltip, makeScope(def || {}, data || {}, aliases || [])).join("+"));
+  return tooltipWords(tooltip, makeScope(def || {}, data || {}, aliases || []))
+    .map(sanitizeWord)
+    .filter(Boolean)
+    .join("+")
+    .slice(0, TOOLTIP_MAX);
 }
 
 /* URI composition rule (August §5.6): statusline and handler MUST agree. */
