@@ -747,6 +747,40 @@ check("the legacy bridge is gone: the bar is the manifest", () => {
   });
 });
 
+/* Task 9: the shipped default fits its own budgets, prints exactly its
+   computed row widths, and is deployed and removed with the engine */
+check("default manifest: every row fits its budget", () => {
+  for (const rowDef of DEFAULT_MANIFEST.rows) {
+    const used = E.rowWidth(rowDef, DEFAULT_MANIFEST.widgets.filter(def => def.row === rowDef.row), DEFAULT_MANIFEST.separators);
+    assert.ok(used <= rowDef.budget, "row " + rowDef.row + ": " + used + " > " + rowDef.budget);
+    assert.ok(rowDef.budget - used < 10, "row " + rowDef.row + ": budget " + rowDef.budget + " is not the smallest multiple of 10 over " + used);
+  }
+});
+check("default manifest on full.json: each line is exactly its row's width", () => withHome(() => {
+  const lines = E.renderBar(DEFAULT_MANIFEST, FULL, JSON.stringify(FULL), Date.now()).split("\n");
+  const widths = DEFAULT_MANIFEST.rows.map(rowDef => E.rowWidth(rowDef, DEFAULT_MANIFEST.widgets.filter(def => def.row === rowDef.row), DEFAULT_MANIFEST.separators));
+  assert.deepStrictEqual(lines.map(E.cellWidth), widths);
+}));
+check("sensors.sample.json keys match git and ci", () => withHome((home, state) => {
+  writeJson(path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json"), { at: Date.now(), checks: { pass: 1, fail: 0, pending: 0, total: 1 } });
+  assert.deepStrictEqual(Object.keys(SAMPLE.ci).sort(), Object.keys(sense("ci", FULL)).sort());
+  const repo = path.join(home, "repo");
+  fs.mkdirSync(repo);
+  if (spawnSync("git", ["init", "-q"], { cwd: repo }).status !== 0) return;
+  assert.deepStrictEqual(Object.keys(SAMPLE.git).sort(), Object.keys(sense("git", { workspace: { current_dir: repo } })).sort());
+}));
+check("every sensor id has a sample, and every sample a sensor", () => {
+  const sampleIds = Object.keys(SAMPLE).filter(id => id !== "$comment").sort();
+  assert.deepStrictEqual(sampleIds, Object.keys(E.SENSORS).sort());
+});
+check("activate deploys dashboard.default.json; unregister and deactivate remove it", () => {
+  const read = rel => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+  assert.ok(read("skills/activate-dashboard/SKILL.md").includes("statusline/dashboard.default.json` → `~/.claude/dashboard.default.json"));
+  assert.ok(read("statusline/claudectl-unregister.ps1").includes("dashboard.default.json"));
+  assert.ok(read("skills/deactivate-dashboard/SKILL.md").includes("~/.claude/dashboard.default.json"));
+  assert.ok(!/\bv1\b|row 3/.test(read("skills/diagnose/SKILL.md")), "diagnose no longer mentions v1 or row 3");
+});
+
 /* the webapp previews with sensors.sample.json, so its keys must be the
    engine's real reading keys (plan Task 9, checked per sensor as it lands) */
 [["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL],
