@@ -373,6 +373,63 @@ check("cost readings (rateText only after 10 minutes)", () => {
   assert.strictEqual(young.rateText, null);
   assert.strictEqual(sense("cost", { cost: { total_cost_usd: 0 } }).usd, null);
 });
+check("sensor edge cases: zero, negative, clamps, precedence, fallbacks", () => {
+  const ctx = cw => sense("context", { context_window: cw });
+  assert.strictEqual(ctx({ used_percentage: -3 }), null, "negative % is absent");
+  assert.strictEqual(sense("context", { exceeds_200k_tokens: true }).trap, true, "past 200k is a trap");
+  assert.strictEqual(ctx({ used_percentage: 42.5 }).percent, 43, "face rounds");
+  assert.strictEqual(ctx({ used_percentage: 42.3, remaining_percentage: 50 }).remaining, 50, "payload remaining wins");
+  assert.strictEqual(ctx({ used_percentage: 99, context_window_size: 40000 }).usable, 100, "usable caps at 100");
+  const win = w => sense("windows", { rate_limits: { five_hour: w } }, { key: "five_hour" });
+  assert.strictEqual(win({ used_percentage: 0 }).remaining, 100, "0% used is a real reading");
+  assert.strictEqual(win({ used_percentage: 100.6 }).remaining, 0, "remaining floors at 0");
+  assert.strictEqual(win({ used_percentage: 5 }).resetStamp, null, "no reset time, no stamp");
+  assert.deepStrictEqual(sense("windows", { rate_limits: { a: { used_percentage: null }, b: { used_percentage: 5 } } }), { count: 1 });
+  assert.strictEqual(sense("tokens", { context_window: { total_input_tokens: 5, current_usage: { input_tokens: 5 } } }).cacheHit, null);
+  assert.strictEqual(sense("identity", { model: { display_name: "opus vs haiku" } }).model.tier, "opus", "most capable first");
+  assert.strictEqual(sense("identity", { model: { id: "claude-x" } }).model.name, "claude-x", "name falls back to the id");
+  assert.strictEqual(sense("identity", { effort: { level: "turbo" } }).effort.level, "default", "unknown effort -> default (§7)");
+  assert.strictEqual(sense("cost", { cost: { total_cost_usd: 1, total_duration_ms: 600000 } }).rateText, "$6.00/h", "10 minutes exactly is enough");
+});
+
+/* the default manifest at each threshold: face and color, widget by widget.
+   faceOf renders one default widget from a crafted payload. */
+const DEFAULT_MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "statusline", "dashboard.default.json"), "utf8"));
+const defaultWidget = id => DEFAULT_MANIFEST.widgets.find(def => def.id === id);
+function faceOf(id, payload) {
+  const def = defaultWidget(id);
+  const readings = {};
+  Object.values(E.boundSensors(def)).forEach(sensorId => { readings[sensorId] = sense(sensorId, payload, def.args); });
+  return E.renderWidget(def, DEFAULT_MANIFEST, readings, 0);
+}
+const SGR = { red: "\x1b[31m", green: "\x1b[32m", yellow: "\x1b[33m" };
+check("default gauge: block steps at 20/40/60/80", () =>
+  [[19.9, "▁ 20%"], [20, "▃ 20%"], [40, "▅ 40%"], [60, "▇ 60%"], [80, "█ 80%"]].forEach(([used, face]) =>
+    assert.ok(E.stripAnsi(faceOf("gauge", { context_window: { used_percentage: used } })).startsWith(face), used + " -> " + face)));
+check("default gauge: usable 70 turns yellow, 90 red", () =>
+  [[69.9, "green"], [70, "yellow"], [89.9, "yellow"], [90, "red"]].forEach(([used, color]) =>
+    assert.ok(faceOf("gauge", { context_window: { used_percentage: used } }).includes(SGR[color]), used + " -> " + color)));
+check("default windows: remaining <= 20 red, <= 45 yellow, else green", () =>
+  [[80, "red"], [79, "yellow"], [55, "yellow"], [54, "green"]].forEach(([used, color]) =>
+    assert.ok(faceOf("window-5h", { rate_limits: { five_hour: { used_percentage: used } } }).includes(SGR[color] + (100 - used) + "%"), used + " -> " + color)));
+check("default spend: $2.50/h yellow, $6/h red; clock from 60 s", () => {
+  [[2.49, "green"], [2.5, "yellow"], [5.99, "yellow"], [6, "red"]].forEach(([usd, color]) =>
+    assert.ok(faceOf("spend", { cost: { total_cost_usd: usd, total_duration_ms: 3600000 } }).includes(SGR[color]), usd + " -> " + color));
+  assert.strictEqual(E.stripAnsi(faceOf("clock", { cost: { total_duration_ms: 59999 } })).trim(), "");
+  assert.ok(E.stripAnsi(faceOf("clock", { cost: { total_duration_ms: 60000 } })).startsWith("⏱ 1m0s"));
+});
+check("default badge, trap and the 7d pipe", () => {
+  assert.ok(faceOf("badge", { model: { id: "claude-haiku" }, effort: { level: "max" } }).includes("🥉\x1b[33m★"));
+  const trap = faceOf("trap", { model: { id: "x[1m]" } });
+  assert.ok(trap.includes(SGR.yellow + "⚠") && trap.includes("claudectl://tip/warn+1M-context-burns-usage-credits-fast"));
+  assert.strictEqual(E.resolveWidget(defaultWidget("trap"), DEFAULT_MANIFEST, {}, 0).state, "hidden");
+  assert.ok(E.stripAnsi(E.renderBar(DEFAULT_MANIFEST, FULL, "", 0)).includes(" │ 📅"));
+});
+check("default cost and tokens fit realistic extremes", () => {
+  assert.ok(!E.stripAnsi(faceOf("cost", { cost: { total_cost_usd: 1234.56 } })).includes("…"));
+  assert.ok(faceOf("tokens", { context_window: { total_input_tokens: 1234567890 } }).includes("total+1234567890"));
+});
+
 /* the webapp previews with sensors.sample.json, so its keys must be the
    engine's real reading keys (plan Task 9, checked per sensor as it lands) */
 [["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL]]
