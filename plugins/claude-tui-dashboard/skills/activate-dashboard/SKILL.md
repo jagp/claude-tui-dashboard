@@ -47,17 +47,24 @@ If the invocation carries an argument that parses as a JSON object, do NOT
 deploy anything. This is the seam for the future state where activation
 consumes a dashboard config (the web editor's exported artifact):
 
-1. Validate the object as a `version: 2` manifest (the shape is in
-   `docs/superpowers/specs/2026-11-22-widget-engine-lean.md` §3) with the
-   engine's own check, so the reasons match what the statusline would do:
+1. Validate the object as a `version: 2` manifest (the shape is in the
+   repo's `docs/superpowers/specs/2026-11-22-widget-engine-lean.md` §3, and
+   `${CLAUDE_PLUGIN_ROOT}/statusline/dashboard.default.json` is a full
+   example) with the engine's own check, so the reasons match what the
+   statusline would do. Run this in bash exactly as written, pasting the
+   object in place of `<the object>` on its own lines. The quoted heredoc
+   passes it as data on stdin, so no character in it can reach the shell;
+   keep the closing `MANIFEST_EOF` at the start of its line:
 
-   ```bash
-   node -e "const r=require(process.argv[1]).validateManifest(JSON.parse(process.argv[2]));console.log(JSON.stringify(r))" "${CLAUDE_PLUGIN_ROOT}/statusline/statusline-contract.js" '<the object>'
-   ```
+```bash
+node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let r;try{r=require(process.argv[1]).validateManifest(JSON.parse(s))}catch(e){r={ok:false,reason:"not valid JSON"}}console.log(JSON.stringify(r))})' "${CLAUDE_PLUGIN_ROOT}/statusline/statusline-contract.js" <<'MANIFEST_EOF'
+<the object>
+MANIFEST_EOF
+```
 
    It prints `{"ok":true}` or `{"ok":false,"reason":"…"}` (for example
    `version must be 2`, `widget "a" needs a positive integer width`,
-   `duplicate widget id "a"`).
+   `duplicate widget id "a"`, `not valid JSON`).
 2. Output ONLY the object itself — one fenced code block, no prose
    before or after, no file writes, no settings changes.
 3. Unknown keys pass through untouched (forward compatibility). If the check
@@ -132,7 +139,9 @@ Windows commands is unreliable.
 Pipe a sample payload through the deployed script and confirm the default
 bar's four rows render (model badge first on row 1, the ⑂ branch or 📂
 folder link first on row 3), and that the output is not the one-line
-"statusline-contract.js missing" message:
+"statusline-contract.js missing" message. (If the user already has their own
+`~/.claude/dashboard.json`, the bar is theirs instead: check that it renders
+its rows, which may have no links at all.)
 
 ```bash
 echo '{"model":{"id":"claude-opus-5"},"effort":{"level":"high"},"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":1753500000}},"context_window":{"total_input_tokens":1200,"total_output_tokens":345},"workspace":{"current_dir":"'$HOME'"},"transcript_path":"'$HOME'/.claude/t.jsonl"}' | node ~/.claude/statusline.js

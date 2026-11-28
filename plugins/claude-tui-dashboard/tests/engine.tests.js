@@ -781,6 +781,32 @@ check("activate deploys dashboard.default.json; unregister and deactivate remove
   assert.ok(!/\bv1\b|row 3/.test(read("skills/diagnose/SKILL.md")), "diagnose no longer mentions v1 or row 3");
 });
 
+/* activate's JSON-argument mode: run the skill's own bash block, as an agent
+   following it would, on the shipped default (it contains apostrophes), a
+   bad manifest, bad JSON, and an object that tries to inject a command */
+check("activate config-mode command: safe quoting, engine reasons", () => {
+  if (spawnSync("bash", ["-c", "true"]).status !== 0) return;              /* no bash here: nothing to test */
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "activate-dashboard", "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
+  const block = (skill.match(/```bash\n([\s\S]*?validateManifest[\s\S]*?)```/) || [])[1];
+  assert.ok(block && block.includes("<the object>"), "the command block with its <the object> placeholder");
+  const root = path.join(__dirname, "..").replace(/\\/g, "/");
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "config-mode-"));
+  /* as a script file: Windows mangles non-ASCII (the emoji) in a bash -c argument */
+  const runWith = object => {
+    fs.writeFileSync(path.join(cwd, "step.sh"), block.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, root).replace("<the object>", () => object));
+    return spawnSync("bash", ["step.sh"], { encoding: "utf8", cwd });
+  };
+  /* LF, as an agent pastes it (a CRLF checkout would hide the heredoc's end marker from bash) */
+  const shipped = fs.readFileSync(path.join(__dirname, "..", "statusline", "dashboard.default.json"), "utf8").replace(/\r\n/g, "\n");
+  assert.deepStrictEqual(JSON.parse(runWith(shipped).stdout), { ok: true });
+  assert.deepStrictEqual(JSON.parse(runWith('{"version":1,"row":[]}').stdout), { ok: false, reason: "version must be 2" });
+  assert.strictEqual(JSON.parse(runWith("{nope").stdout).ok, false, "bad JSON is a reason, not a stack trace");
+  const injected = runWith(`{"version":2,"rows":[],"widgets":[],"note":"a'; echo INJECTED > injected.txt; echo '"}`);
+  assert.deepStrictEqual(JSON.parse(injected.stdout), { ok: true });
+  assert.ok(!fs.existsSync(path.join(cwd, "injected.txt")), "the object is data, never shell");
+  fs.rmSync(cwd, { recursive: true, force: true });
+});
+
 /* the webapp previews with sensors.sample.json, so its keys must be the
    engine's real reading keys (plan Task 9, checked per sensor as it lands) */
 [["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL],
