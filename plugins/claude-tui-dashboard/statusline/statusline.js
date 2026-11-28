@@ -148,17 +148,12 @@ if (RUN_AS_PROGRAM) {
 // "gauge"); the sensors below only report the readings they key on.
 
 // Session buddy, a growth ladder over cumulative session activity (#45596
-// "Bring Back Buddy", the glyph state-machine version). Thresholds are score
-// ceilings over lines-touched + minutes-alive + ktokens-fed. The mood face
-// rides in the tooltip as ASCII kaomoji, because the URI channel only carries
-// bytes 32-126 — the emoji holds the emotion, the tooltip holds the vitals.
-const PET_STAGES = [
-  [5, "🥚"],
-  [25, "🐣"],
-  [75, "🐥"],
-  [200, "🦕"],
-  [Infinity, "🐉"],
-];
+// "Bring Back Buddy", the glyph state-machine version). These are the score
+// ceilings of levels 1-5 over lines-touched + minutes-alive + ktokens-fed;
+// the "pet" widget's ramps turn the level into 🥚 🐣 🐥 🦕 🐉 and the mood
+// into an ASCII kaomoji for the tooltip (the URI channel only carries bytes
+// 32-126 — the emoji holds the emotion, the tooltip holds the vitals).
+const PET_STAGE_CEILINGS = [5, 25, 75, 200, Infinity];
 
 // --- identity sensor (August §7) -----------------------------------------------
 //
@@ -191,11 +186,6 @@ function identitySensor(d) {
 const C = { red: "31", green: "32", yellow: "33", magenta: "35", cyan: "36" };
 const col = (c, s) => `\x1b[${c}m${s}\x1b[39m`;
 const dim = (s) => `\x1b[2m${s}\x1b[22m`;
-
-// Dim separator between line-1 meters: quieter than the old "  |  " so the
-// data carries the color and the plumbing recedes — and two cells narrower,
-// which the denser bar needs.
-const SEP = " \x1b[2m|\x1b[22m ";
 
 // --- clickable links (OSC 8) ------------------------------------------------
 
@@ -413,11 +403,12 @@ function costSensor(d) {
 
 // Prompt-cache countdown, sensed from the transcript tail (claude-powerline's
 // method): the last usage block names the TTL tier (ephemeral_1h vs 5m) and
-// its timestamp anchors the countdown. Warm = 🔥 with m:ss left (yellow in
-// the final minute); expired = a dim 🧊 — the next message pays a fresh cache
-// write. Reads only the last 64KB of the transcript; hidden when there's no
-// transcript, no usage yet, or the transcript is a day cold (dead session).
-function cacheSegment(d) {
+// its timestamp anchors the countdown. Reads only the last 64KB.
+// Readings: state ("warm" | "cold": cold = the next message pays a fresh
+// cache write), ttl ("1h" | "5m"), left ("4:12") and leftMs while warm,
+// expiredAt ("15:20") once cold; the others are null.
+// Absent: no transcript, no usage line yet, or a day cold (dead session).
+function cacheSensor(d) {
   try {
     const tp = d?.transcript_path;
     if (!tp) return null;
@@ -453,17 +444,11 @@ function cacheSegment(d) {
     if (lastTs == null) return null;
     const age = Date.now() - lastTs;
     if (age > 86400000) return null;
-    const ttlTxt = ttlMs === 3600000 ? "1h" : "5m";
+    const ttl = ttlMs === 3600000 ? "1h" : "5m";
     const left = ttlMs - age;
-    if (left <= 0) {
-      return tip(
-        ["cache", "cold", "TTL", ttlTxt, "expired", hm(new Date(lastTs + ttlMs)), "next-msg-rewrites-cache"],
-        dim("🧊"),
-      );
-    }
-    const t = `${Math.floor(left / 60000)}:${pad2(Math.floor((left % 60000) / 1000))}`;
-    const color = left < 60000 ? C.yellow : C.green;
-    return tip(["cache", "warm", t, "left", "TTL", ttlTxt], `🔥 ${col(color, t)}`);
+    if (left <= 0) return { state: "cold", left: null, leftMs: null, ttl, expiredAt: hm(new Date(lastTs + ttlMs)) };
+    const text = `${Math.floor(left / 60000)}:${pad2(Math.floor((left % 60000) / 1000))}`;
+    return { state: "warm", left: text, leftMs: left, ttl, expiredAt: null };
   } catch {
     return null;
   }
@@ -542,9 +527,10 @@ function smallChips(d) {
 
 // Which account is this terminal burning quota on (#20131)? Best-effort read
 // of CC's own config (~/.claude.json — version-fragile by nature), cached six
-// hours in the state dir because that file can be megabytes. Glyph-only in
-// the bar; the identity lives in the hover. Hidden when unknown.
-function accountChip() {
+// hours in the state dir because that file can be megabytes (an unknown
+// answer is cached too). Readings: email, org (null when not set).
+// Absent when the email is unknown.
+function accountSensor() {
   try {
     let acct = readState("account.json");
     if (!acct || Date.now() - (acct.at || 0) > 21600000) {
@@ -559,7 +545,7 @@ function accountChip() {
       writeState("account.json", acct);
     }
     if (!acct.email) return null;
-    return tip(["account", acct.email, acct.org || ""], "👤");
+    return { email: acct.email, org: acct.org || null };
   } catch {
     return null;
   }
@@ -573,7 +559,11 @@ function accountChip() {
 // rate-limit runway). Pure glyph state-machine, zero cost, and honest: a
 // frazzled dragon means your context and quota really are under pressure.
 // CLAUDE_TUI_DASHBOARD_NO_PET=1 for minimalists.
-function petSegment(d) {
+// Readings: score (lines + minutes + ktokens, 2 decimals), level (1-5, by
+// PET_STAGE_CEILINGS; the manifest maps it to 🥚…🐉), mood (cozy · busy ·
+// worried · frazzled; the manifest maps it to a kaomoji), fedK (ktokens,
+// rounded), alive ("1h30m"), lines. Absent when score ≤ 0 or switched off.
+function petSensor(d) {
   try {
     if (process.env.CLAUDE_TUI_DASHBOARD_NO_PET) return null;
     const cost = d?.cost || {};
@@ -583,39 +573,22 @@ function petSegment(d) {
     const ktok = ((cw.total_input_tokens || 0) + (cw.total_output_tokens || 0)) / 1000;
     const score = lines + mins + ktok;
     if (score <= 0) return null;
-    let lvl = PET_STAGES.length;
-    let glyph = PET_STAGES[PET_STAGES.length - 1][1];
-    for (let i = 0; i < PET_STAGES.length; i++) {
-      if (score < PET_STAGES[i][0]) {
-        lvl = i + 1;
-        glyph = PET_STAGES[i][1];
-        break;
-      }
-    }
+    const level = PET_STAGE_CEILINGS.findIndex((ceiling) => score < ceiling) + 1;
     const pct = Number(cw.used_percentage) || 0;
     const rl5 = d?.rate_limits?.five_hour?.used_percentage;
     const rem5 = rl5 != null ? 100 - rl5 : null;
     let mood = "cozy";
-    let face = "(^-^)";
-    if (pct >= 80 || (rem5 != null && rem5 <= 15)) {
-      mood = "frazzled";
-      face = "(x_x)";
-    } else if (pct >= 60 || (rem5 != null && rem5 <= 35)) {
-      mood = "worried";
-      face = "(o_o;)";
-    } else if (lines > 0) {
-      mood = "busy";
-      face = "(>w<)";
-    }
-    return tip(
-      [
-        "buddy", `Lv.${lvl}`, face, mood,
-        "fed", `${Math.round(ktok)}k`, "tokens",
-        "alive", fmtDur(cost.total_duration_ms),
-        "touched", lines, "lines",
-      ],
-      glyph,
-    );
+    if (pct >= 80 || (rem5 != null && rem5 <= 15)) mood = "frazzled";
+    else if (pct >= 60 || (rem5 != null && rem5 <= 35)) mood = "worried";
+    else if (lines > 0) mood = "busy";
+    return {
+      score: Number(score.toFixed(2)),
+      level,
+      mood,
+      fedK: Math.round(ktok),
+      alive: fmtDur(cost.total_duration_ms),
+      lines,
+    };
   } catch {
     return null;
   }
@@ -628,7 +601,10 @@ function petSegment(d) {
 // session, and once the same payload has been re-rendering for >2.5 minutes
 // (a long turn — CC freezes the payload mid-turn) the stamp turns yellow with
 // a * and the hover says how long it has been frozen.
-function staleSegment(d, rawJson) {
+// Readings: stamp ("12:05:09"), frozen (bool), frozenFor ("3m20s", null
+// unless frozen). Never absent. Reads the raw payload from tick.raw.
+function staleSensor(d, args, tick) {
+  const rawJson = tick && tick.raw;
   try {
     const now = Date.now();
     let frozenMs = 0;
@@ -645,13 +621,8 @@ function staleSegment(d, rawJson) {
     }
     const t = new Date(now);
     const stamp = `${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`;
-    const parts = ["rendered", stamp];
-    let text = dim(stamp);
-    if (frozenMs > 150000) {
-      parts.push("payload-frozen", fmtDur(frozenMs), "(long-turn?)");
-      text = col(C.yellow, `${stamp}*`);
-    }
-    return tip(parts, text);
+    const frozen = frozenMs > 150000;
+    return { stamp, frozen, frozenFor: frozen ? fmtDur(frozenMs) : null };
   } catch {
     return null;
   }
@@ -668,7 +639,11 @@ function staleSegment(d, rawJson) {
 // 🪫 red when the tank runs dry BEFORE the reset stamp — the one state that
 // deserves alarm (#16157's exact anxiety). Every fs error is swallowed —
 // telemetry must never cost the statusline.
-function burnSegment(d) {
+// Readings: rate (% per hour), rateText ("4.2", whole from 10 up), emptyAt
+// ("18:40", the projected empty time), dryBeforeReset (bool), resetAt
+// ("15:20", null without a reset time), sevenDayUsed, samples (history size).
+// The sample is appended even when the result is absent (August §6.1).
+function burnSensor(d) {
   const rl = d?.rate_limits;
   const sid = d?.session_id;
   if (!rl || !sid) return null;
@@ -695,16 +670,16 @@ function burnSegment(d) {
     if (delta <= 0) return null;
     const rate = delta / ((cur.t - base.t) / 3600000); // % per hour
     const empty = new Date(cur.t + ((100 - cur.five_hour_used) / rate) * 3600000);
-    const rateTxt = rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1);
     const resetsAt = rl.five_hour?.resets_at != null ? new Date(rl.five_hour.resets_at * 1000) : null;
-    const dryBeforeReset = !!(resetsAt && empty < resetsAt);
-    const glyph = dryBeforeReset ? "🪫" : "🔋";
-    const color = dryBeforeReset ? C.red : rate >= 15 ? C.yellow : C.green;
-    const parts = ["burn", `${rateTxt}%/h`, "5h-empty", `~${hm(empty)}`];
-    if (dryBeforeReset && resetsAt) parts.push("RUNS-DRY-BEFORE-RESET", hm(resetsAt));
-    if (cur.seven_day_used != null) parts.push("7d", `${cur.seven_day_used}%`, "used");
-    parts.push("samples", hist.length);
-    return tip(parts, `${glyph} ${col(color, `${rateTxt}%/h`)} empty ~${hm(empty)}`);
+    return {
+      rate: Number(rate.toFixed(1)),
+      rateText: rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1),
+      emptyAt: hm(empty),
+      dryBeforeReset: !!(resetsAt && empty < resetsAt),
+      resetAt: resetsAt ? hm(resetsAt) : null,
+      sevenDayUsed: cur.seven_day_used,
+      samples: hist.length,
+    };
   } catch {
     return null;
   }
@@ -1002,25 +977,16 @@ const PR_STYLE = {
 
 function render(d, rawJson) {
   // Legacy line 1, shrinking as segments become manifest widgets (plan
-  // Tasks 5-8). Already ported, in dashboard.default.json: the badge, the
-  // context gauge and trap, the rate windows, tokens, cost, spend rate and
-  // clock. Still here: burn projection and cache warmth, then the tail.
-  const segs = [burnSegment(d), cacheSegment(d)].filter(Boolean);
+  // Tasks 5-8). Already ported, in dashboard.default.json: badge, gauge,
+  // trap, windows, burn, tokens, cost, spend, clock, cache, account, pet,
+  // stale. Still here: the session chip, churn and the mode chips.
 
   // Identity tail: hued session chip, churn badge, tiny mode chips, account,
   // buddy — and the staleness clock dead last: the bar signs its own render.
-  const tail = [
-    sessionChip(d),
-    churnSegment(d?.cost),
-    ...smallChips(d),
-    accountChip(),
-    petSegment(d),
-    staleSegment(d, rawJson),
-  ]
+  const line1 = [sessionChip(d), churnSegment(d?.cost), ...smallChips(d)]
     .filter(Boolean)
     .join(" ");
 
-  const line1 = [segs.join(SEP), tail].filter(Boolean).join("   ");
 
   // Navigation line: branch/worktree → open the folder via the OS handler
   // (Explorer/Finder in a passthrough terminal); PR → GitHub. The branch link
@@ -1106,7 +1072,7 @@ function render(d, rawJson) {
   const line2Parts = [...nav];
   if (buttons.length) line2Parts.push(buttons.join(" "));
 
-  const lines = [line1];
+  const lines = line1 ? [line1] : [];   // empty once every line-1 segment is ported
   if (line2Parts.length) lines.push(line2Parts.join("   "));
   // Bridge while the sensors move into the manifest (plan Tasks 5-8; deleted
   // in Task 8): the manifest's rows print first (renderBar, below), then
@@ -1202,6 +1168,11 @@ const SENSORS = {
   windows: windowsSensor,
   tokens: tokensSensor,
   cost: costSensor,
+  burn: burnSensor,
+  cache: cacheSensor,
+  stale: staleSensor,
+  pet: petSensor,
+  account: accountSensor,
 };
 
 // readings for one widget, keyed by sensor id, as resolveWidget expects

@@ -430,12 +430,117 @@ check("default cost and tokens fit realistic extremes", () => {
   assert.ok(faceOf("tokens", { context_window: { total_input_tokens: 1234567890 } }).includes("total+1234567890"));
 });
 
+/* Task 6: a stop's `say` is a word list; "{@ramp.say}" as a whole tooltip
+   word expands to it, dropping whole if any of its words drops (August §5.3) */
+check("tooltip {@ramp.say} expands the needle's words", () => {
+  const def = { ramps: { tank: { on: "dry", stops: [{ is: true, say: ["RUNS-DRY", "{resetAt}"] }, { glyph: "ok" }] } } };
+  const tip = (readings) => E.resolveTooltip(["burn", "{@tank.say}", "x"], { burn: readings }, ["burn"], def);
+  assert.strictEqual(tip({ dry: true, resetAt: "15:20" }), "burn+RUNS-DRY+15:20+x");
+  assert.strictEqual(tip({ dry: false, resetAt: "15:20" }), "burn+x", "catch-all stop has no say");
+  assert.strictEqual(tip({ dry: true, resetAt: null }), "burn+x", "a say word drops: the whole say drops");
+});
+
+/* stateful sensors write under ~/.claude/dashboard-state: run them with
+   HOME/USERPROFILE pointed at a throwaway directory */
+function withHome(body) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "engine-home-"));
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = home; process.env.USERPROFILE = home;
+  try { body(home, path.join(home, ".claude", "dashboard-state")); }
+  finally {
+    for (const name of Object.keys(saved)) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
+const djb2 = text => { let h = 5381; for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0; return h.toString(36).padStart(7, "0").slice(0, 7); };
+
+check("burn readings, history side effect, absence", () => withHome((home, state) => {
+  const history = path.join(state, FULL.session_id + ".json");
+  assert.strictEqual(sense("burn", FULL), null, "first sample: no trend yet");
+  assert.strictEqual(JSON.parse(fs.readFileSync(history, "utf8")).length, 1, "but the sample is kept");
+  writeJson(history, [{ t: Date.now() - 300000, five_hour_used: 20, seven_day_used: 60 }]);
+  const burn = sense("burn", FULL);
+  assert.strictEqual(burn.rateText, "41");
+  assert.strictEqual(Math.round(burn.rate), 41);
+  assert.match(burn.emptyAt, /^\d{1,2}:\d{2}$/);
+  assert.match(burn.resetAt, /^\d{1,2}:\d{2}$/);
+  assert.strictEqual(burn.dryBeforeReset, false, "the fixture's reset is in the past");
+  assert.strictEqual(burn.sevenDayUsed, 61.2);
+  assert.strictEqual(burn.samples, 2);
+  writeJson(history, [{ t: Date.now() - 300000, five_hour_used: 90, seven_day_used: 60 }]);
+  assert.strictEqual(sense("burn", FULL), null, "usage fell (a reset): absent");
+  const soon = JSON.parse(JSON.stringify(FULL));
+  soon.rate_limits.five_hour.resets_at = Math.floor(Date.now() / 1000) + 4 * 3600;
+  writeJson(history, [{ t: Date.now() - 300000, five_hour_used: 20, seven_day_used: 60 }]);
+  assert.strictEqual(sense("burn", soon).dryBeforeReset, true);
+  assert.strictEqual(JSON.parse(fs.readFileSync(history, "utf8")).length, 2, "history grows each tick");
+  assert.strictEqual(sense("burn", MINIMAL), null, "no rate limits: absent, and nothing to sample");
+}));
+check("cache readings from the transcript tail", () => withHome(home => {
+  const transcript = path.join(home, "t.jsonl");
+  const entry = ageMs => JSON.stringify({ timestamp: new Date(Date.now() - ageMs).toISOString(),
+    message: { usage: { input_tokens: 5, cache_creation: { ephemeral_5m_input_tokens: 100 } } } }) + "\n";
+  fs.writeFileSync(transcript, entry(60000));
+  const warm = sense("cache", { transcript_path: transcript });
+  assert.strictEqual(warm.state, "warm");
+  assert.strictEqual(warm.ttl, "5m");
+  assert.match(warm.left, /^[34]:\d\d$/);
+  assert.ok(warm.leftMs > 230000 && warm.leftMs <= 240000);
+  assert.strictEqual(warm.expiredAt, null);
+  fs.writeFileSync(transcript, entry(600000));
+  const cold = sense("cache", { transcript_path: transcript });
+  assert.deepStrictEqual([cold.state, cold.left, cold.leftMs], ["cold", null, null]);
+  assert.match(cold.expiredAt, /^\d{1,2}:\d{2}$/);
+  fs.writeFileSync(transcript, entry(2 * 86400000));
+  assert.strictEqual(sense("cache", { transcript_path: transcript }), null, "a day cold: dead session");
+  assert.strictEqual(sense("cache", FULL), null, "no transcript file");
+  assert.strictEqual(sense("cache", MINIMAL), null);
+}));
+check("stale readings: render stamp, frozen payload", () => withHome((home, state) => {
+  const fresh = sense("stale", FULL);
+  assert.match(fresh.stamp, /^\d\d:\d\d:\d\d$/);
+  assert.deepStrictEqual([fresh.frozen, fresh.frozenFor], [false, null]);
+  writeJson(path.join(state, "meta-" + FULL.session_id + ".json"), { h: djb2(""), first: Date.now() - 200000 });
+  const frozen = sense("stale", FULL);
+  assert.strictEqual(frozen.frozen, true);
+  assert.strictEqual(frozen.frozenFor, "3m20s");
+  assert.strictEqual(sense("stale", MINIMAL).frozen, false, "no session id: never frozen, never absent");
+}));
+check("pet readings and the kill switch", () => {
+  assert.deepStrictEqual(sense("pet", FULL), { score: 336.31, level: 5, mood: "busy", fedK: 96, alive: "1h30m", lines: 150 });
+  assert.strictEqual(sense("pet", MINIMAL), null);
+  const worried = JSON.parse(JSON.stringify(FULL));
+  worried.context_window.used_percentage = 65;
+  assert.strictEqual(sense("pet", worried).mood, "worried");
+  worried.rate_limits.five_hour.used_percentage = 90;
+  assert.strictEqual(sense("pet", worried).mood, "frazzled");
+  process.env.CLAUDE_TUI_DASHBOARD_NO_PET = "1";
+  try { assert.strictEqual(sense("pet", FULL), null); } finally { delete process.env.CLAUDE_TUI_DASHBOARD_NO_PET; }
+});
+check("account readings from ~/.claude.json, cached six hours", () => withHome((home, state) => {
+  assert.strictEqual(sense("account", FULL), null, "unknown");
+  fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@b.c", organizationName: "Acme" } }));
+  assert.strictEqual(sense("account", FULL), null, "the cached null holds for six hours");
+  fs.rmSync(path.join(state, "account.json"));
+  assert.deepStrictEqual(sense("account", FULL), { email: "a@b.c", org: "Acme" });
+}));
+
 /* the webapp previews with sensors.sample.json, so its keys must be the
    engine's real reading keys (plan Task 9, checked per sensor as it lands) */
-[["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL]]
+[["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL]]
   .forEach(([id, payload, args]) =>
     check("sensors.sample.json keys match the " + id + " sensor", () =>
       assert.deepStrictEqual(Object.keys(SAMPLE[id]).sort(), Object.keys(sense(id, payload, args)).sort())));
+/* the stateful ones need a seeded home to be present at all */
+check("sensors.sample.json keys match burn, cache, stale, account", () => withHome((home, state) => {
+  writeJson(path.join(state, FULL.session_id + ".json"), [{ t: Date.now() - 300000, five_hour_used: 20, seven_day_used: 60 }]);
+  const transcript = path.join(home, "t.jsonl");
+  fs.writeFileSync(transcript, JSON.stringify({ timestamp: new Date().toISOString(), message: { usage: { input_tokens: 1 } } }) + "\n");
+  fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@b.c" } }));
+  const live = { burn: sense("burn", FULL), cache: sense("cache", { transcript_path: transcript }), stale: sense("stale", FULL), account: sense("account", FULL) };
+  for (const id of Object.keys(live)) assert.deepStrictEqual(Object.keys(SAMPLE[id]).sort(), Object.keys(live[id]).sort(), id);
+}));
 
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

@@ -9,6 +9,7 @@
   "context": {"used": 42.3, "percent": 42, "size": 200000, "usedTok": 84600, "usableSize": 167000, "usable": 50.7, "usablePct": "50.7%", "remaining": 57.7, "trap": true},
   "windows": {"count": 2, "key": "five_hour", "short": "5h", "used": 23.4, "remaining": 77, "resetStamp": "14:40"},
   "burn": {
+    "rate": 4.2,
     "rateText": "4.2",
     "emptyAt": "18:40",
     "dryBeforeReset": false,

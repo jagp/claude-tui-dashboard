@@ -3,8 +3,8 @@
   "version": 2,
   "hideAbsent": false,
   "rows": [
-    { "row": 1, "separator": "space", "budget": 90 },
-    { "row": 2, "separator": "space", "budget": 20 }
+    { "row": 1, "separator": "space", "budget": 110 },
+    { "row": 2, "separator": "space", "budget": 50 }
   ],
   "widgets": [
     { "id": "badge", "row": 1, "slot": 1, "width": 3, "sensor": "identity",
@@ -56,12 +56,23 @@
       "tooltip": ["{short}", "{used}%", ["resets", "{resetStamp}"], "remaining", "{remaining}%"],
       "meta": { "widthNote": "📅 2 + space 1 + 100% 4 + \" [12/31 23:59]\" 14 = 21" } },
 
-    { "id": "tokens", "row": 1, "slot": 7, "width": 11, "sensor": "tokens",
+    { "id": "burn", "row": 1, "slot": 7, "width": 22, "sensor": "burn",
+      "ramps": {
+        "tank": { "on": "dryBeforeReset", "stops": [
+          { "is": true, "glyph": "🪫", "say": ["RUNS-DRY-BEFORE-RESET", "{resetAt}"] }, { "glyph": "🔋" } ] },
+        "heat": { "on": "rate", "stops": [
+          { "on": "dryBeforeReset", "is": true, "color": "red" }, { "atLeast": 15, "color": "yellow" }, { "color": "green" } ] } },
+      "glyph": "@tank",
+      "label": [ { "text": "{glyph} " }, { "text": "{rateText}%/h", "color": "@heat" }, { "text": " empty ~{emptyAt}" } ],
+      "tooltip": ["burn", "{rateText}%/h", "5h-empty", "~{emptyAt}", "{@tank.say}", ["7d", "{sevenDayUsed}%", "used"], "samples", "{samples}"],
+      "meta": { "widthNote": "battery 2 + space 1 + \"999%/h\" 6 + \" empty ~23:59\" 13 = 22" } },
+
+    { "id": "tokens", "row": 1, "slot": 8, "width": 11, "sensor": "tokens",
       "label": "Σ {total}",
       "tooltip": ["in", "{in}", "out", "{out}", "cache-r", "{cacheRead}", "cache-w", "{cacheWrite}", ["cache-hit", "{cacheHit}"], "total", "{total}"],
       "meta": { "widthNote": "Σ 1 + space 1 + 9 digits (under a billion tokens) = 11" } },
 
-    { "id": "cost", "row": 1, "slot": 8, "width": 10, "sensor": "cost",
+    { "id": "cost", "row": 1, "slot": 9, "width": 10, "sensor": "cost",
       "label": "~{usd}",
       "tooltip": ["estimated", "{usd}", "wall", "{wall}", "api", "{api}"],
       "meta": { "widthNote": "~ 1 + \"$9999.99\" 8 = 9, +1 spare = 10" } },
@@ -77,6 +88,35 @@
       "ramps": { "clock": { "on": "wallMs", "stops": [ { "atLeast": 60000, "label": "⏱ {wall}" } ] } },
       "label": "{@clock.label}",
       "tooltip": ["session", "{wall}", "api", "{api}", "api-share", "{apiShare}%"],
-      "meta": { "widthNote": "⏱ 1 (no emoji presentation) + space 1 + \"99h59m\" 6 = 8, +1 for 100h+ = 9" } }
+      "meta": { "widthNote": "⏱ 1 (no emoji presentation) + space 1 + \"99h59m\" 6 = 8, +1 for 100h+ = 9" } },
+
+    { "id": "cache", "row": 2, "slot": 3, "width": 8, "sensor": "cache",
+      "ramps": {
+        "icon": { "on": "state", "stops": [ { "is": "warm", "glyph": "🔥" }, { "glyph": "🧊", "color": "dim" } ] },
+        "hurry": { "on": "leftMs", "stops": [ { "below": 60000, "color": "yellow" }, { "color": "green" } ] } },
+      "label": [ { "text": "{@icon}", "color": "@icon" }, { "text": " {left}", "color": "@hurry" } ],
+      "tooltip": ["cache", "{state}", ["{left}", "left"], "TTL", "{ttl}", ["expired", "{expiredAt}", "next-msg-rewrites-cache"]],
+      "meta": { "widthNote": "flame 2 + space 1 + \"59:59\" 5 (1h TTL) = 8" } },
+
+    { "id": "account", "row": 2, "slot": 20, "width": 2, "sensor": "account", "hideAbsent": true,
+      "glyph": "👤", "tooltip": ["account", "{email}", "{org}"],
+      "meta": { "widthNote": "👤 2" } },
+
+    { "id": "pet", "row": 2, "slot": 21, "width": 2, "sensor": "pet", "hideAbsent": true,
+      "ramps": {
+        "stage": { "on": "level", "stops": [
+          { "is": 1, "glyph": "🥚" }, { "is": 2, "glyph": "🐣" }, { "is": 3, "glyph": "🐥" }, { "is": 4, "glyph": "🦕" }, { "glyph": "🐉" } ] },
+        "face": { "on": "mood", "stops": [
+          { "is": "frazzled", "label": "(x_x)" }, { "is": "worried", "label": "(o_o;)" }, { "is": "busy", "label": "(>w<)" }, { "label": "(^-^)" } ] } },
+      "glyph": "@stage",
+      "tooltip": ["buddy", "Lv.{level}", "{@face.label}", "{mood}", "fed", "{fedK}k", "tokens", "alive", "{alive}", "touched", "{lines}", "lines"],
+      "meta": { "widthNote": "every stage is a 2-cell emoji" } },
+
+    { "id": "stale", "row": 2, "slot": 22, "width": 9, "sensor": "stale",
+      "ramps": { "mark": { "on": "frozen", "stops": [
+        { "is": true, "label": "{stamp}*", "color": "yellow" }, { "label": "{stamp}", "color": "dim" } ] } },
+      "label": "{@mark.label}", "color": "@mark",
+      "tooltip": ["rendered", "{stamp}", ["payload-frozen", "{frozenFor}", "(long-turn?)"]],
+      "meta": { "widthNote": "\"12:05:09\" 8 + \"*\" when frozen = 9" } }
   ]
 }
