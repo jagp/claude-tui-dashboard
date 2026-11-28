@@ -4,7 +4,7 @@
   "hideAbsent": false,
   "rows": [
     { "row": 1, "separator": "space", "budget": 110 },
-    { "row": 2, "separator": "space", "budget": 50 }
+    { "row": 2, "separator": "space", "budget": 130 }
   ],
   "widgets": [
     { "id": "badge", "row": 1, "slot": 1, "width": 3, "sensor": "identity",
@@ -97,6 +97,43 @@
       "label": [ { "text": "{@icon}", "color": "@icon" }, { "text": " {left}", "color": "@hurry" } ],
       "tooltip": ["cache", "{state}", ["{left}", "left"], "TTL", "{ttl}", ["expired", "{expiredAt}", "next-msg-rewrites-cache"]],
       "meta": { "widthNote": "flame 2 + space 1 + \"59:59\" 5 (1h TTL) = 8" } },
+
+    { "id": "session", "row": 2, "slot": 4, "width": 21, "sensor": "session",
+      "label": "{name}", "color": "256:{hue}",
+      "tooltip": ["session", "{id}", "click", "copies", "id"], "action": "claudectl://copy/{id}",
+      "meta": { "widthNote": "a session name of 21 (\"dashboard-possibility\"); longer names end in …, the id is 8" } },
+
+    { "id": "churn", "row": 2, "slot": 5, "width": 10, "sensor": "churn", "hideAbsent": true,
+      "label": [ { "text": "+{added}", "color": "green" }, { "text": "-{removed}", "color": "red" } ],
+      "tooltip": ["lines", "added", "{added}", "removed", "{removed}", "net={net}"],
+      "meta": { "widthNote": "\"+9999-9999\" = 10" } },
+
+    { "id": "vim", "row": 2, "slot": 6, "width": 7, "sensor": "modes",
+      "ramps": { "vimc": { "on": "vim", "stops": [ { "is": "INSERT", "color": "green" }, { "is": "VISUAL", "color": "magenta" }, { "color": "dim" } ] } },
+      "label": "{vim}", "color": "@vimc", "tooltip": ["vim", "{vim}"],
+      "meta": { "widthNote": "\"V-BLOCK\" = 7" } },
+
+    { "id": "thinking", "row": 2, "slot": 7, "width": 2, "sensor": "modes",
+      "ramps": { "on": { "on": "thinking", "stops": [ { "is": true, "glyph": "💭" } ] } },
+      "label": "{@on}", "tooltip": ["thinking", "enabled"],
+      "meta": { "widthNote": "💭 2" } },
+
+    { "id": "fast", "row": 2, "slot": 8, "width": 2, "sensor": "modes",
+      "ramps": { "on": { "on": "fast", "stops": [ { "is": true, "glyph": "⚡" } ] } },
+      "label": "{@on}", "tooltip": ["fast-mode", "on"],
+      "meta": { "widthNote": "⚡ has emoji presentation: 2" } },
+
+    { "id": "agent", "row": 2, "slot": 9, "width": 15, "sensor": "modes",
+      "label": "🤖 {agentShort}", "tooltip": ["agent", "{agentName}"],
+      "meta": { "widthNote": "🤖 2 + space 1 + 12 chars = 15" } },
+
+    { "id": "style", "row": 2, "slot": 10, "width": 14, "sensor": "modes",
+      "label": "🎨 {style}", "tooltip": ["output-style", "{style}"],
+      "meta": { "widthNote": "🎨 2 + space 1 + \"explanatory\" 11 = 14" } },
+
+    { "id": "dirs", "row": 2, "slot": 11, "width": 5, "sensor": "modes",
+      "label": "📂+{addedCount}", "tooltip": ["added-dirs", "{addedList}"],
+      "meta": { "widthNote": "📂 2 + \"+99\" 3 = 5" } },
 
     { "id": "account", "row": 2, "slot": 20, "width": 2, "sensor": "account", "hideAbsent": true,
       "glyph": "👤", "tooltip": ["account", "{email}", "{org}"],

@@ -131,7 +131,8 @@ check("composeUri rule", () => {
 });
 
 /* 10. never throw: deployed without statusline-contract.js beside it, the
-       statusline still prints its bar and exits 0 */
+       statusline exits 0 and prints one line naming the missing file and
+       the fix (the widgets need the contract; there is no bar without it) */
 check("statusline prints without statusline-contract.js", () => {
   const lonely = fs.mkdtempSync(path.join(os.tmpdir(), "statusline-alone-"));
   try {
@@ -141,7 +142,7 @@ check("statusline prints without statusline-contract.js", () => {
       input: fixture, encoding: "utf8", env: { ...process.env, HOME: lonely, USERPROFILE: lonely, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1" }
     });
     assert.strictEqual(run.status, 0, run.stderr);
-    assert.ok(run.stdout.trim().length > 0 && run.stdout.trim() !== "status", "printed: " + JSON.stringify(run.stdout));
+    assert.ok(run.stdout.includes("statusline-contract.js") && run.stdout.includes("activate-dashboard"), "printed: " + JSON.stringify(run.stdout));
   } finally {
     fs.rmSync(lonely, { recursive: true, force: true });
   }
@@ -558,9 +559,48 @@ check("burn heat reads the unrounded rate", () => withHome((home, state) => {
   assert.ok(sense("burn", FULL).rate < 15);
 }));
 
+/* Task 7: session, churn, modes */
+check("session readings: name else id prefix, a stable readable hue", () => {
+  const full = sense("session", FULL);
+  assert.deepStrictEqual([full.id, full.name], [FULL.session_id, "dashboard-possibility"]);
+  assert.ok(Number.isInteger(full.hue) && full.hue >= 16 && full.hue <= 231);
+  assert.strictEqual(sense("session", FULL).hue, full.hue, "same id, same hue");
+  assert.strictEqual(sense("session", MINIMAL).name, "min00000");
+  assert.strictEqual(sense("session", {}), null);
+});
+check("churn readings: signed net; absent at zero", () => {
+  assert.deepStrictEqual(sense("churn", FULL), { added: 120, removed: 30, net: "+90" });
+  assert.strictEqual(sense("churn", { cost: { total_lines_added: 1, total_lines_removed: 6 } }).net, "-5");
+  assert.strictEqual(sense("churn", MINIMAL), null);
+});
+check("modes readings: never absent; off chips read null/false", () => {
+  assert.deepStrictEqual(sense("modes", FULL), { vim: "NORMAL", thinking: true, fast: true, agentName: "reviewer", agentShort: "reviewer",
+    style: "explanatory", addedDirs: [], addedCount: null, addedList: null });
+  assert.deepStrictEqual(sense("modes", MINIMAL), { vim: null, thinking: false, fast: false, agentName: null, agentShort: null,
+    style: null, addedDirs: [], addedCount: null, addedList: null });
+  const busy = sense("modes", { agent: { name: "a-very-long-agent-name" }, output_style: { name: "default" }, workspace: { added_dirs: ["C:\\one", "C:\\two"] } });
+  assert.deepStrictEqual([busy.agentShort, busy.style, busy.addedCount, busy.addedList], ["a-very-long-", null, 2, "C:\\one C:\\two"]);
+});
+check("default session, churn and mode-chip widgets", () => {
+  const session = faceOf("session", FULL);
+  assert.ok(session.includes("\x1b[38;5;" + sense("session", FULL).hue + "mdashboard-possibility"));
+  assert.ok(session.includes("/do/" + encodeURIComponent("claudectl://copy/" + FULL.session_id)));
+  assert.ok(faceOf("churn", FULL).includes(SGR.green + "+120\x1b[39m" + SGR.red + "-30"));
+  assert.ok(faceOf("churn", FULL).includes("claudectl://tip/lines+added+120+removed+30+net=+90"));
+  const vim = mode => faceOf("vim", { vim: { mode } });
+  assert.ok(vim("insert").includes(SGR.green + "INSERT") && vim("visual").includes("\x1b[35mVISUAL") && vim("normal").includes("\x1b[2mNORMAL"));
+  for (const [id, face] of [["thinking", "💭"], ["fast", "⚡"], ["agent", "🤖 reviewer"], ["style", "🎨 explanatory"]])
+    assert.ok(faceOf(id, FULL).includes(face), id);
+  for (const id of ["vim", "thinking", "fast", "agent", "style", "dirs"])
+    assert.strictEqual(E.stripAnsi(faceOf(id, MINIMAL)), " ".repeat(defaultWidget(id).width), id + " off: blank, no link");
+  const dirs = faceOf("dirs", { workspace: { added_dirs: ["C:\\one", "C:\\two"] } });
+  assert.ok(dirs.includes("📂+2") && dirs.includes("claudectl://tip/added-dirs+C:\\one+C:\\two"));
+});
+
 /* the webapp previews with sensors.sample.json, so its keys must be the
    engine's real reading keys (plan Task 9, checked per sensor as it lands) */
-[["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL]]
+[["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL],
+ ["session", FULL], ["churn", FULL], ["modes", FULL]]
   .forEach(([id, payload, args]) =>
     check("sensors.sample.json keys match the " + id + " sensor", () =>
       assert.deepStrictEqual(Object.keys(SAMPLE[id]).sort(), Object.keys(sense(id, payload, args)).sort())));

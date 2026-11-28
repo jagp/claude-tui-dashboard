@@ -64,8 +64,10 @@ const RUN_AS_PROGRAM = require.main === module;
 // its preview cannot drift from what prints here. activate-dashboard deploys
 // both files to ~/.claude.
 // Loaded defensively: if the file is missing, CONTRACT stays null and the
-// legacy bar still prints (the engine must never throw).
+// bar is one line naming the missing file and the fix (CONTRACT_MISSING;
+// the widgets can't render without it, and the engine must never throw).
 let CONTRACT = null;
+const CONTRACT_MISSING = "⚠ statusline-contract.js missing beside statusline.js: run /claude-tui-dashboard:activate-dashboard";
 try {
   CONTRACT = require(path.join(__dirname, "statusline-contract.js"));
 } catch {}
@@ -458,69 +460,57 @@ function cacheSensor(d) {
 
 // The session's name (else the id's first 8 chars), tinted by a stable hash of
 // the id so the same session always wears the same color across renders and
-// panes. Hover carries the full id; a click offers to copy it (tip/do compose:
-// the handler confirms, then dispatches claudectl://copy/ via the allowlist).
-function sessionChip(d) {
+// panes. (The widget's hover carries the full id; a click offers to copy it.)
+// Readings: id, name, hue (an ANSI-256 index). Absent without a session_id.
+function sessionSensor(d) {
   const sid = d?.session_id;
   if (!sid) return null;
   const s = String(sid);
-  const name = d?.session_name || s.slice(0, 8);
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   // Map into the 6×6×6 ANSI-256 cube, reflecting away from the near-black
   // corner so every hue stays readable on a dark background.
   let r = h % 6, g = ((h / 6) | 0) % 6, b = ((h / 36) | 0) % 6;
   if (r + g + b < 4) { r = 5 - r; g = 5 - g; b = 5 - b; }
-  const c = 16 + 36 * r + 6 * g + b;
-  const uri =
-    tipUrl(["session", s, "click", "copies", "id"]) +
-    "/do/" + encodeURIComponent("claudectl://copy/" + s);
-  return linkWrap(uri, `\x1b[38;5;${c}m${name}\x1b[39m`);
+  return { id: s, name: d?.session_name || s.slice(0, 8), hue: 16 + 36 * r + 6 * g + b };
 }
 
 // --- churn badge (±lines) ----------------------------------------------------
 
-// Lines added/removed this session, green-on-red, smart-hidden at zero so a
-// read-only session stays quiet. Hover carries the net.
-function churnSegment(cost) {
-  const add = Number(cost?.total_lines_added) || 0;
-  const rem = Number(cost?.total_lines_removed) || 0;
-  if (!add && !rem) return null;
-  // Net rides in one "net=+90" token — a bare "+90" word would collide with
-  // the tooltip's own + separators and read as "net++90".
-  const net = add - rem;
-  return tip(
-    ["lines", "added", add, "removed", rem, `net=${net >= 0 ? "+" : ""}${net}`],
-    `${col(C.green, `+${add}`)}${col(C.red, `-${rem}`)}`,
-  );
+// Lines added/removed this session. Readings: added, removed, net (signed
+// text, "+90" / "-5"; the widget writes it as one "net=+90" tooltip word, as
+// a bare "+90" would collide with the tooltip's own + separators).
+// Absent when both are zero, so a read-only session stays quiet.
+function churnSensor(d) {
+  const added = Number(d?.cost?.total_lines_added) || 0;
+  const removed = Number(d?.cost?.total_lines_removed) || 0;
+  if (!added && !removed) return null;
+  const net = added - removed;
+  return { added, removed, net: `${net >= 0 ? "+" : ""}${net}` };
 }
 
 // --- small mode chips ---------------------------------------------------------
 
-// Tiny presence indicators, each smart-hidden when its field is absent so the
-// quiet path stays quiet: vim mode (colored by mode — INSERT green, VISUAL
-// magenta, NORMAL dim), 💭 extended thinking, ⚡ fast mode, 🤖 running agent,
-// 🎨 non-default output style, 📂+n added workspace dirs (hover lists them).
-function smallChips(d) {
-  const chips = [];
-  if (d?.vim?.mode) {
-    const mode = String(d.vim.mode).toUpperCase();
-    const dress =
-      mode === "INSERT" ? col(C.green, mode) : mode === "VISUAL" ? col(C.magenta, mode) : dim(mode);
-    chips.push(tip(["vim", mode], dress));
-  }
-  if (d?.thinking?.enabled) chips.push(tip(["thinking", "enabled"], "💭"));
-  if (d?.fast_mode) chips.push(tip(["fast-mode", "on"], "⚡"));
-  if (d?.agent?.name) {
-    chips.push(tip(["agent", d.agent.name], `🤖 ${String(d.agent.name).slice(0, 12)}`));
-  }
+// Tiny presence indicators; each mode-chip widget renders blank when its
+// reading is off, so the quiet path stays quiet. Readings: vim (the mode,
+// upper-cased, e.g. "NORMAL"), thinking, fast (bools), agentName and
+// agentShort (first 12 chars), style (null when "default"), addedDirs (the
+// list), addedCount (null at 0) and addedList (the dirs space-joined, for
+// the hover: the tooltip turns each space into a word break). Never absent.
+function modesSensor(d) {
+  const dirs = Array.isArray(d?.workspace?.added_dirs) ? d.workspace.added_dirs.map(String) : [];
   const style = d?.output_style?.name;
-  if (style && style !== "default") chips.push(tip(["output-style", style], `🎨 ${style}`));
-  const dirs = d?.workspace?.added_dirs;
-  if (Array.isArray(dirs) && dirs.length) {
-    chips.push(tip(["added-dirs", ...dirs], `📂+${dirs.length}`));
-  }
-  return chips;
+  return {
+    vim: d?.vim?.mode ? String(d.vim.mode).toUpperCase() : null,
+    thinking: !!d?.thinking?.enabled,
+    fast: !!d?.fast_mode,
+    agentName: d?.agent?.name ? String(d.agent.name) : null,
+    agentShort: d?.agent?.name ? String(d.agent.name).slice(0, 12) : null,
+    style: style && style !== "default" ? String(style) : null,
+    addedDirs: dirs,
+    addedCount: dirs.length || null,
+    addedList: dirs.length ? dirs.join(" ") : null,
+  };
 }
 
 // --- account chip (👤) -------------------------------------------------------
@@ -976,14 +966,9 @@ const PR_STYLE = {
 };
 
 function render(d, rawJson) {
-  // Legacy line 1, shrinking as segments become manifest widgets (plan
-  // Tasks 5-8). Already ported, in dashboard.default.json: badge, gauge,
-  // trap, windows, burn, tokens, cost, spend, clock, cache, account, pet,
-  // stale. Still here: the hued session chip, churn badge, tiny mode chips.
-  const line1 = [sessionChip(d), churnSegment(d?.cost), ...smallChips(d)]
-    .filter(Boolean)
-    .join(" ");
-
+  if (!CONTRACT) return CONTRACT_MISSING;
+  // Today's line 1 is fully ported to dashboard.default.json rows 1-2 (plan
+  // Tasks 5-7). What remains below is the legacy navigation line (Task 8).
   // Navigation line: branch/worktree → open the folder via the OS handler
   // (Explorer/Finder in a passthrough terminal); PR → GitHub. The branch link
   // is followed by the git-intel counters (their own hover unit).
@@ -1068,8 +1053,7 @@ function render(d, rawJson) {
   const line2Parts = [...nav];
   if (buttons.length) line2Parts.push(buttons.join(" "));
 
-  const lines = line1 ? [line1] : [];   // empty once every line-1 segment is ported
-  if (line2Parts.length) lines.push(line2Parts.join("   "));
+  const lines = line2Parts.length ? [line2Parts.join("   ")] : [];
   // Bridge while the sensors move into the manifest (plan Tasks 5-8; deleted
   // in Task 8): the manifest's rows print first (renderBar, below), then
   // today's hard-coded lines for every segment not ported yet.
@@ -1169,6 +1153,9 @@ const SENSORS = {
   stale: staleSensor,
   pet: petSensor,
   account: accountSensor,
+  session: sessionSensor,
+  churn: churnSensor,
+  modes: modesSensor,
 };
 
 // readings for one widget, keyed by sensor id, as resolveWidget expects
