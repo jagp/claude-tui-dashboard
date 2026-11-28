@@ -1244,7 +1244,7 @@ function renderWidget(def, manifest, readings, now) {
 // A v1 file, bad JSON, or a missing file all just fall through. Never throws.
 function readManifest(file) {
   try {
-    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+    const doc = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")); // Windows editors may add a BOM
     return CONTRACT.validateManifest(doc).ok ? doc : null;
   } catch {
     return null;
@@ -1279,6 +1279,7 @@ function widgetReadings(def, payload, tick) {
     if (!tick.memo.has(key)) {
       let reading = null;
       try { reading = SENSORS[id](payload, args, tick); } catch {}
+      if (!reading || typeof reading !== "object") reading = null;    // readings are objects; anything else = absent
       tick.memo.set(key, reading);
     }
     readings[id] = tick.memo.get(key);

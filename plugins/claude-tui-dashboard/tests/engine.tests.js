@@ -276,6 +276,21 @@ check("several rows, in rows order", () =>
   assert.deepStrictEqual(plainBar({ version: 2, rows: [{ row: 2, separator: "space" }, { row: 1, separator: "space" }],
     widgets: [{ id: "a", row: 1, slot: 1, width: 1, label: "a" }, { id: "b", row: 2, slot: 1, width: 1, label: "b" }] }), ["b", "a"]));
 
+check("separator names like Object methods fall back, never print undefined", () => {
+  assert.deepStrictEqual(plainBar(oneRow([
+    { id: "a", row: 1, slot: 1, width: 1, label: "a" },
+    { id: "b", row: 1, slot: 2, width: 1, label: "b", sep: "constructor" }])), ["a b"]);
+  assert.deepStrictEqual(plainBar({ version: 2, rows: [{ row: 1, separator: "toString" }], widgets: [
+    { id: "a", row: 1, slot: 1, width: 1, label: "a" }, { id: "b", row: 1, slot: 2, width: 1, label: "b" }] }), ["a b"]);
+  assert.strictEqual(E.rowWidth({ row: 1, separator: "toString" }, [{ slot: 1, width: 1 }, { slot: 2, width: 1 }]), 3);
+});
+check("a row with no widgets prints no line", () =>
+  assert.deepStrictEqual(plainBar({ version: 2, rows: [{ row: 1 }, { row: 2 }, { row: 3 }],
+    widgets: [{ id: "a", row: 1, slot: 1, width: 1, label: "a" }, { id: "c", row: 3, slot: 1, width: 1, label: "c" }] }), ["a", "c"]));
+check("a sensor that returns a non-object is absent", () =>
+  withSensor("test-string", () => "abc", () =>
+    assert.deepStrictEqual(plainBar(oneRow([{ id: "a", row: 1, slot: 1, width: 1, sensor: "test-string", label: "{length}" }])), ["◐"])));
+
 /* loadManifest: the user's file when valid v2, else the shipped default
    (both paths redirectable for tests), else null. Never throws. */
 check("loadManifest: user file, else default, else null", () => {
@@ -290,6 +305,8 @@ check("loadManifest: user file, else default, else null", () => {
     process.env.DASHBOARD_DEFAULT_JSON = fallback;
     fs.writeFileSync(user, JSON.stringify(good));
     assert.deepStrictEqual(E.loadManifest(), good, "valid v2");
+    fs.writeFileSync(user, "﻿" + JSON.stringify(good));             /* Windows editors add a BOM */
+    assert.deepStrictEqual(E.loadManifest(), good, "valid v2 with a BOM");
     for (const body of [JSON.stringify({ version: 1, row: [] }), "{nope", JSON.stringify(oneRow([{ id: "w", row: 1, slot: 1 }]))]) {
       fs.writeFileSync(user, body);
       assert.deepStrictEqual(E.loadManifest(), shipped, "fallback for " + body);

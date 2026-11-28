@@ -24,6 +24,7 @@ function run(input, extraEnv) {
       USERPROFILE: fakeHome,
       HOME: fakeHome,
       CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1",
+      DASHBOARD_DEFAULT_JSON: "", // never a developer's own default manifest
       ...extraEnv,
     },
   });
