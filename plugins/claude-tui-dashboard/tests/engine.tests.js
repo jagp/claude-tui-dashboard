@@ -205,6 +205,12 @@ check("a ramp or template that throws renders as absent", () => {
   assert.strictEqual(render({ sensor: "s", glyph: "@r", ramps, width: 2 }, boom), "\x1b[2m◐\x1b[22m ");
   assert.strictEqual(render({ sensor: "s", label: "{dry}", width: 2 }, boom), "\x1b[2m◐\x1b[22m ");
 });
+check("a color named like an Object method is no color", () => {
+  assert.strictEqual(render({ label: "ab", color: "toString" }), "ab  ");
+  assert.strictEqual(render({ label: "ab", color: "constructor" }), "ab  ");
+});
+check("renderWidget never throws, even on a width too big to print", () =>
+  assert.doesNotThrow(() => render({ label: "ab", width: 2 ** 30 })));
 /* sweep: every dress x short / overflow / wide cut / placeholder / hidden
    prints exactly `width` visible cells */
 ["plain", "link", "button"].forEach(dress => {

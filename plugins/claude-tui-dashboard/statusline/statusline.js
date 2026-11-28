@@ -1262,7 +1262,8 @@ function render(d, rawJson) {
 function sgrPair(color, linked) {
   const c256 = /^256:(\d{1,3})$/.exec(color);
   if (color === "dim") return linked ? ["2;4", "22;24"] : ["2", "22"];
-  const code = c256 ? "38;5;" + c256[1] : C[color];
+  const named = Object.prototype.hasOwnProperty.call(C, color) ? C[color] : undefined; // not "toString" & co.
+  const code = c256 ? "38;5;" + c256[1] : named;
   if (!code) return linked ? ["4;36", "24;39"] : null;             // none, or a name we don't know
   return linked ? ["4;" + code, "24;39"] : [code, "39"];
 }
@@ -1272,13 +1273,19 @@ function paint(text, color, linked) {
   return pair ? `\x1b[${pair[0]}m${text}\x1b[${pair[1]}m` : text;
 }
 
+// Never throws: a def the contract can't survive (say, a width too big to
+// build as a string) prints nothing rather than taking the bar down.
 function renderWidget(def, manifest, readings, now) {
-  const widget = CONTRACT.resolveWidget(def, manifest, readings, now);
-  const linked = widget.dress !== "plain";
-  let body = widget.segments.map(segment => paint(segment.text, segment.color, linked)).join("");
-  if (widget.uri && body) body = linkWrap(widget.uri, body);
-  if (widget.dress === "button") body = dim("[") + body + dim("]");
-  return body + " ".repeat(widget.padding);
+  try {
+    const widget = CONTRACT.resolveWidget(def, manifest, readings, now);
+    const linked = widget.dress !== "plain";
+    let body = widget.segments.map(segment => paint(segment.text, segment.color, linked)).join("");
+    if (widget.uri && body) body = linkWrap(widget.uri, body);
+    if (widget.dress === "button") body = dim("[") + body + dim("]");
+    return body + " ".repeat(widget.padding);
+  } catch {
+    return "";
+  }
 }
 
 // For tests/engine.tests.js: when required (not run as a program), hand over
