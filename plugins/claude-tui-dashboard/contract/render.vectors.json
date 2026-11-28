@@ -283,6 +283,74 @@
       "readings": {},
       "now": 0,
       "expectRows": ["hi"]
+    },
+    {
+      "name": "ramp-glyph",
+      "note": "August 5.4: stops tried in order, first match is the needle; a bare \"@id\" glyph means {@id}",
+      "manifest": {
+        "version": 2,
+        "rows": [{"row": 1, "separator": "space"}],
+        "widgets": [
+          {"id": "dry", "row": 1, "slot": 1, "width": 2, "sensor": "burn", "glyph": "@tank",
+           "ramps": {"tank": {"on": "dryBeforeReset", "stops": [{"is": true, "glyph": "🪫"}, {"glyph": "🔋"}]}}},
+          {"id": "wet", "row": 1, "slot": 2, "width": 2, "sensor": "other", "glyph": "@tank",
+           "ramps": {"tank": {"on": "dryBeforeReset", "stops": [{"is": true, "glyph": "🪫"}, {"glyph": "🔋"}]}}}
+        ]
+      },
+      "readings": {"burn": {"dryBeforeReset": true}, "other": {"dryBeforeReset": false}},
+      "now": 0,
+      "expectRows": ["🪫 🔋"]
+    },
+    {
+      "name": "ramp-stop-on",
+      "note": "a stop may read its own reading (the burn heat ramp); same ramp, three readings",
+      "manifest": {
+        "version": 2,
+        "rows": [{"row": 1, "separator": "space"}],
+        "widgets": [
+          {"id": "a", "row": 1, "slot": 1, "width": 3, "sensors": {"b": "one"}, "label": "{@heat.label}",
+           "ramps": {"heat": {"on": "b.rate", "stops": [{"on": "b.dry", "is": true, "label": "DRY"}, {"atLeast": 15, "label": "hot"}, {"label": "ok"}]}}},
+          {"id": "b", "row": 1, "slot": 2, "width": 3, "sensors": {"b": "two"}, "label": "{@heat.label}",
+           "ramps": {"heat": {"on": "b.rate", "stops": [{"on": "b.dry", "is": true, "label": "DRY"}, {"atLeast": 15, "label": "hot"}, {"label": "ok"}]}}},
+          {"id": "c", "row": 1, "slot": 3, "width": 3, "sensors": {"b": "three"}, "label": "{@heat.label}",
+           "ramps": {"heat": {"on": "b.rate", "stops": [{"on": "b.dry", "is": true, "label": "DRY"}, {"atLeast": 15, "label": "hot"}, {"label": "ok"}]}}}
+        ]
+      },
+      "readings": {"one": {"rate": 3, "dry": true}, "two": {"rate": 20, "dry": false}, "three": {"rate": 3, "dry": false}},
+      "now": 0,
+      "expectRows": ["DRY hot ok "]
+    },
+    {
+      "name": "ramp-matchers",
+      "note": "isNot, present, below, atMost, above; each widget's first stop fails on the boundary, its second matches; a wrong match prints x",
+      "manifest": {
+        "version": 2,
+        "rows": [{"row": 1, "separator": "space"}],
+        "widgets": [
+          {"id": "a", "row": 1, "slot": 1, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "mode", "stops": [{"isNot": "on", "glyph": "x"}, {"isNot": "off", "glyph": "1"}, {"glyph": "x"}]}}},
+          {"id": "b", "row": 1, "slot": 2, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "mode", "stops": [{"present": false, "glyph": "x"}, {"present": true, "glyph": "2"}, {"glyph": "x"}]}}},
+          {"id": "c", "row": 1, "slot": 3, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "gone", "stops": [{"present": true, "glyph": "x"}, {"present": false, "glyph": "3"}, {"glyph": "x"}]}}},
+          {"id": "d", "row": 1, "slot": 4, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "n", "stops": [{"below": 5, "glyph": "x"}, {"below": 6, "glyph": "4"}, {"glyph": "x"}]}}},
+          {"id": "e", "row": 1, "slot": 5, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "n", "stops": [{"atMost": 4, "glyph": "x"}, {"atMost": 5, "glyph": "5"}, {"glyph": "x"}]}}},
+          {"id": "f", "row": 1, "slot": 6, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "n", "stops": [{"above": 5, "glyph": "x"}, {"above": 4, "glyph": "6"}, {"glyph": "x"}]}}}
+        ]
+      },
+      "readings": {"s": {"mode": "on", "n": 5}},
+      "now": 0,
+      "expectRows": ["1 2 3 4 5 6"]
+    },
+    {
+      "name": "ramp-no-match-drops",
+      "note": "no stop matches: every reference to the ramp resolves empty, so its unit drops",
+      "manifest": {
+        "version": 2,
+        "rows": [{"row": 1, "separator": "space"}],
+        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 3, "sensor": "s", "label": ["a", "{@r}"],
+                     "ramps": {"r": {"on": "mode", "stops": [{"is": "x", "glyph": "X"}]}}}]
+      },
+      "readings": {"s": {"mode": "on"}},
+      "now": 0,
+      "expectRows": ["a  "]
     }
   ]
 }

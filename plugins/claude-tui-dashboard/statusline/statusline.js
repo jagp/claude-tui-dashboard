@@ -1241,6 +1241,46 @@ function render(d, rawJson) {
   return lines.join("\n");
 }
 
+// --- widget render (engine v2) ---------------------------------------------
+//
+// The contract (statusline-contract.js resolveWidget) does everything that
+// is plain text: readings -> templates and ramps -> fit to exactly `width`
+// cells, split into colored segments plus trailing padding. This section
+// only adds the escape codes, per August §5.5:
+//
+//   color      plain dress          link dress
+//   none       as-is                \e[4;36m … \e[24;39m   (osc8's look)
+//   red etc.   \e[3Xm … \e[39m      \e[4;3Xm … \e[24;39m
+//   dim        \e[2m … \e[22m       \e[2;4m … \e[22;24m
+//   256:N      \e[38;5;Nm … \e[39m  \e[4;38;5;Nm … \e[24;39m
+//
+//   1. wrap each segment in its color (link look when dress is link/button)
+//   2. a URI wraps all the content once in an OSC 8 envelope (linkWrap);
+//      on a plain widget that envelope is the hover tooltip, unstyled
+//   3. button: dim "[" … "]" around it (as button() above does)
+//   4. padding last, bare: never colored, never inside the link
+function sgrPair(color, linked) {
+  const c256 = /^256:(\d{1,3})$/.exec(color);
+  if (color === "dim") return linked ? ["2;4", "22;24"] : ["2", "22"];
+  const code = c256 ? "38;5;" + c256[1] : C[color];
+  if (!code) return linked ? ["4;36", "24;39"] : null;             // none, or a name we don't know
+  return linked ? ["4;" + code, "24;39"] : [code, "39"];
+}
+
+function paint(text, color, linked) {
+  const pair = sgrPair(color, linked);
+  return pair ? `\x1b[${pair[0]}m${text}\x1b[${pair[1]}m` : text;
+}
+
+function renderWidget(def, manifest, readings, now) {
+  const widget = CONTRACT.resolveWidget(def, manifest, readings, now);
+  const linked = widget.dress !== "plain";
+  let body = widget.segments.map(segment => paint(segment.text, segment.color, linked)).join("");
+  if (widget.uri && body) body = linkWrap(widget.uri, body);
+  if (widget.dress === "button") body = dim("[") + body + dim("]");
+  return body + " ".repeat(widget.padding);
+}
+
 // For tests/engine.tests.js: when required (not run as a program), hand over
-// the contract functions this engine runs on.
-if (!RUN_AS_PROGRAM) module.exports = CONTRACT || {};
+// the contract functions this engine runs on, plus the engine's own.
+if (!RUN_AS_PROGRAM) module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget }) : {};

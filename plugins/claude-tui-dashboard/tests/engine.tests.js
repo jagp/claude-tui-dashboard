@@ -147,5 +147,79 @@ check("statusline prints without statusline-contract.js", () => {
   }
 });
 
+/* 11. one widget, with color and link dress (plan Task 3; August 5.5, 5.6)
+       renderWidget is the engine's: the contract fits plain text, then
+       statusline.js wraps the fitted text in escape codes. Padding always
+       sits outside both the color and the link. */
+const BARE = { version: 2, rows: [{ row: 1, separator: "space" }], widgets: [] };
+const widget = fields => Object.assign({ id: "w", row: 1, slot: 1, width: 4 }, fields);
+const link = (uri, text) => "\x1b]8;;" + uri + "\x1b\\" + text + "\x1b]8;;\x1b\\";
+const render = (fields, readings, now, manifest) => E.renderWidget(widget(fields), manifest || BARE, readings || {}, now || 0);
+
+check("overflow with color: cut first, wrapped once", () =>
+  assert.strictEqual(render({ label: "abcdef", color: "red" }), "\x1b[31mabc…\x1b[39m"));
+check("short text: padding outside the color", () =>
+  assert.strictEqual(render({ label: "ab", color: "green" }), "\x1b[32mab\x1b[39m  "));
+check("parts keep their own colors across the cut", () =>
+  assert.strictEqual(render({ label: [{ text: "ab", color: "green" }, { text: "cdef", color: "red" }] }),
+    "\x1b[32mab\x1b[39m\x1b[31mc…\x1b[39m"));
+check("parts in the widget color merge into one wrap", () =>
+  assert.strictEqual(render({ label: ["a", "b"], color: "yellow" }), "\x1b[33mab\x1b[39m  "));
+check("dim and 256 colors", () => {
+  assert.strictEqual(render({ label: "ab", color: "dim" }), "\x1b[2mab\x1b[22m  ");
+  assert.strictEqual(render({ sensor: "s", label: "ab", color: "256:{n}" }, { s: { n: 208 } }), "\x1b[38;5;208mab\x1b[39m  ");
+});
+check("color \"@ramp\" means the needle's color", () => {
+  const heat = { heat: { on: "rate", stops: [{ atLeast: 15, color: "yellow" }, { color: "green" }] } };
+  assert.strictEqual(render({ sensor: "s", label: "{rate}", ramps: heat, color: "@heat" }, { s: { rate: 20 } }), "\x1b[33m20\x1b[39m  ");
+  assert.strictEqual(render({ sensor: "s", label: [{ text: "{rate}", color: "@heat" }], ramps: heat }, { s: { rate: 2 } }), "\x1b[32m2\x1b[39m   ");
+});
+check("August 5.4 tank: 🪫 when dry before reset, else 🔋", () => {
+  const tank = { tank: { on: "dryBeforeReset", stops: [{ is: true, glyph: "🪫" }, { glyph: "🔋" }] } };
+  assert.strictEqual(render({ sensor: "burn", glyph: "@tank", ramps: tank, width: 2 }, { burn: { dryBeforeReset: true } }), "🪫");
+  assert.strictEqual(render({ sensor: "burn", glyph: "@tank", ramps: tank, width: 2 }, { burn: { dryBeforeReset: false } }), "🔋");
+});
+check("absent: dim placeholder frame by time; hidden: blank", () => {
+  assert.strictEqual(render({ sensor: "s", label: "{x}", width: 3 }, {}, 0), "\x1b[2m◐\x1b[22m  ");
+  assert.strictEqual(render({ sensor: "s", label: "{x}", width: 3 }, {}, 1000), "\x1b[2m◓\x1b[22m  ");
+  assert.strictEqual(render({ sensor: "s", label: "{x}", width: 3, hideAbsent: true }, {}, 0), "   ");
+});
+check("link dress: envelope around the fitted text only", () =>
+  assert.strictEqual(render({ label: "hi", action: "https://x", dress: "link", width: 5 }),
+    link("https://x", "\x1b[4;36mhi\x1b[24;39m") + "   "));
+check("link dress with a color", () =>
+  assert.strictEqual(render({ label: "hi", action: "https://x", dress: "link", color: "red", width: 2 }),
+    link("https://x", "\x1b[4;31mhi\x1b[24;39m")));
+check("button dress: dim brackets count toward the width", () =>
+  assert.strictEqual(render({ label: "go", action: "https://x", dress: "button", width: 6 }),
+    "\x1b[2m[\x1b[22m" + link("https://x", "\x1b[4;36mgo\x1b[24;39m") + "\x1b[2m]\x1b[22m  "));
+check("tooltip on a plain widget: bare envelope, text not restyled", () =>
+  assert.strictEqual(render({ label: "hi", tooltip: ["100%", "two words"] }),
+    link("claudectl://tip/100%25+two+words", "hi") + "  "));
+check("tooltip and action: tip/do URI", () =>
+  assert.strictEqual(render({ label: "hi", tooltip: ["t"], action: "claudectl://copy/abc", width: 2 }),
+    link("claudectl://tip/t/do/" + encodeURIComponent("claudectl://copy/abc"), "hi")));
+check("a ramp or template that throws renders as absent", () => {
+  const boom = { s: { get dry() { throw new Error("boom"); } } };
+  const ramps = { r: { on: "dry", stops: [{ is: true, glyph: "!" }] } };
+  assert.strictEqual(render({ sensor: "s", glyph: "@r", ramps, width: 2 }, boom), "\x1b[2m◐\x1b[22m ");
+  assert.strictEqual(render({ sensor: "s", label: "{dry}", width: 2 }, boom), "\x1b[2m◐\x1b[22m ");
+});
+/* sweep: every dress x short / overflow / wide cut / placeholder / hidden
+   prints exactly `width` visible cells */
+["plain", "link", "button"].forEach(dress => {
+  [["ab", {}], ["abcdefgh", {}], ["中文字", {}], ["{x}", { sensor: "s" }], ["{x}", { sensor: "s", hideAbsent: true }]]
+    .forEach(([label, extra]) => {
+      for (let width = 3; width <= 7; width++)
+        check("renderWidget width " + JSON.stringify([dress, label, extra, width]), () => {
+          const fields = Object.assign({ label, dress, action: "https://x", color: "red", width }, extra);
+          const printed = render(fields);
+          assert.strictEqual(E.cellWidth(printed), width);
+          /* the engine prints what the webapp previews, plus escape codes only */
+          assert.strictEqual(E.stripAnsi(printed), E.resolveWidget(widget(fields), BARE, {}, 0).text);
+        });
+    });
+});
+
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

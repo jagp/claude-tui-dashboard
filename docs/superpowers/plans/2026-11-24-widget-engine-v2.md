@@ -256,7 +256,7 @@ Steps per task:
 - Produces, in the contract block:
   - `toManifest(state): object`, a valid v2 manifest.
   - `fromManifest(doc): state`
-  - `previewRows(manifest, readings, now): string[]`, plain text with simple `{alias.reading}` substitution and fragment dropping. Ramps preview as their first stop (Claude's call: the webapp is not a second engine).
+  - `previewRows(manifest, readings, now): string[]`, plain text with simple `{alias.reading}` substitution and fragment dropping. Ramps preview as their first stop (Claude's call: the webapp is not a second engine). *Superseded 2026-11-28: ramps are matched in the shared contract file, so the preview matches them for real.*
 
 - [ ] **Step 1: Failing tests.** `fromManifest(toManifest(s))` round-trips the default state. `previewRows` of a manifest built from `layout.vectors.json` equals `expectRows`. A widget with absent sample readings previews the placeholder frame chosen by `now`.
 - [ ] **Step 2: Run.** Expected: FAIL.

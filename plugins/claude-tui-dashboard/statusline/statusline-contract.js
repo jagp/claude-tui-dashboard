@@ -76,9 +76,19 @@ function cellWidth(text) {
              add "…", then pad (a space fills the gap left by a cut
              through a 2-cell grapheme) */
 function fitText(text, width) {
+  const fitted = fitParts(text, width);
+  return fitted.content + " ".repeat(fitted.padding);
+}
+
+/* The same fit, with the content and the padding kept apart: the engine
+   colors and links the content only, then appends the padding bare. (The
+   padding can't be found by trimming: a label may end in a real space.)
+   Returns { content, padding, cut }: cut = the text was too wide, and
+   content is then `kept` (a prefix of text) + "…". */
+function fitParts(text, width) {
   const plain = String(text);
   const total = cellWidth(plain);
-  if (total <= width) return plain + " ".repeat(width - total);
+  if (total <= width) return { content: plain, padding: width - total, cut: false };
   let kept = "", used = 0;
   for (const grapheme of graphemes(plain)) {
     const cells = graphemeWidth(grapheme);
@@ -86,7 +96,7 @@ function fitText(text, width) {
     kept += grapheme;
     used += cells;
   }
-  return kept + "…" + " ".repeat(width - used - 1);
+  return { content: kept + "…", padding: width - used - 1, cut: true };
 }
 
 /* ---------- layout (lean §4) ----------
@@ -124,8 +134,9 @@ function rowWidth(rowDef, defs, separators) {
 /* ---------- templates (August §5.3) ----------
    A template is a string with {placeholders}:
      {glyph}            the widget's resolved glyph
-     {@ramp} {@ramp.x}  a ramp's needle; the preview uses the FIRST stop
-                        (the webapp is not a second engine)
+     {@ramp} {@ramp.x}  a field of a ramp's needle: the first stop whose
+                        matcher holds (August §5.4; see `needle` below).
+                        Engine and webapp preview both match for real.
      {alias.reading}    a reading of a bound sensor (lean §3)
      {reading}          with exactly one bound sensor, reads that sensor
                         (the shorthand the August §9 examples use)
@@ -141,18 +152,63 @@ function readPath(root, path) {
   return path.reduce((node, key) => (node === null || node === undefined ? undefined : node[key]), root);
 }
 
+/* A reading by name: "alias.path" reads that bound sensor; with exactly
+   one bound sensor a bare "path" reads it. Templates and ramps share this. */
+function readReading(name, scope) {
+  const path = String(name).split(".");
+  if (Object.prototype.hasOwnProperty.call(scope.data, path[0])) return readPath(scope.data[path[0]], path.slice(1));
+  if (scope.single !== undefined) return readPath(scope.single, path);
+  return undefined;
+}
+
 function lookup(name, scope) {
   if (name === "glyph") return scope.glyph;
   if (name.charAt(0) === "@") {
     const [rampId, field] = name.slice(1).split(".");
-    const ramp = scope.ramps[rampId];
-    const stop = ramp && Array.isArray(ramp.stops) ? ramp.stops[0] : undefined;
-    return stop ? stop[field || "glyph"] : undefined;
+    return needleField(rampId, field || "glyph", scope);
   }
-  const path = name.split(".");
-  if (Object.prototype.hasOwnProperty.call(scope.data, path[0])) return readPath(scope.data[path[0]], path.slice(1));
-  if (scope.single !== undefined) return readPath(scope.single, path);
-  return undefined;
+  return readReading(name, scope);
+}
+
+/* ---------- ramps (August §5.4) ----------
+   A ramp reads one reading (`on`) and walks its stops in order; the first
+   stop whose matcher holds is the needle. A stop may name its own `on`
+   (burn's heat ramp reads two readings). A stop with no matcher is the
+   catch-all. No match -> every reference to the ramp resolves empty. */
+const MATCHERS = {
+  is:      (value, want) => value === want,
+  isNot:   (value, want) => value !== want,
+  present: (value, want) => (value !== undefined && value !== null && value !== "") === want,
+  below:   (value, want) => typeof value === "number" && value < want,
+  atMost:  (value, want) => typeof value === "number" && value <= want,
+  atLeast: (value, want) => typeof value === "number" && value >= want,
+  above:   (value, want) => typeof value === "number" && value > want
+};
+
+function stopMatches(stop, ramp, scope) {
+  const matcher = Object.keys(MATCHERS).find(name => Object.prototype.hasOwnProperty.call(stop, name));
+  if (!matcher) return true;                                      /* catch-all */
+  return MATCHERS[matcher](readReading(stop.on || ramp.on, scope), stop[matcher]);
+}
+
+/* the matched stop, worked out once per widget per tick (scope.needles) */
+function needle(rampId, scope) {
+  if (!Object.prototype.hasOwnProperty.call(scope.needles, rampId)) {
+    const ramp = scope.ramps[rampId];
+    const stops = ramp && Array.isArray(ramp.stops) ? ramp.stops : [];
+    scope.needles[rampId] = stops.find(stop => stop && stopMatches(stop, ramp, scope)) || null;
+  }
+  return scope.needles[rampId];
+}
+
+/* A stop's field is itself a template over the same readings. It may not
+   point at another ramp (no ramps in its scope), so references can't loop.
+   `say` (a word list) is not expanded yet: as a single value it drops. */
+function needleField(rampId, field, scope) {
+  const stop = needle(rampId, scope);
+  if (!stop || typeof stop[field] !== "string") return undefined;
+  const filled = fillTemplate(stop[field], Object.assign({}, scope, { ramps: {}, needles: {} }));
+  return filled === null ? undefined : filled;
 }
 
 function fillTemplate(template, scope) {
@@ -170,6 +226,7 @@ function makeScope(def, data, aliases) {
   const scope = {
     glyph: "",
     ramps: (def && def.ramps) || {},
+    needles: {},                                                    /* ramp id -> matched stop, filled by needle() */
     data,
     single: aliases.length === 1 ? data[aliases[0]] : undefined
   };
@@ -180,16 +237,60 @@ function makeScope(def, data, aliases) {
   return scope;
 }
 
+/* A color field (August §5.5): a color name, "256:{reading}", or a bare
+   "@ramp", which means {@ramp.color}. Empty or unresolved -> "" (none). */
+function resolveColor(color, scope) {
+  if (typeof color !== "string" || !color) return "";
+  const template = /^@[\w-]+$/.test(color) ? "{" + color + ".color}" : color;
+  return fillTemplate(template, scope) || "";
+}
+
 /* label: a template, a part[] array, or { parts, join }.
-   Each part is one unit: dropped parts vanish, survivors are joined. */
-function resolveLabel(label, scope) {
-  if (typeof label === "string") return fillTemplate(label, scope) || "";
+   Each part is one unit: dropped parts vanish, survivors are joined.
+   Returns segments [{ text, color }] in print order; the joiners between
+   parts are segments too, in the widget's own color. A part's own color
+   wins over the widget's. */
+function resolveLabelSegments(label, scope, widgetColor) {
+  if (typeof label === "string") return [{ text: fillTemplate(label, scope) || "", color: widgetColor }];
   const parts = Array.isArray(label) ? label : (label && Array.isArray(label.parts) ? label.parts : []);
   const join = label && !Array.isArray(label) && typeof label.join === "string" ? label.join : "";
-  return parts
-    .map(part => fillTemplate(typeof part === "string" ? part : (part && part.text) || "", scope))
-    .filter(text => text !== null)
-    .join(join);
+  const segments = [];
+  parts.forEach(part => {
+    const text = fillTemplate(typeof part === "string" ? part : (part && part.text) || "", scope);
+    if (text === null) return;                                        /* dropped unit */
+    if (segments.length && join) segments.push({ text: join, color: widgetColor });
+    segments.push({ text, color: resolveColor(part && part.color, scope) || widgetColor });
+  });
+  return segments;
+}
+
+/* Cut the segments to fit `width` cells, keeping each piece's color:
+     1. fit the joined plain text (fitParts)
+     2. not cut -> segments unchanged
+     3. cut     -> hand the kept prefix back out, segment by segment, in
+                   order; "…" takes the color of the last piece kept
+     4. drop empty pieces; merge neighbours of the same color, so one color
+        is wrapped once */
+function fitSegments(segments, width) {
+  const fitted = fitParts(segments.map(segment => segment.text).join(""), width);
+  let pieces = segments;
+  if (fitted.cut) {
+    let left = fitted.content.length - 1;                             /* chars kept before "…" */
+    pieces = segments.map(segment => {
+      const text = segment.text.slice(0, Math.max(0, left));
+      left -= text.length;
+      return { text, color: segment.color };
+    }).filter(piece => piece.text);
+    if (pieces.length) pieces[pieces.length - 1].text += "…";
+    else pieces = [{ text: "…", color: segments.length ? segments[0].color : "" }];
+  }
+  const merged = [];
+  pieces.filter(piece => piece.text).forEach(piece => {
+    const last = merged[merged.length - 1];
+    if (last && last.color === piece.color) last.text += piece.text;
+    else merged.push({ text: piece.text, color: piece.color });
+  });
+  return { segments: merged, padding: fitted.padding };
 }
 
 /* ---------- tooltips (August §5.3) ----------
@@ -247,9 +348,23 @@ function placeholderFrame(manifest, now) {
   return String(frames[Math.floor(now / 1000) % frames.length]);
 }
 
+/* Every resolved widget carries both forms:
+     text      the plain visible text, exactly def.width cells (the preview)
+     segments  [{ text, color }] the content to color, then `padding` spaces
+     dress     "plain" | "link" | "button", already settled: link or button
+               only when there is a URI; button only when width leaves room
+               for its two bracket cells
+     uri       the link envelope's target, "" for none (August §5.6)
+   The engine (statusline.js renderWidget) turns these into escape codes. */
+function blankWidget(state, width) {
+  return { state, text: " ".repeat(width), segments: [], padding: width, dress: "plain", uri: "" };
+}
+
 function absentWidget(def, manifest, now) {
-  if (manifest.hideAbsent === true || def.hideAbsent === true) return { state: "hidden", text: " ".repeat(def.width) };
-  return { state: "placeholder", text: fitText(placeholderFrame(manifest, now), def.width) };
+  if (manifest.hideAbsent === true || def.hideAbsent === true) return blankWidget("hidden", def.width);
+  const color = (manifest.placeholder && typeof manifest.placeholder.color === "string") ? manifest.placeholder.color : DEFAULT_PLACEHOLDER.color;
+  const fitted = fitSegments([{ text: placeholderFrame(manifest, now), color }], def.width);
+  return Object.assign({ state: "placeholder", text: fitText(placeholderFrame(manifest, now), def.width), dress: "plain", uri: "" }, fitted);
 }
 
 function widgetData(def, readings) {
@@ -268,14 +383,20 @@ function resolveWidget(def, manifest, readings, now) {
     const { aliases, data } = widgetData(def, readings);
     if (aliases.length > 0 && Object.keys(data).length === 0) return absentWidget(def, manifest, now);
     const scope = makeScope(def, data, aliases);
-    const text = resolveLabel(def.label === undefined ? "{glyph}" : def.label, scope);
-    return {
-      state: text ? "ok" : "empty",
-      text: fitText(text, def.width),
-      measured: cellWidth(text),                                            /* for the editor's "fit" hint */
-      tooltip: resolveTooltip(def.tooltip, data, aliases, def),
-      action: typeof def.action === "string" ? (fillTemplate(def.action, scope) || "") : ""
-    };
+    const labelSegments = resolveLabelSegments(def.label === undefined ? "{glyph}" : def.label, scope, resolveColor(def.color, scope));
+    const label = labelSegments.map(segment => segment.text).join("");
+    const tooltip = resolveTooltip(def.tooltip, data, aliases, def);
+    const action = typeof def.action === "string" ? (fillTemplate(def.action, scope) || "") : "";
+    const facts = { measured: cellWidth(label), tooltip, action };          /* measured: the editor's "fit" hint */
+    if (!label) return Object.assign(blankWidget("empty", def.width), facts);  /* all parts dropped: blank, no link */
+    const uri = (tooltip || action) ? composeUri(tooltip, action) : "";
+    let dress = uri && (def.dress === "link" || def.dress === "button") ? def.dress : "plain";
+    if (dress === "button" && def.width < 3) dress = "link";               /* "[", one cell, "]" at the least */
+    const brackets = dress === "button" ? 2 : 0;
+    const fitted = fitSegments(labelSegments, def.width - brackets);
+    const content = fitted.segments.map(segment => segment.text).join("");
+    const shown = brackets ? "[" + content + "]" : content;
+    return Object.assign({ state: "ok", text: shown + " ".repeat(fitted.padding), dress, uri }, fitted, facts);
   } catch (error) {
     return absentWidget(def, manifest, now);
   }

@@ -180,8 +180,8 @@ session, so you can see how a widget fills its width before you export it.
     whole when any of its words is empty.
   - `action` is a template too, e.g. `{ws.pathUrl}`, `{pr.url}`,
     `claudectl://copy/{session.id}`. Templates stay **literal** in the
-    export; the statusline fills them at render time. The preview resolves
-    ramps to their first stop; the engine evaluates them properly.
+    export; the statusline fills them at render time. The preview and the
+    engine pick a ramp's stop the same way, from the sample readings.
 - Unknown fields are ignored by the engine and preserved by the webapp.
 
 ### Layout rules (the engine/webapp sync contract)
