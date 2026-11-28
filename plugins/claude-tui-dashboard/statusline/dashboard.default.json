@@ -56,7 +56,7 @@
       "tooltip": ["{short}", "{used}%", ["resets", "{resetStamp}"], "remaining", "{remaining}%"],
       "meta": { "widthNote": "📅 2 + space 1 + 100% 4 + \" [12/31 23:59]\" 14 = 21" } },
 
-    { "id": "burn", "row": 1, "slot": 7, "width": 22, "sensor": "burn",
+    { "id": "burn", "row": 1, "slot": 7, "width": 23, "sensor": "burn",
       "ramps": {
         "tank": { "on": "dryBeforeReset", "stops": [
           { "is": true, "glyph": "🪫", "say": ["RUNS-DRY-BEFORE-RESET", "{resetAt}"] }, { "glyph": "🔋" } ] },
@@ -65,7 +65,7 @@
       "glyph": "@tank",
       "label": [ { "text": "{glyph} " }, { "text": "{rateText}%/h", "color": "@heat" }, { "text": " empty ~{emptyAt}" } ],
       "tooltip": ["burn", "{rateText}%/h", "5h-empty", "~{emptyAt}", "{@tank.say}", ["7d", "{sevenDayUsed}%", "used"], "samples", "{samples}"],
-      "meta": { "widthNote": "battery 2 + space 1 + \"999%/h\" 6 + \" empty ~23:59\" 13 = 22" } },
+      "meta": { "widthNote": "battery 2 + space 1 + \"10.0%/h\" or \"9999%/h\" 7 + \" empty ~23:59\" 13 = 23" } },
 
     { "id": "tokens", "row": 1, "slot": 8, "width": 11, "sensor": "tokens",
       "label": "Σ {total}",

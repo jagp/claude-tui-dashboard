@@ -639,7 +639,7 @@ function staleSensor(d, args, tick) {
 // 🪫 red when the tank runs dry BEFORE the reset stamp — the one state that
 // deserves alarm (#16157's exact anxiety). Every fs error is swallowed —
 // telemetry must never cost the statusline.
-// Readings: rate (% per hour), rateText ("4.2", whole from 10 up), emptyAt
+// Readings: rate (% per hour, unrounded: color thresholds read it), rateText ("4.2", whole from 10 up), emptyAt
 // ("18:40", the projected empty time), dryBeforeReset (bool), resetAt
 // ("15:20", null without a reset time), sevenDayUsed, samples (history size).
 // The sample is appended even when the result is absent (August §6.1).
@@ -672,7 +672,7 @@ function burnSensor(d) {
     const empty = new Date(cur.t + ((100 - cur.five_hour_used) / rate) * 3600000);
     const resetsAt = rl.five_hour?.resets_at != null ? new Date(rl.five_hour.resets_at * 1000) : null;
     return {
-      rate: Number(rate.toFixed(1)),
+      rate,
       rateText: rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1),
       emptyAt: hm(empty),
       dryBeforeReset: !!(resetsAt && empty < resetsAt),
@@ -979,14 +979,10 @@ function render(d, rawJson) {
   // Legacy line 1, shrinking as segments become manifest widgets (plan
   // Tasks 5-8). Already ported, in dashboard.default.json: badge, gauge,
   // trap, windows, burn, tokens, cost, spend, clock, cache, account, pet,
-  // stale. Still here: the session chip, churn and the mode chips.
-
-  // Identity tail: hued session chip, churn badge, tiny mode chips, account,
-  // buddy — and the staleness clock dead last: the bar signs its own render.
+  // stale. Still here: the hued session chip, churn badge, tiny mode chips.
   const line1 = [sessionChip(d), churnSegment(d?.cost), ...smallChips(d)]
     .filter(Boolean)
     .join(" ");
-
 
   // Navigation line: branch/worktree → open the folder via the OS handler
   // (Explorer/Finder in a passthrough terminal); PR → GitHub. The branch link
