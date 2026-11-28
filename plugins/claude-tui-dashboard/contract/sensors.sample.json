@@ -6,8 +6,8 @@
     "Values are what plugins/claude-tui-dashboard/tests/fixtures/full.json should produce."
   ],
   "identity": {"model": {"tier": "fable", "name": "Fable 5"}, "effort": {"level": "high"}, "version": "2.0.32"},
-  "context": {"used": 42, "size": 200000, "usedTok": 84210, "usableSize": 167000, "usablePct": "50%", "remaining": 58},
-  "windows": {"count": 2, "key": "five_hour", "short": "5h", "used": 23, "remaining": 77, "resetStamp": "14:40"},
+  "context": {"used": 42.3, "percent": 42, "size": 200000, "usedTok": 84600, "usableSize": 167000, "usable": 50.7, "usablePct": "50.7%", "remaining": 57.7, "trap": true},
+  "windows": {"count": 2, "key": "five_hour", "short": "5h", "used": 23.4, "remaining": 77, "resetStamp": "14:40"},
   "burn": {
     "rateText": "4.2",
     "emptyAt": "18:40",
@@ -16,17 +16,8 @@
     "sevenDayUsed": 61,
     "samples": 12
   },
-  "tokens": {"total": 96310, "in": 84210, "out": 12100, "cacheRead": 80210, "cacheWrite": 2450, "cacheHit": "97%"},
-  "cost": {
-    "usd": "$3.42",
-    "wallMs": 5400000,
-    "wall": "1h30m",
-    "apiMs": 483000,
-    "api": "8m03s",
-    "apiShare": 9,
-    "rate": 2.28,
-    "rateText": "$2.28/h"
-  },
+  "tokens": {"total": 96310, "in": 1200, "out": 350, "cacheRead": 80210, "cacheWrite": 2450, "cacheHit": "95.6%"},
+  "cost": {"usd": "$3.42", "wallMs": 5400000, "wall": "1h30m", "apiMs": 483000, "api": "8m3s", "apiShare": 9, "rate": 2.28, "rateText": "$2.28/h"},
   "cache": {"state": "warm", "left": "4:12", "leftMs": 252000, "ttl": "5m", "expiredAt": null},
   "session": {"id": "0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b", "name": "dashboard-possibility", "hue": 141},
   "churn": {"added": 120, "removed": 30, "net": "+90"},

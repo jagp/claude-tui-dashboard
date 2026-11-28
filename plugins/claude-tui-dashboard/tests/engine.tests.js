@@ -326,5 +326,59 @@ check("the shipped dashboard.default.json is a valid v2 manifest", () =>
 check("the v1 row reader is gone", () =>
   assert.ok(!/dashboardRow/.test(fs.readFileSync(STATUSLINE, "utf8"))));
 
+/* 13. sensors (plan Tasks 5-8; August §7): readings on the two fixtures.
+       A sensor returns plain readings, or null when it has nothing (absent). */
+const FIXTURES = path.join(__dirname, "fixtures");
+const payloadOf = name => JSON.parse(fs.readFileSync(path.join(FIXTURES, name), "utf8"));
+const FULL = payloadOf("full.json"), MINIMAL = payloadOf("minimal.json");
+const sense = (id, payload, args) => E.SENSORS[id](payload, args || {}, { now: Date.now(), raw: "", memo: new Map() });
+const SAMPLE = readJson("sensors.sample.json");
+
+check("identity readings", () => {
+  assert.deepStrictEqual(sense("identity", FULL), { model: { tier: "fable", name: "Fable 5" }, effort: { level: "high" }, version: "2.0.32" });
+  assert.deepStrictEqual(sense("identity", MINIMAL), { model: { tier: "sonnet", name: "Sonnet 4.5" }, effort: { level: "default" }, version: "2.0.32" });
+  assert.deepStrictEqual(sense("identity", {}).model, { tier: "unknown", name: "unknown" });
+});
+check("context readings (trap rides along: a [1m] model or > 200k tokens)", () => {
+  assert.deepStrictEqual(sense("context", FULL), { used: 42.3, percent: 42, size: 200000, usedTok: 84600, usableSize: 167000,
+    usable: 50.7, usablePct: "50.7%", remaining: 57.7, trap: true });
+  assert.strictEqual(sense("context", MINIMAL), null);
+  const trapOnly = sense("context", { model: { id: "x[1m]" } });
+  assert.strictEqual(trapOnly.trap, true);
+  assert.strictEqual(trapOnly.used, null);
+});
+check("windows readings, per key and in aggregate", () => {
+  const five = sense("windows", FULL, { key: "five_hour" });
+  assert.match(five.resetStamp, /^\d{1,2}:\d{2}$/);
+  assert.deepStrictEqual(Object.assign({}, five, { resetStamp: "*" }),
+    { count: 2, key: "five_hour", short: "5h", used: 23.4, remaining: 77, resetStamp: "*" });
+  const seven = sense("windows", FULL, { key: "seven_day" });
+  assert.match(seven.resetStamp, /^\d{1,2}\/\d{1,2} \d{1,2}:\d{2}$/);
+  assert.strictEqual(seven.remaining, 39);
+  assert.strictEqual(seven.short, "7d");
+  assert.deepStrictEqual(sense("windows", FULL), { count: 2 });
+  assert.deepStrictEqual(sense("windows", MINIMAL), { count: 0 });
+  assert.strictEqual(sense("windows", MINIMAL, { key: "five_hour" }), null);
+  assert.strictEqual(sense("windows", FULL, { key: "nope" }), null);
+});
+check("tokens readings", () => {
+  assert.deepStrictEqual(sense("tokens", FULL), { total: 96310, in: 1200, out: 350, cacheRead: 80210, cacheWrite: 2450, cacheHit: "95.6%" });
+  assert.strictEqual(sense("tokens", MINIMAL), null);
+});
+check("cost readings (rateText only after 10 minutes)", () => {
+  assert.deepStrictEqual(sense("cost", FULL), { usd: "$3.42", wallMs: 5400000, wall: "1h30m", apiMs: 483000, api: "8m3s",
+    apiShare: 9, rate: 2.28, rateText: "$2.28/h" });
+  assert.strictEqual(sense("cost", MINIMAL), null);
+  const young = sense("cost", { cost: { total_cost_usd: 0.5, total_duration_ms: 120000 } });
+  assert.strictEqual(young.rateText, null);
+  assert.strictEqual(sense("cost", { cost: { total_cost_usd: 0 } }).usd, null);
+});
+/* the webapp previews with sensors.sample.json, so its keys must be the
+   engine's real reading keys (plan Task 9, checked per sensor as it lands) */
+[["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL]]
+  .forEach(([id, payload, args]) =>
+    check("sensors.sample.json keys match the " + id + " sensor", () =>
+      assert.deepStrictEqual(Object.keys(SAMPLE[id]).sort(), Object.keys(sense(id, payload, args)).sort())));
+
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

@@ -147,8 +147,9 @@ bundled conpty.dll strips OSC 8 hyperlinks entirely — set it to `false`.
 
 ## Customizing the glyphs
 
-Both badge scales live in one place at the top of `statusline.js`
-(`MODEL_ICON`, `EFFORT_ICON`). `docs/customizing-glyphs.md` catalogs
+Both badge scales are ramps on the `badge` widget in the manifest
+(`statusline/dashboard.default.json`; copy it to `~/.claude/dashboard.json`
+to change it). `docs/customizing-glyphs.md` catalogs
 ready-made alternative ramps (psychology 😴🙂🤔🧐🤯, caffeine, spiciness,
 creature-size, gemstones, …) plus terminal-rendering caveats (avoid ZWJ
 sequences; text-glyph ramps are the width-safe choice).

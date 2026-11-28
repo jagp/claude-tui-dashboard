@@ -143,28 +143,9 @@ if (RUN_AS_PROGRAM) {
 
 // --- glyph scales (swap any of these in one place) --------------------------
 
-// Model tier, least → most capable. A podium/medal ladder: the emojis form a
-// self-ordering ranking (bronze → silver → gold → trophy), so the difference
-// between them *is* the relationship — no legend needed. Chosen to stay clear
-// of the circle ramp used for effort so the two badges never blur together.
-const MODEL_ICON = { haiku: "🥉", sonnet: "🥈", opus: "🥇", fable: "🏆" };
-// Unknown/future model: a generic medal — "a ranked model, tier unclassified".
-const MODEL_FALLBACK = "🎖️";
-
-// Reasoning effort, mirroring the model-picker UI: empty → half → full →
-// double → star.
-const EFFORT_ICON = {
-  low: "○",
-  medium: "◐",
-  high: "●",
-  xhigh: "◉", // ultracode reports as xhigh
-  max: "★",
-};
-const EFFORT_FALLBACK = "·";
-
-// Context fill, 0→100% in five steps. A rising bar reads as "filling up"
-// without a legend, and the block characters stay one cell wide everywhere.
-const GAUGE = ["▁", "▃", "▅", "▇", "█"];
+// The medal ladder (model tier), the effort circles and the context gauge
+// blocks now live as ramps in dashboard.default.json (widgets "badge" and
+// "gauge"); the sensors below only report the readings they key on.
 
 // Session buddy, a growth ladder over cumulative session activity (#45596
 // "Bring Back Buddy", the glyph state-machine version). Thresholds are score
@@ -179,12 +160,24 @@ const PET_STAGES = [
   [Infinity, "🐉"],
 ];
 
-function modelIcon(model) {
+// --- identity sensor (August §7) -----------------------------------------------
+//
+// Which model family is running: the first of fable/opus/sonnet/haiku found
+// in the id or display name (checked most capable first, so "opus" inside a
+// longer name can't be shadowed by a lesser one), else "unknown".
+function modelTier(model) {
   const s = `${model?.id || ""} ${model?.display_name || ""}`.toLowerCase();
-  for (const key of ["fable", "opus", "sonnet", "haiku"]) {
-    if (s.includes(key)) return MODEL_ICON[key];
-  }
-  return MODEL_FALLBACK;
+  return ["fable", "opus", "sonnet", "haiku"].find((key) => s.includes(key)) || "unknown";
+}
+
+// Readings: model.tier, model.name, effort.level ("default" when unset),
+// version. Never absent: there is always a model to name, even "unknown".
+function identitySensor(d) {
+  return {
+    model: { tier: modelTier(d?.model), name: d?.model?.display_name || d?.model?.id || "unknown" },
+    effort: { level: d?.effort?.level || "default" },
+    version: d?.version || null,
+  };
 }
 
 // --- SGR color helpers -------------------------------------------------------
@@ -286,96 +279,93 @@ const pad2 = (n) => String(n).padStart(2, "0");
 const hm = (dt) => `${dt.getHours()}:${pad2(dt.getMinutes())}`;          // 15:20
 const mdhm = (dt) => `${dt.getMonth() + 1}/${dt.getDate()} ${hm(dt)}`;   // 7/11 4:37
 
-// One window → "<icon> <remaining>% [<reset>]". Remaining = 100 − consumed,
-// colored by runway (≤20 red · ≤45 yellow · else green) so the number reads
-// as fuel, not trivia; the reset stamp is dimmed to plumbing. The hover
-// carries the exact (unrounded) consumed percentage:
-// "5h+23.4%25+resets+15:20+remaining+77%25".
-function windowSegment(icon, label, win, fmt) {
+// --- windows sensor (rate-limit windows) ----------------------------------------
+//
+// With args.key ("five_hour", "seven_day", or any future key), one window:
+//   key, short (5h · 7d · the key itself), used (the exact consumed %),
+//   remaining (100 − rounded used, floored at 0), resetStamp (15:20 for the
+//   5-hour window, 7/11 4:37 otherwise; null without a reset time), count.
+//   Absent when that window is missing or has no used_percentage.
+// Without a key, the aggregate: { count } = how many windows report a usage
+// figure. Never absent, so "usage n/a" can show when count is 0.
+const WINDOW_SHORT = { five_hour: "5h", seven_day: "7d" };
+
+function windowsSensor(d, args) {
+  const rl = d?.rate_limits && typeof d.rate_limits === "object" ? d.rate_limits : {};
+  const count = Object.keys(rl).filter((key) => rl[key] && rl[key].used_percentage != null).length;
+  if (!args.key) return { count };
+  const win = rl[args.key];
   if (!win || win.used_percentage == null) return null;
-  const rem = Math.max(0, 100 - Math.round(win.used_percentage));
-  let reset = "";
-  let stamp = null;
-  if (win.resets_at != null) {
-    stamp = fmt(new Date(win.resets_at * 1000));
-    reset = dim(` [${stamp}]`);
-  }
-  const parts = [label, `${win.used_percentage}%`];
-  if (stamp) parts.push("resets", stamp);
-  parts.push("remaining", `${rem}%`);
-  const color = rem <= 20 ? C.red : rem <= 45 ? C.yellow : C.green;
-  return tip(parts, `${icon} ${col(color, `${rem}%`)}${reset}`);
+  const fmt = args.key === "five_hour" ? hm : mdhm;
+  return {
+    count,
+    key: args.key,
+    short: WINDOW_SHORT[args.key] || args.key,
+    used: win.used_percentage,
+    remaining: Math.max(0, 100 - Math.round(win.used_percentage)),
+    resetStamp: win.resets_at != null ? fmt(new Date(win.resets_at * 1000)) : null,
+  };
 }
 
-function usageLine(rl) {
-  if (!rl) return "usage n/a";
-  const parts = [];
-  const five = windowSegment("⌛", "5h", rl.five_hour, hm);
-  const seven = windowSegment("📅", "7d", rl.seven_day, mdhm);
-  if (five) parts.push(five);
-  if (seven) parts.push(seven);
-  // Any future window (e.g. a model-specific cap) renders generically by key.
-  for (const key of Object.keys(rl)) {
-    if (key === "five_hour" || key === "seven_day") continue;
-    const seg = windowSegment(key, key, rl[key], mdhm);
-    if (seg) parts.push(seg);
-  }
-  return parts.length ? parts.join(SEP) : "usage n/a";
-}
-
-// --- session token total -----------------------------------------------------
-
-// Full fidelity — the exact count as raw digits, never abbreviated or grouped:
-// 950 → "950", 162_000 → "162000", 1_234_567 → "1234567". Only the Σ prefix,
-// no separators or unit suffixes. The hover breaks the current turn down by
-// stream — in/out/cache-read/cache-write — plus the cache hit rate, because
-// cache_creation is where cost inflation hides (#46917).
-function tokenSegment(cw) {
+// --- tokens sensor (session token total) ----------------------------------------
+//
+// total = all input + output tokens this session (shown as exact digits).
+// in / out / cacheRead / cacheWrite = the current turn by stream (zeros
+// print: they are real counts). cacheHit = cache reads over all inflow, as
+// "95.6%", or null when there were no cache reads; cache_creation is where
+// cost inflation hides (#46917). Absent when the total is not positive.
+function tokensSensor(d) {
+  const cw = d?.context_window;
   const total = (cw?.total_input_tokens || 0) + (cw?.total_output_tokens || 0);
   if (total <= 0) return null;
   const u = cw?.current_usage || {};
-  const parts = [
-    "in", u.input_tokens || 0,
-    "out", u.output_tokens || 0,
-    "cache-r", u.cache_read_input_tokens || 0,
-    "cache-w", u.cache_creation_input_tokens || 0,
-  ];
-  const inflow =
-    (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-  if (inflow > 0 && (u.cache_read_input_tokens || 0) > 0) {
-    parts.push("cache-hit", `${((u.cache_read_input_tokens / inflow) * 100).toFixed(1)}%`);
-  }
-  return tip(parts, `Σ ${total}`);
+  const inflow = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+  const hit = inflow > 0 && (u.cache_read_input_tokens || 0) > 0;
+  return {
+    total,
+    in: u.input_tokens || 0,
+    out: u.output_tokens || 0,
+    cacheRead: u.cache_read_input_tokens || 0,
+    cacheWrite: u.cache_creation_input_tokens || 0,
+    cacheHit: hit ? `${((u.cache_read_input_tokens / inflow) * 100).toFixed(1)}%` : null,
+  };
 }
 
-// --- context gauge -----------------------------------------------------------
-
-// "▅ 42%" — how full the context window is. Hidden at zero/absent (no noise at
-// session start). The displayed number stays the payload's own percentage
-// (matching CC's /context), but the *color* is driven by the honest
-// autocompact-aware "usable %" — used tokens over (window − 33k reserve) — so
-// the gauge goes yellow/red before autocompact actually looms, not after.
-// Hover: absolute used/size, both percentages, and the usable math.
+// --- context sensor (context gauge + 1M-context trap) ---------------------------
+//
+// used = the payload's own % (matches CC's /context); percent = it rounded,
+// for the face. usable = used tokens over (window − 33k autocompact reserve),
+// one decimal, so a color ramp can go yellow/red before autocompact looms;
+// usablePct = the same as text ("50.7%"). size/usedTok/usableSize/remaining
+// feed the hover. trap = a [1m] model or a session past 200k tokens, which
+// burns usage credits far faster than the standard window.
+// Absent only when there is neither a usage figure nor a trap; with a trap
+// but no figure, the usage readings are null (their fragments drop).
 const AUTOCOMPACT_RESERVE = 33000;
 
-function gaugeSegment(cw) {
+function contextSensor(d) {
+  const cw = d?.context_window;
+  const trap = String(d?.model?.id || "").toLowerCase().includes("[1m]") || !!d?.exceeds_200k_tokens;
   const pct = Number(cw?.used_percentage);
-  if (!pct || pct < 0) return null;
-  const glyph = GAUGE[Math.max(0, Math.min(GAUGE.length - 1, Math.floor(pct / 20)))];
+  if (!pct || pct < 0) {
+    if (!trap) return null;
+    return { used: null, percent: null, size: null, usedTok: null, usableSize: null, usable: null, usablePct: null, remaining: null, trap };
+  }
   const size = Number(cw?.context_window_size) || 0;
-  const rem = cw?.remaining_percentage != null ? cw.remaining_percentage : Math.max(0, 100 - pct);
   const usedTok = size > 0 ? Math.round((size * pct) / 100) : 0;
   const usableSize = size > AUTOCOMPACT_RESERVE ? size - AUTOCOMPACT_RESERVE : 0;
-  const usablePct = usableSize ? Math.min(100, (usedTok / usableSize) * 100) : pct;
-  const parts = ["ctx"];
-  if (size > 0) parts.push(`${usedTok}/${size}`);
-  parts.push("used", `${pct}%`);
-  if (usableSize) {
-    parts.push("usable", `${usablePct.toFixed(1)}%`, "of", `${usableSize}`, "(autocompact-buffer-33k)");
-  }
-  parts.push("remaining", `${rem}%`);
-  const color = usablePct >= 90 ? C.red : usablePct >= 70 ? C.yellow : C.green;
-  return tip(parts, col(color, `${glyph} ${Math.round(pct)}%`));
+  const usable = Number((usableSize ? Math.min(100, (usedTok / usableSize) * 100) : pct).toFixed(1));
+  return {
+    used: pct,
+    percent: Math.round(pct),
+    size: size || null,
+    usedTok: size > 0 ? usedTok : null,
+    usableSize: usableSize || null,
+    usable,
+    usablePct: usableSize ? `${usable.toFixed(1)}%` : null,
+    remaining: cw?.remaining_percentage != null ? cw.remaining_percentage : Math.max(0, 100 - pct),
+    trap,
+  };
 }
 
 // --- session cost ------------------------------------------------------------
@@ -390,53 +380,31 @@ function fmtDur(ms) {
   return `${s % 60}s`;
 }
 
-// "~$3.42" — the tilde flags it as an estimate, which the hover repeats
-// explicitly along with wall-clock vs time actually spent inside the API.
-function costSegment(cost) {
-  const usd = Number(cost?.total_cost_usd);
-  if (!usd || usd <= 0) return null;
-  return tip(
-    [
-      "estimated", `$${usd.toFixed(2)}`,
-      "wall", fmtDur(cost?.total_duration_ms),
-      "api", fmtDur(cost?.total_api_duration_ms),
-    ],
-    `~$${usd.toFixed(2)}`,
-  );
-}
-
-// --- spend rate (💸) ---------------------------------------------------------
-
-// The money twin of 🔋: session dollars per hour, projected linearly. Only
-// rendered once the session is ≥10 minutes old — earlier rates are noise.
-// Colors: ≥$6/h red · ≥$2.5/h yellow · else green.
-function spendRateSegment(cost) {
-  const usd = Number(cost?.total_cost_usd);
-  const wall = Number(cost?.total_duration_ms);
-  if (!usd || usd <= 0 || !wall || wall < 600000) return null;
-  const rate = usd / (wall / 3600000);
-  const txt = rate >= 10 ? `$${rate.toFixed(0)}/h` : `$${rate.toFixed(2)}/h`;
-  const color = rate >= 6 ? C.red : rate >= 2.5 ? C.yellow : C.green;
-  return tip(
-    ["spend-rate", txt, "session", fmtDur(wall), "spent", `$${usd.toFixed(2)}`, "(estimate)"],
-    `💸 ${col(color, txt)}`,
-  );
-}
-
-// --- session clock (⏱) -------------------------------------------------------
-
-// Wall time, with the "thinking ratio" in the hover: how much of the session
-// was actually inside the API vs waiting on the human. Hidden for the first
-// minute — a 40-second clock is noise.
-function clockSegment(cost) {
-  const wall = Number(cost?.total_duration_ms);
-  if (!wall || wall < 60000) return null;
-  const api = Number(cost?.total_api_duration_ms) || 0;
-  const share = Math.round((api / wall) * 100);
-  return tip(
-    ["session", fmtDur(wall), "api", fmtDur(api), "api-share", `${share}%`],
-    `⏱ ${fmtDur(wall)}`,
-  );
+// --- cost sensor (cost estimate, spend rate, session clock) ---------------------
+//
+// usd = "$3.42" (an estimate; the widget adds the ~), null at zero.
+// wallMs / wall = session wall time ("1h30m"); apiMs / api = time inside
+// the API; apiShare = api over wall, a whole percent (the "thinking ratio").
+// rate = dollars per hour projected linearly (2 decimals); rateText =
+// "$2.28/h" ("$12/h" from $10 up), null until the session is 10 minutes old,
+// since earlier rates are noise. Absent when the payload has no cost object.
+function costSensor(d) {
+  const cost = d?.cost;
+  if (!cost || typeof cost !== "object") return null;
+  const usd = Number(cost.total_cost_usd) || 0;
+  const wallMs = Number(cost.total_duration_ms) || 0;
+  const apiMs = Number(cost.total_api_duration_ms) || 0;
+  const rate = usd > 0 && wallMs > 0 ? Number((usd / (wallMs / 3600000)).toFixed(2)) : null;
+  return {
+    usd: usd > 0 ? `$${usd.toFixed(2)}` : null,
+    wallMs,
+    wall: fmtDur(wallMs),
+    apiMs,
+    api: fmtDur(apiMs),
+    apiShare: wallMs > 0 ? Math.round((apiMs / wallMs) * 100) : null,
+    rate,
+    rateText: rate !== null && wallMs >= 600000 ? (rate >= 10 ? `$${rate.toFixed(0)}/h` : `$${rate.toFixed(2)}/h`) : null,
+  };
 }
 
 // --- cache warmth (🔥/🧊) ----------------------------------------------------
@@ -497,19 +465,6 @@ function cacheSegment(d) {
   } catch {
     return null;
   }
-}
-
-// --- 1M-context trap ---------------------------------------------------------
-
-// A [1m] model (or a session already past 200k tokens) burns usage credits far
-// faster than the standard window. Yellow ⚠ so it registers before the bill.
-function trapSegment(d) {
-  const id = String(d?.model?.id || "").toLowerCase();
-  if (!id.includes("[1m]") && !d?.exceeds_200k_tokens) return null;
-  return tip(
-    ["warn", "1M-context-burns-usage-credits-fast", "switch", "via", "/model"],
-    "\x1b[33m⚠\x1b[39m",
-  );
 }
 
 // --- session chip ------------------------------------------------------------
@@ -1044,39 +999,11 @@ const PR_STYLE = {
 };
 
 function render(d, rawJson) {
-  // Identity cluster: medal+effort badge (hover: model/effort/version), then
-  // the context gauge and the 1M-trap warning when they have something to say.
-  // A max-effort star glows yellow — the one effort level worth a glance.
-  const effortGlyph = EFFORT_ICON[d?.effort?.level] || EFFORT_FALLBACK;
-  const badgeText = `${modelIcon(d?.model)}${
-    d?.effort?.level === "max" ? col(C.yellow, effortGlyph) : effortGlyph
-  }`;
-  const badge = tip(
-    [
-      "model", d?.model?.display_name || d?.model?.id || "unknown",
-      "effort", d?.effort?.level || "default",
-      d?.version ? `v${d.version}` : "",
-    ],
-    badgeText,
-  );
-  const head = [badge, gaugeSegment(d?.context_window), trapSegment(d)]
-    .filter(Boolean)
-    .join(" ");
-
-  // Metered cluster: rate windows, burn projection, exact tokens, estimated
-  // cost, spend rate, session clock, cache warmth — every gauge wears its
-  // threshold color, every hover carries the exact numbers.
-  const segs = [usageLine(d?.rate_limits)];
-  for (const seg of [
-    burnSegment(d),
-    tokenSegment(d?.context_window),
-    costSegment(d?.cost),
-    spendRateSegment(d?.cost),
-    clockSegment(d?.cost),
-    cacheSegment(d),
-  ]) {
-    if (seg) segs.push(seg);
-  }
+  // Legacy line 1, shrinking as segments become manifest widgets (plan
+  // Tasks 5-8). Already ported, in dashboard.default.json: the badge, the
+  // context gauge and trap, the rate windows, tokens, cost, spend rate and
+  // clock. Still here: burn projection and cache warmth, then the tail.
+  const segs = [burnSegment(d), cacheSegment(d)].filter(Boolean);
 
   // Identity tail: hued session chip, churn badge, tiny mode chips, account,
   // buddy — and the staleness clock dead last: the bar signs its own render.
@@ -1091,7 +1018,7 @@ function render(d, rawJson) {
     .filter(Boolean)
     .join(" ");
 
-  const line1 = [head, segs.join(SEP), tail].filter(Boolean).join("   ");
+  const line1 = [segs.join(SEP), tail].filter(Boolean).join("   ");
 
   // Navigation line: branch/worktree → open the folder via the OS handler
   // (Explorer/Finder in a passthrough terminal); PR → GitHub. The branch link
@@ -1261,13 +1188,19 @@ function loadManifest() {
 // --- sensors and the tick (August §6.1) -----------------------------------------
 //
 // SENSORS: sensor id -> (payload, args, tick) => readings object | null.
-// Empty for now; plan Tasks 5-8 move each *Segment / *Chip in here.
+// Plan Tasks 5-8 move each legacy *Segment / *Chip in here, one by one.
 // A sensor returns plain readings, never escape codes (the engine colors).
 //
 // One tick = one render. Each sensor runs at most once per tick for each
 // distinct `args` (two widgets on the same window share one run), and a
 // sensor that throws counts as absent (null).
-const SENSORS = {};
+const SENSORS = {
+  identity: identitySensor,
+  context: contextSensor,
+  windows: windowsSensor,
+  tokens: tokensSensor,
+  cost: costSensor,
+};
 
 // readings for one widget, keyed by sensor id, as resolveWidget expects
 function widgetReadings(def, payload, tick) {

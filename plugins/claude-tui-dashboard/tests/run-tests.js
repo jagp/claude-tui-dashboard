@@ -134,8 +134,8 @@ for (const garbage of ["{", "", "null", "[1,2", "\x00\x01"]) {
 // --- dashboard.json (v2 manifest) ------------------------------------------------
 // A valid v2 file renders its rows (first, while the legacy bridge still
 // prints today's two lines under them; plan Task 4). Anything else (a v1 file,
-// a missing file, bad JSON) silently falls back to the default manifest, which
-// renders no rows of its own yet: just the two legacy lines, exit 0.
+// a missing file, bad JSON) silently falls back to the default manifest:
+// the same number of lines as a run with no dashboard.json at all, exit 0.
 const dashEnv = { DASHBOARD_JSON: path.join(FIX, "manifest-v2.json") };
 r = run(full, dashEnv);
 ok(r.status === 0, "dash: exit 0");
@@ -152,6 +152,7 @@ ok(r.stdout.includes(" │ "), "dash: widget sep \"pipe\" between the two");
 ok(r.stdout.split("\n").filter(Boolean).length === 3, "dash: manifest row + two legacy rows");
 
 const badPath = path.join(fakeHome, "bad.json");
+const defaultLines = run(full).stdout.split("\n").filter(Boolean).length;  // fakeHome has no dashboard.json
 const fallbacks = [
   ["v1 file", JSON.stringify({ version: 1, row: [{ type: "button", glyph: "🔥" }] })],
   ["bad JSON", "{nope"],
@@ -162,7 +163,7 @@ for (const [name, body] of fallbacks) {
   else fs.writeFileSync(badPath, body);
   r = run(full, { DASHBOARD_JSON: badPath });
   ok(
-    r.status === 0 && !r.stdout.includes("🔥") && r.stdout.split("\n").filter(Boolean).length === 2,
+    r.status === 0 && !r.stdout.includes("🔥") && r.stdout.split("\n").filter(Boolean).length === defaultLines,
     `dash-fallback: ${name} renders the default bar`,
     `status=${r.status} stdout=${JSON.stringify(r.stdout)}`,
   );

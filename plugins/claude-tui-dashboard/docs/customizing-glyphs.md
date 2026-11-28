@@ -2,8 +2,10 @@
 
 A palette of ordered glyph ramps for the statusline badges. The design rule for
 every scale: **the ordering must read straight off the differences between the
-glyphs** — no legend required (the "1‑2‑3‑4" test). Swap any ramp in one place
-in `statusline.js` (`MODEL_ICON` / `EFFORT_ICON` and their fallbacks).
+glyphs** — no legend required (the "1‑2‑3‑4" test). Swap any ramp in one place:
+the `badge` widget's `medal` and `effort` ramps in the manifest
+(`~/.claude/dashboard.json`, or the shipped `statusline/dashboard.default.json`).
+The last stop of each ramp, with no `is`, is the fallback.
 
 Two badges use these scales:
 
@@ -95,22 +97,17 @@ Ordered `haiku → sonnet → opus → fable`. (The live scale is medals.)
 
 ## How to apply
 
-In `statusline.js`:
+In your `~/.claude/dashboard.json` (start from a copy of
+`statusline/dashboard.default.json`), edit the `badge` widget's `effort` ramp:
 
-```js
-// Effort — pick a row above; 5 stops, monotonic.
-const EFFORT_ICON = {
-  low: "😴",
-  medium: "🙂",
-  high: "🤔",
-  xhigh: "🧐",
-  max: "🤯",
-};
-const EFFORT_FALLBACK = "·";
+```json
+"effort": { "on": "effort.level", "stops": [
+  { "is": "low", "glyph": "😴" }, { "is": "medium", "glyph": "🙂" }, { "is": "high", "glyph": "🤔" },
+  { "is": "xhigh", "glyph": "🧐" }, { "is": "max", "glyph": "🤯" }, { "glyph": "·" } ] }
 ```
 
-Then redeploy: copy the edited file to `~/.claude/statusline.js` (the live file
-`settings.json` runs). The bar re‑renders on the next tick.
+An emoji effort glyph is 2 cells, so raise the badge's `width` from 3 to 4.
+The bar re‑renders on the next tick; no redeploy needed.
 
 **Recommendation:** for the clearest "how hard is it working" read, the
 **Psychology** ramp (`😴🙂🤔🧐🤯`) is the most literal; **Caffeine** and

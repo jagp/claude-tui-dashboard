@@ -1,7 +1,82 @@
 {
-  "$comment": "The shipped bar (lean spec D10), used when ~/.claude/dashboard.json is missing or invalid. Widgets arrive one sensor at a time (plan Tasks 5-8); until then statusline.js prints today's hard-coded lines under these rows.",
+  "$comment": "The shipped bar (lean spec D10), used when ~/.claude/dashboard.json is missing or invalid. Widgets arrive one sensor at a time (plan Tasks 5-8); until then statusline.js prints the not-yet-ported legacy segments on lines under these rows. Each widget's meta.widthNote records how its width was chosen.",
   "version": 2,
   "hideAbsent": false,
-  "rows": [],
-  "widgets": []
+  "rows": [
+    { "row": 1, "separator": "space", "budget": 90 },
+    { "row": 2, "separator": "space", "budget": 20 }
+  ],
+  "widgets": [
+    { "id": "badge", "row": 1, "slot": 1, "width": 3, "sensor": "identity",
+      "ramps": {
+        "medal": { "on": "model.tier", "stops": [
+          { "is": "haiku", "glyph": "🥉" }, { "is": "sonnet", "glyph": "🥈" }, { "is": "opus", "glyph": "🥇" },
+          { "is": "fable", "glyph": "🏆" }, { "glyph": "🎖️" } ] },
+        "effort": { "on": "effort.level", "stops": [
+          { "is": "low", "glyph": "○" }, { "is": "medium", "glyph": "◐" }, { "is": "high", "glyph": "●" },
+          { "is": "xhigh", "glyph": "◉" }, { "is": "max", "glyph": "★", "color": "yellow" }, { "glyph": "·" } ] } },
+      "label": [ { "text": "{@medal}" }, { "text": "{@effort}", "color": "@effort" } ],
+      "tooltip": ["model", "{model.name}", "effort", "{effort.level}", "v{version}"],
+      "meta": { "widthNote": "medal 2 cells (every medal is emoji-presentation or carries FE0F) + effort circle 1 = 3" } },
+
+    { "id": "gauge", "row": 1, "slot": 2, "width": 6, "sensor": "context",
+      "ramps": {
+        "gauge": { "on": "used", "stops": [
+          { "atLeast": 80, "glyph": "█" }, { "atLeast": 60, "glyph": "▇" }, { "atLeast": 40, "glyph": "▅" },
+          { "atLeast": 20, "glyph": "▃" }, { "glyph": "▁" } ] },
+        "heat": { "on": "usable", "stops": [
+          { "atLeast": 90, "color": "red" }, { "atLeast": 70, "color": "yellow" }, { "color": "green" } ] } },
+      "label": "{@gauge} {percent}%", "color": "@heat",
+      "tooltip": ["ctx", "{usedTok}/{size}", "used", "{used}%",
+                  ["usable", "{usablePct}", "of", "{usableSize}", "(autocompact-buffer-33k)"], "remaining", "{remaining}%"],
+      "meta": { "widthNote": "block 1 + space 1 + up to 100% 4 = 6" } },
+
+    { "id": "trap", "row": 1, "slot": 3, "width": 1, "sensor": "context", "hideAbsent": true,
+      "ramps": { "warn": { "on": "trap", "stops": [ { "is": true, "glyph": "⚠", "color": "yellow" } ] } },
+      "label": "{@warn}", "color": "@warn",
+      "tooltip": ["warn", "1M-context-burns-usage-credits-fast", "switch", "via", "/model"],
+      "meta": { "widthNote": "⚠ without FE0F is 1 cell" } },
+
+    { "id": "usage-na", "row": 1, "slot": 4, "width": 9, "sensor": "windows",
+      "ramps": { "na": { "on": "count", "stops": [ { "is": 0, "label": "usage n/a" } ] } },
+      "label": "{@na.label}",
+      "meta": { "widthNote": "\"usage n/a\" = 9; blank once any window reports" } },
+
+    { "id": "window-5h", "row": 1, "slot": 5, "width": 15, "sensor": "windows", "args": { "key": "five_hour" },
+      "ramps": { "fuel": { "on": "remaining", "stops": [
+        { "atMost": 20, "color": "red" }, { "atMost": 45, "color": "yellow" }, { "color": "green" } ] } },
+      "label": [ { "text": "⌛ " }, { "text": "{remaining}%", "color": "@fuel" }, { "text": " [{resetStamp}]", "color": "dim" } ],
+      "tooltip": ["{short}", "{used}%", ["resets", "{resetStamp}"], "remaining", "{remaining}%"],
+      "meta": { "widthNote": "⌛ 2 + space 1 + 100% 4 + \" [23:59]\" 8 = 15" } },
+
+    { "id": "window-7d", "row": 1, "slot": 6, "width": 21, "sep": "pipe", "sensor": "windows", "args": { "key": "seven_day" },
+      "ramps": { "fuel": { "on": "remaining", "stops": [
+        { "atMost": 20, "color": "red" }, { "atMost": 45, "color": "yellow" }, { "color": "green" } ] } },
+      "label": [ { "text": "📅 " }, { "text": "{remaining}%", "color": "@fuel" }, { "text": " [{resetStamp}]", "color": "dim" } ],
+      "tooltip": ["{short}", "{used}%", ["resets", "{resetStamp}"], "remaining", "{remaining}%"],
+      "meta": { "widthNote": "📅 2 + space 1 + 100% 4 + \" [12/31 23:59]\" 14 = 21" } },
+
+    { "id": "tokens", "row": 1, "slot": 7, "width": 11, "sensor": "tokens",
+      "label": "Σ {total}",
+      "tooltip": ["in", "{in}", "out", "{out}", "cache-r", "{cacheRead}", "cache-w", "{cacheWrite}", ["cache-hit", "{cacheHit}"]],
+      "meta": { "widthNote": "Σ 1 + space 1 + 9 digits (under a billion tokens) = 11" } },
+
+    { "id": "cost", "row": 1, "slot": 8, "width": 8, "sensor": "cost",
+      "label": "~{usd}",
+      "tooltip": ["estimated", "{usd}", "wall", "{wall}", "api", "{api}"],
+      "meta": { "widthNote": "~ 1 + \"$999.99\" 7 = 8" } },
+
+    { "id": "spend", "row": 2, "slot": 1, "width": 10, "sensor": "cost",
+      "ramps": { "spend": { "on": "rate", "stops": [
+        { "atLeast": 6, "color": "red" }, { "atLeast": 2.5, "color": "yellow" }, { "color": "green" } ] } },
+      "label": "💸 {rateText}", "color": "@spend",
+      "tooltip": ["spend-rate", "{rateText}", "session", "{wall}", "spent", "{usd}", "(estimate)"],
+      "meta": { "widthNote": "💸 2 + space 1 + \"$9.99/h\" 7 = 10 (from $10/h the text is \"$12/h\", shorter)" } },
+
+    { "id": "clock", "row": 2, "slot": 2, "width": 9, "sensor": "cost",
+      "ramps": { "clock": { "on": "wallMs", "stops": [ { "atLeast": 60000, "label": "⏱ {wall}" } ] } },
+      "label": "{@clock.label}",
+      "tooltip": ["session", "{wall}", "api", "{api}", "api-share", "{apiShare}%"],
+      "meta": { "widthNote": "⏱ 1 (no emoji presentation) + space 1 + \"99h59m\" 6 = 8, +1 for 100h+ = 9" } }
+  ]
 }
