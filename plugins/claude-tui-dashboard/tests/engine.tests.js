@@ -526,6 +526,38 @@ check("account readings from ~/.claude.json, cached six hours", () => withHome((
   assert.deepStrictEqual(sense("account", FULL), { email: "a@b.c", org: "Acme" });
 }));
 
+/* Task 6 default widgets at their thresholds. faceFrom renders one default
+   widget from readings directly (the stateful sensors need files otherwise). */
+const faceFrom = (id, readings) => E.renderWidget(defaultWidget(id), DEFAULT_MANIFEST, readings, 0);
+const burnReadings = (rate, dry) => ({ burn: { rate, rateText: rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1),
+  emptyAt: "23:59", dryBeforeReset: dry, resetAt: "22:00", sevenDayUsed: 50, samples: 3 } });
+check("default burn: green under 15 %/h, yellow from 15, red when dry; widest face fits", () => {
+  assert.ok(faceFrom("burn", burnReadings(14.9, false)).includes(SGR.green + "15%/h"), "prints 15 (whole from 10) but is still under 15");
+  assert.ok(faceFrom("burn", burnReadings(15, false)).includes(SGR.yellow + "15%/h"));
+  const dry = faceFrom("burn", burnReadings(3, true));
+  assert.ok(dry.includes("🪫") && dry.includes(SGR.red + "3.0%/h") && dry.includes("RUNS-DRY-BEFORE-RESET+22:00"));
+  for (const rateText of ["10.0", "9999"]) {
+    const readings = burnReadings(50, false); readings.burn.rateText = rateText;
+    assert.ok(!E.stripAnsi(faceFrom("burn", readings)).includes("…"), rateText + "%/h fits");
+  }
+});
+check("default cache: yellow under a minute, green above, dim ice when cold", () => {
+  const warm = leftMs => ({ cache: { state: "warm", left: "0:59", leftMs, ttl: "5m", expiredAt: null } });
+  assert.ok(faceFrom("cache", warm(59999)).includes(SGR.yellow + " 0:59"));
+  assert.ok(faceFrom("cache", warm(60000)).includes(SGR.green + " 0:59"));
+  const cold = faceFrom("cache", { cache: { state: "cold", left: null, leftMs: null, ttl: "1h", expiredAt: "15:20" } });
+  assert.ok(cold.includes("\x1b[2m🧊") && cold.includes("cache+cold+TTL+1h+expired+15:20+next-msg-rewrites-cache"));
+});
+check("default stale: dim stamp, yellow stamp* when frozen", () => {
+  assert.ok(faceFrom("stale", { stale: { stamp: "12:05:09", frozen: false, frozenFor: null } }).includes("\x1b[2m12:05:09"));
+  const frozen = faceFrom("stale", { stale: { stamp: "12:05:09", frozen: true, frozenFor: "3m20s" } });
+  assert.ok(frozen.includes(SGR.yellow + "12:05:09*") && frozen.includes("payload-frozen+3m20s+(long-turn?)"));
+});
+check("burn heat reads the unrounded rate", () => withHome((home, state) => {
+  writeJson(path.join(state, FULL.session_id + ".json"), [{ t: Date.now() - 3600000, five_hour_used: 23.4 - 14.96, seven_day_used: 60 }]);
+  assert.ok(sense("burn", FULL).rate < 15);
+}));
+
 /* the webapp previews with sensors.sample.json, so its keys must be the
    engine's real reading keys (plan Task 9, checked per sensor as it lands) */
 [["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL]]
