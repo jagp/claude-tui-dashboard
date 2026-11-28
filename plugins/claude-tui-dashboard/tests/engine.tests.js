@@ -706,6 +706,37 @@ check("default navigation widgets", () => withHome((home, state) => {
   assert.ok(faceOf("logs", FULL).includes("[") && faceOf("transcript", FULL).includes("📜"));
   assert.ok(faceOf("base", FULL).includes("🌳"));
 }));
+check("workspace edge cases: chip only when names differ, host, branch needs a path", () => {
+  const same = sense("workspace", { worktree: { path: "C:\\w", branch: "wt", name: "wt" } });
+  assert.strictEqual(same.wtChip, false, "worktree named like its branch: no chip");
+  assert.strictEqual(sense("workspace", { workspace: { repo: { owner: "o", name: "n", host: "git.example.com" } } }).repoUrl, "https://git.example.com/o/n");
+  assert.deepStrictEqual([sense("workspace", { workspace: { git_worktree: "b" } }).branch, sense("workspace", { workspace: { git_worktree: "b" } }).branchShort], [null, null]);
+  assert.ok(faceOf("where", FULL).includes("\x1b[4;36m⑂"), "where is a link");
+  assert.ok(!E.stripAnsi(faceOf("worktree", FULL)).includes("…"), "the fixture's worktree name fits");
+});
+check("git: an op is never clean, and leads the face so it is never cut", () => withHome(home => {
+  const repo = path.join(home, "repo");
+  fs.mkdirSync(repo);
+  if (spawnSync("git", ["init", "-q"], { cwd: repo }).status !== 0) return;
+  fs.writeFileSync(path.join(repo, ".git", "MERGE_HEAD"), "0".repeat(40) + "\n");
+  assert.strictEqual(sense("git", { workspace: { current_dir: repo } }).clean, false);
+  const busy = { git: { ahead: 2, behind: 1, staged: 3, modified: 12, untracked: 9, conflicts: 1, stash: 1, op: "CHERRY-PICK", clean: false } };
+  assert.ok(E.stripAnsi(faceFrom("git", busy)).startsWith("CHERRY-PICK"));
+}));
+check("default pr colors per review state; ci color order; total 0 hidden", () => withHome((home, state) => {
+  const pr = review => faceOf("pr", Object.assign({}, FULL, { pr: Object.assign({}, FULL.pr, { review_state: review }) }));
+  assert.ok(pr("changes_requested").includes("\x1b[4;31m"));
+  assert.ok(pr("draft").includes("\x1b[2;4m"));
+  assert.ok(pr("pending").includes("\x1b[4;33m"));
+  assert.ok(pr("other").includes("\x1b[4;36m"), "unknown state: the plain link look");
+  assert.ok(!E.stripAnsi(faceOf("pr", Object.assign({}, FULL, { pr: { number: 100360, url: "https://x/pull/100360" } }))).includes("…"));
+  const ci = checks => faceFrom("ci", { ci: Object.assign({ checksUrl: "https://x/checks" }, checks) });
+  assert.ok(ci({ pass: 1, fail: 1, pending: 1, total: 3 }).includes(SGR.red + "1/3"), "a failure beats pending");
+  assert.ok(ci({ pass: 1, fail: null, pending: 2, total: 3 }).includes(SGR.yellow + "1/3"));
+  assert.ok(ci({ pass: 3, fail: null, pending: null, total: 3 }).includes(SGR.green + "3/3"));
+  writeJson(path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json"), { at: Date.now(), checks: { pass: 0, fail: 0, pending: 0, total: 0 } });
+  assert.strictEqual(sense("ci", FULL), null, "no checks at all");
+}));
 check("the legacy bridge is gone: the bar is the manifest", () => {
   const source = fs.readFileSync(STATUSLINE, "utf8");
   for (const name of ["gitIntelText", "ciSegment", "PR_STYLE", "line2Parts", "function tip("]) assert.ok(!source.includes(name), name);
