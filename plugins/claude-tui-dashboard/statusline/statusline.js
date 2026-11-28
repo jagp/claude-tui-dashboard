@@ -6,12 +6,12 @@
 //
 // Layout (goal state — the full T0 "wire-up-now" shelf from the possibility-
 // space catalog, docs/superpowers/specs/2026-08-01-dashboard-possibility-space.md):
-//   rows 1-2: the v2 manifest's widgets (~/.claude/dashboard.json, else
-//            dashboard.default.json; see "manifest" near the end of this file):
-//            <model><effort> <ctx gauge> [⚠] ⌛ 5h │ 📅 7d 🔋 burn Σ tokens ~$cost
-//            💸 $/h ⏱ wall 🔥 cache <session> <±churn> <chips> 👤 🐉 <clock>
-//   then the legacy line 2 (until plan Task 8 ports it):
-//            ⑂ <short branch> <git intel>   🔗 PR #<n>   🚦 <ci>   [📒] [📜] [🌳]
+//   every row comes from the v2 manifest (~/.claude/dashboard.json, else
+//   dashboard.default.json; see "manifest" near the end of this file):
+//     1  <model><effort> <ctx gauge> [⚠] ⌛ 5h │ 📅 7d 🔋 burn Σ tokens ~$cost
+//     2  💸 $/h ⏱ wall 🔥 cache <session> <±churn> <chips> 👤 🐉 <clock>
+//     3  ⑂ <short branch> <git intel> 📂 <worktree> 🔗 PR #<n> 🚦 <ci>
+//     4  🌐 <repo> 🐛 issues 📁 cwd [📒] [📜] [🌳]
 //
 // Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆); the
 // ranking reads straight off the glyphs. Σ is the exact token count (raw
@@ -182,12 +182,10 @@ function identitySensor(d) {
 
 // --- SGR color helpers -------------------------------------------------------
 
-// Foreground-only coloring (39 restores the default fg without touching other
-// attributes) plus dim. Threshold coloring is per-segment: each meter picks
-// green/yellow/red from its own semantics, so color is never decorative —
-// every hue is a reading.
+// Color codes for the engine's dress table (renderWidget, near the end of
+// this file). Threshold coloring lives in the manifest's ramps, so color is
+// never decorative: every hue is a reading.
 const C = { red: "31", green: "32", yellow: "33", magenta: "35", cyan: "36" };
-const col = (c, s) => `\x1b[${c}m${s}\x1b[39m`;
 const dim = (s) => `\x1b[2m${s}\x1b[22m`;
 
 // --- clickable links (OSC 8) ------------------------------------------------
@@ -197,44 +195,10 @@ const dim = (s) => `\x1b[2m${s}\x1b[22m`;
 // reliably through ConPTY than BEL.
 const ST = "\x1b\\";
 
-// Bare envelope: the text keeps whatever styling it already carries. Tip links
-// use this so a hover affordance never repaints its segment as "clickable".
+// Bare envelope: the text keeps whatever styling it already carries, so a
+// tooltip-only (plain dress) widget never repaints as "clickable".
 function linkWrap(url, text) {
   return `\x1b]8;;${url}${ST}${text}\x1b]8;;${ST}`;
-}
-
-// A visibly clickable link: underlined + cyan so it reads as actionable;
-// 24;39 restores just underline/color, not all SGR.
-function osc8(url, text) {
-  return linkWrap(url, `\x1b[4;36m${text}\x1b[24;39m`);
-}
-
-// A link dressed as a button: dim brackets around the clickable label.
-function button(url, text) {
-  return `\x1b[2m[\x1b[22m${osc8(url, text)}\x1b[2m]\x1b[22m`;
-}
-
-// --- tooltips (claudectl://tip/) --------------------------------------------
-
-// One tooltip word: '%' escaped first so exact percentages read back, every
-// whitespace run collapsed to a single +, anything outside printable ASCII
-// dropped (raw spaces or control bytes would collapse the hover to "Link").
-function tipText(s) {
-  return String(s)
-    .replace(/%/g, "%25")
-    .replace(/\s+/g, "+")
-    .replace(/[^\x21-\x7E]/g, "");
-}
-
-// Designed prose → URI. Windows Terminal truncates the hover at 1024 chars and
-// the schema caps tooltips at 1000, so the joined prose is clipped to match.
-function tipUrl(parts) {
-  return "claudectl://tip/" + parts.map(tipText).filter(Boolean).join("+").slice(0, 1000);
-}
-
-// Wrap a segment so hovering it reveals the prose. Display text unchanged.
-function tip(parts, text) {
-  return linkWrap(tipUrl(parts), text);
 }
 
 // --- state files (~/.claude/dashboard-state/) --------------------------------
@@ -793,23 +757,24 @@ function gitIntel(cwd) {
   }
 }
 
-// Render intel as compact colored counters. Clean tree = a lone green ✔ so
-// "nothing to report" is itself a report. Vocabulary: ↑ahead ↓behind ●staged
-// ✚modified …untracked ✖conflicts ⚑stash + red CAPS operation flag.
-function gitIntelText(gi) {
+// --- git sensor ------------------------------------------------------------------
+//
+// Readings: ahead, behind, staged, modified, untracked, conflicts, stash
+// (each null at zero, so its fragment drops), op ("MERGE" · "REBASE" ·
+// "CHERRY-PICK" · "BISECT" · null), clean (nothing to report at all; the
+// widget shows a lone green ✔ so "nothing to report" is itself a report).
+// Read in the session's current dir (else the worktree). Absent when that
+// is not a repo, or `git status` failed with nothing cached (gitIntel).
+function gitSensor(d) {
+  const cwd = d?.workspace?.current_dir || d?.worktree?.path;
+  const gi = gitIntel(cwd);
   if (!gi) return null;
-  const bits = [];
-  const parts = ["git"];
-  if (gi.ahead) { bits.push(col(C.green, `↑${gi.ahead}`)); parts.push("ahead", gi.ahead); }
-  if (gi.behind) { bits.push(col(C.red, `↓${gi.behind}`)); parts.push("behind", gi.behind); }
-  if (gi.staged) { bits.push(col(C.green, `●${gi.staged}`)); parts.push("staged", gi.staged); }
-  if (gi.modified) { bits.push(col(C.yellow, `✚${gi.modified}`)); parts.push("modified", gi.modified); }
-  if (gi.untracked) { bits.push(dim(`…${gi.untracked}`)); parts.push("untracked", gi.untracked); }
-  if (gi.conflicts) { bits.push(col(C.red, `✖${gi.conflicts}`)); parts.push("conflicts", gi.conflicts); }
-  if (gi.stash) { bits.push(col(C.magenta, `⚑${gi.stash}`)); parts.push("stash", gi.stash); }
-  if (gi.op) { bits.push(col(C.red, gi.op)); parts.push(gi.op, "in-progress"); }
-  if (!bits.length) return tip(["git", "clean"], col(C.green, "✔"));
-  return tip(parts, bits.join(" "));
+  const counts = ["ahead", "behind", "staged", "modified", "untracked", "conflicts", "stash"];
+  const readings = {};
+  for (const name of counts) readings[name] = gi[name] || null;
+  readings.op = gi.op || null;
+  readings.clean = !readings.op && counts.every((name) => !gi[name]);
+  return readings;
 }
 
 // --- PR status + CI (🔗 / 🚦) -------------------------------------------------
@@ -875,25 +840,50 @@ function prIsDone(status) {
   return status?.state === "MERGED" || status?.state === "CLOSED";
 }
 
-// CI label from the prStatus record: the label IS the reading (passed/total,
-// colored) so nothing is lost to the hover, and the click opens the PR's
-// checks page.
-function ciSegment(d, status) {
-  try {
-    const pr = d?.pr;
-    const c = status?.checks;
-    if (!c || !c.total) return null;
-    const color = c.fail > 0 ? C.red : c.pending > 0 ? C.yellow : C.green;
-    const label = `🚦 ${col(color, `${c.pass}/${c.total}`)}`;
-    const checksUrl = pr.url ? String(pr.url).replace(/\/+$/, "") + "/checks" : null;
-    if (checksUrl) return linkWrap(checksUrl, label);
-    const parts = ["CI", `${c.pass}/${c.total}`, "passing"];
-    if (c.fail) parts.push(c.fail, "failing");
-    if (c.pending) parts.push(c.pending, "pending");
-    return tip(parts, label);
-  } catch {
-    return null;
-  }
+// The prStatus record, read (and its refresh maybe spawned) once per tick
+// even though both the pr and ci sensors need it.
+function prStatusOnce(d, tick) {
+  const memo = tick && tick.memo;
+  if (memo && memo.has("prStatus")) return memo.get("prStatus");
+  const status = prStatus(d, d?.workspace?.current_dir || d?.worktree?.path);
+  if (memo) memo.set("prStatus", status);
+  return status;
+}
+
+const checksUrlOf = (url) => (url ? String(url).replace(/\/+$/, "") + "/checks" : null);
+
+// --- pr sensor --------------------------------------------------------------------
+//
+// Readings: number, url, reviewState (approved · changes_requested · draft ·
+// pending · whatever the payload says), checksUrl. Absent with no number or
+// no url, and once the cache says MERGED or CLOSED: Claude Code can keep a
+// long-merged PR in `pr` for the rest of a session (anthropics/claude-code
+// #100360). Until the first refresh lands the state is unknown: shown.
+function prSensor(d, args, tick) {
+  const pr = d?.pr;
+  if (pr?.number == null || !pr?.url) return null;
+  if (prIsDone(prStatusOnce(d, tick))) return null;
+  return { number: pr.number, url: String(pr.url), reviewState: pr.review_state || null, checksUrl: checksUrlOf(pr.url) };
+}
+
+// --- ci sensor --------------------------------------------------------------------
+//
+// The check rollup from the prStatus cache. Readings: pass, total, fail and
+// pending (null at zero), checksUrl (the PR's checks page; null without a
+// PR url). Absent with no PR number, no cached checks, total 0, or a merged
+// or closed PR.
+function ciSensor(d, args, tick) {
+  if (d?.pr?.number == null) return null;
+  const status = prStatusOnce(d, tick);
+  const checks = status?.checks;
+  if (prIsDone(status) || !checks || !checks.total) return null;
+  return {
+    pass: checks.pass || 0,
+    fail: checks.fail || null,
+    pending: checks.pending || null,
+    total: checks.total,
+    checksUrl: checksUrlOf(d.pr.url),
+  };
 }
 
 // --- local-path links ---------------------------------------------------------
@@ -954,112 +944,79 @@ function shortBranch(b) {
   return prefix + words;
 }
 
-// --- render -----------------------------------------------------------------
-
-// The PR link inherits its review state as color — the same 🔗 reads at a
-// glance as merge-ready (green), blocked (red), not-yet-real (dim draft) or
-// waiting (yellow). Unknown states keep the standard cyan link dress.
-const PR_STYLE = {
-  approved: ["4;32", "24;39"],
-  changes_requested: ["4;31", "24;39"],
-  draft: ["2;4", "22;24"],
-  pending: ["4;33", "24;39"],
-};
-
-function render(d, rawJson) {
-  if (!CONTRACT) return CONTRACT_MISSING;
-  // Today's line 1 is fully ported to dashboard.default.json rows 1-2 (plan
-  // Tasks 5-7). What remains below is the legacy navigation line (Task 8).
-  // Navigation line: branch/worktree → open the folder via the OS handler
-  // (Explorer/Finder in a passthrough terminal); PR → GitHub. The branch link
-  // is followed by the git-intel counters (their own hover unit).
+// --- workspace sensor ----------------------------------------------------------
+//
+// Where the session is. Readings (any may be null; never absent):
+//   path / pathUrl   the worktree path, else the current dir, and its
+//                    clickable form (localUrl: claudectl://open on Windows)
+//   branch / branchShort  the worktree branch (f/first-three-words), only
+//                    with a path to open
+//   basename         the path's last folder
+//   folder           the basename when there is no branch (the widget then
+//                    shows 📂 folder instead of ⑂ branch: exactly one shows)
+//   wtName / wtChip  the worktree's name; wtChip = it is named differently
+//                    from its branch, so it deserves its own 📂 chip
+//   repoOwner / repoName / repoUrl  from workspace.repo (github.com unless
+//                    a host is given)
+//   baseBranch / baseTarget  the branch this worktree came from, and where
+//                    🌳 opens it: its GitHub tree, else the trunk folder
+function workspaceSensor(d) {
   const ws = d?.workspace;
   const wt = d?.worktree;
-  const wtPath = wt?.path || ws?.current_dir;
-  const branch = wt?.branch || ws?.git_worktree;
-  const wtName = wt?.name || ws?.git_worktree;
+  const wtPath = wt?.path || ws?.current_dir || null;
+  const rawBranch = wt?.branch || ws?.git_worktree || null;
+  const branch = wtPath ? rawBranch : null;
+  const wtName = wt?.name || ws?.git_worktree || null;
   const repo = ws?.repo;
-  const repoUrl =
-    repo?.owner && repo?.name
-      ? `https://${repo.host || "github.com"}/${repo.owner}/${repo.name}`
-      : null;
-
-  const nav = [];
-  const intelCwd = ws?.current_dir || wtPath;
-  if (branch && wtPath) {
-    const intel = gitIntelText(gitIntel(intelCwd));
-    nav.push(
-      osc8(localUrl(wtPath), `⑂ ${shortBranch(branch)}`) + (intel ? ` ${intel}` : ""),
-    );
-  } else if (wtPath) {
-    const base = wtPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
-    const intel = gitIntelText(gitIntel(intelCwd));
-    nav.push(osc8(localUrl(wtPath), `📂 ${base}`) + (intel ? ` ${intel}` : ""));
-  }
-  if (wt && wtName && branch && wtName !== branch && wtPath) {
-    nav.push(osc8(localUrl(wtPath), `📂 ${wtName}`));
-  }
-  // Claude Code can keep a long-merged PR in `pr` for the rest of a session
-  // (anthropics/claude-code#100360), so a MERGED/CLOSED state from the
-  // prStatus cache (see prStatus above) hides both 🔗 and 🚦. Until the first
-  // refresh lands the state is unknown and the link shows as before.
-  const prState = prStatus(d, intelCwd);
-  if (!prIsDone(prState)) {
-    if (d?.pr?.number != null && d?.pr?.url) {
-      const label = `🔗 PR #${d.pr.number}`;
-      const st = PR_STYLE[d?.pr?.review_state];
-      nav.push(
-        st
-          ? linkWrap(d.pr.url, `\x1b[${st[0]}m${label}\x1b[${st[1]}m`)
-          : osc8(d.pr.url, label),
-      );
-    }
-    const ci = ciSegment(d, prState);
-    if (ci) nav.push(ci);
-  }
-
-  // Pad so line 2 always shows at least two links: repo → issues → cwd.
-  const fallbacks = [];
-  if (repoUrl) {
-    fallbacks.push(osc8(repoUrl, `🌐 ${repo.owner}/${repo.name}`));
-    fallbacks.push(osc8(repoUrl + "/issues", "🐛 issues"));
-  }
-  if (wtPath) fallbacks.push(osc8(localUrl(wtPath), "📁 cwd"));
-  while (nav.length < 2 && fallbacks.length) nav.push(fallbacks.shift());
-
-  // Controls, rendered as clickable emojis in dim brackets: [📒] logs folder →
-  // Explorer (a ledger/logbook, not a wooden log — kept clear of the 🌳 branch
-  // metaphor), [📜] transcript file → OS default app, [🌳] base branch → its
-  // GitHub tree (or the trunk folder when there's no repo).
-  const buttons = [];
-  const tp = d?.transcript_path;
-  if (tp) {
-    const logsDir = dirname(tp);
-    // dirname of a separator-less path returns it unchanged — skip the logs
-    // button rather than duplicating the transcript link.
-    if (logsDir && logsDir !== tp) buttons.push(button(localUrl(logsDir), "📒"));
-    buttons.push(button(localUrl(tp), "📜"));
-  }
-  const baseBranch = wt?.original_branch || branch;
-  if (baseBranch) {
-    const basePath = wt?.original_cwd || ws?.project_dir || wtPath;
-    const target = repoUrl
+  const repoUrl = repo?.owner && repo?.name ? `https://${repo.host || "github.com"}/${repo.owner}/${repo.name}` : null;
+  const basename = wtPath ? wtPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : null;
+  const baseBranch = wt?.original_branch || rawBranch;
+  const basePath = wt?.original_cwd || ws?.project_dir || wtPath;
+  const baseTarget = !baseBranch
+    ? null
+    : repoUrl
       ? `${repoUrl}/tree/${baseBranch.split("/").map(encodeURIComponent).join("/")}`
       : basePath
         ? localUrl(basePath)
         : null;
-    if (target) buttons.push(button(target, "🌳"));
-  }
+  return {
+    branch,
+    branchShort: branch ? shortBranch(branch) : null,
+    path: wtPath,
+    pathUrl: wtPath ? localUrl(wtPath) : null,
+    basename,
+    folder: wtPath && !branch ? basename : null,
+    wtName,
+    wtChip: !!(wt && wtName && rawBranch && wtName !== rawBranch && wtPath),
+    repoOwner: repoUrl ? String(repo.owner) : null,
+    repoName: repoUrl ? String(repo.name) : null,
+    repoUrl,
+    baseBranch: baseBranch || null,
+    baseTarget,
+  };
+}
 
-  const line2Parts = [...nav];
-  if (buttons.length) line2Parts.push(buttons.join(" "));
+// --- transcript sensor ---------------------------------------------------------
+//
+// Readings: path / pathUrl (the transcript file: [📜] opens it in the OS
+// default app), logsDir / logsUrl (its folder: [📒] opens it; null when the
+// path has no folder part, rather than duplicating the transcript link).
+// Absent without a transcript_path.
+function transcriptSensor(d) {
+  const tp = d?.transcript_path;
+  if (!tp) return null;
+  const logsDir = dirname(tp);
+  const hasDir = !!logsDir && logsDir !== tp;
+  return { path: String(tp), pathUrl: localUrl(tp), logsDir: hasDir ? logsDir : null, logsUrl: hasDir ? localUrl(logsDir) : null };
+}
 
-  const lines = line2Parts.length ? [line2Parts.join("   ")] : [];
-  // Bridge while the sensors move into the manifest (plan Tasks 5-8; deleted
-  // in Task 8): the manifest's rows print first (renderBar, below), then
-  // today's hard-coded lines for every segment not ported yet.
-  const bar = renderBar(loadManifest(), d, rawJson, Date.now());
-  return (bar ? [bar] : []).concat(lines).join("\n");
+// --- render -----------------------------------------------------------------
+//
+// The whole bar is the manifest (lean D2/D11): the user's dashboard.json if
+// valid, else dashboard.default.json. No manifest at all -> "status".
+function render(d, rawJson) {
+  if (!CONTRACT) return CONTRACT_MISSING;
+  return renderBar(loadManifest(), d, rawJson, Date.now()) || "status";
 }
 
 // --- widget render (engine v2) ---------------------------------------------
@@ -1116,7 +1073,7 @@ function renderWidget(def, manifest, readings, now) {
 //      only if it parses AND passes validateManifest (version 2, widths…)
 //   2. the shipped default: $DASHBOARD_DEFAULT_JSON, else
 //      dashboard.default.json beside this file (activate deploys both)
-//   3. null: no manifest rows (the legacy lines still print)
+//   3. null: no manifest at all, and render() prints "status"
 // A v1 file, bad JSON, or a missing file all just fall through. Never throws.
 function readManifest(file) {
   try {
@@ -1137,7 +1094,6 @@ function loadManifest() {
 // --- sensors and the tick (August §6.1) -----------------------------------------
 //
 // SENSORS: sensor id -> (payload, args, tick) => readings object | null.
-// Plan Tasks 5-8 move each legacy *Segment / *Chip in here, one by one.
 // A sensor returns plain readings, never escape codes (the engine colors).
 //
 // One tick = one render. Each sensor runs at most once per tick for each
@@ -1157,6 +1113,11 @@ const SENSORS = {
   session: sessionSensor,
   churn: churnSensor,
   modes: modesSensor,
+  workspace: workspaceSensor,
+  git: gitSensor,
+  pr: prSensor,
+  ci: ciSensor,
+  transcript: transcriptSensor,
 };
 
 // readings for one widget, keyed by sensor id, as resolveWidget expects

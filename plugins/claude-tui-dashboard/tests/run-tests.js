@@ -132,8 +132,7 @@ for (const garbage of ["{", "", "null", "[1,2", "\x00\x01"]) {
 }
 
 // --- dashboard.json (v2 manifest) ------------------------------------------------
-// A valid v2 file renders its rows (first, while the legacy bridge still
-// prints today's navigation line under them, until plan Task 8). Anything else (a v1 file,
+// A valid v2 file is the whole bar: its rows and nothing else. Anything else (a v1 file,
 // a missing file, bad JSON) silently falls back to the default manifest:
 // the same number of lines as a run with no dashboard.json at all, exit 0.
 const dashEnv = { DASHBOARD_JSON: path.join(FIX, "manifest-v2.json") };
@@ -149,7 +148,7 @@ ok(
 );
 ok(r.stdout.includes("claudectl://tip/tokens+today+81k"), "dash: tooltip-only URI");
 ok(r.stdout.includes(" │ "), "dash: widget sep \"pipe\" between the two");
-ok(r.stdout.split("\n").filter(Boolean).length === 2, "dash: manifest row + the legacy navigation row");
+ok(r.stdout.split("\n").filter(Boolean).length === 1, "dash: the manifest is the whole bar (one row, one line)");
 
 const badPath = path.join(fakeHome, "bad.json");
 const defaultLines = run(full).stdout.split("\n").filter(Boolean).length;  // fakeHome has no dashboard.json

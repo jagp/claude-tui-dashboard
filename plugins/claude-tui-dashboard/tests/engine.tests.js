@@ -637,10 +637,89 @@ check("without statusline-contract.js, even unparseable stdin prints the named f
   }
 });
 
+/* Task 8: workspace, git, pr, ci, transcript; and the legacy bridge is gone */
+const openUrl = p => (process.platform === "win32" ? "claudectl://open/" : "file://") + p.replace(/\\/g, "/");
+check("workspace readings: worktree, branch, chip, base", () => {
+  const wt = FULL.worktree;
+  assert.deepStrictEqual(sense("workspace", FULL), {
+    branch: wt.branch, branchShort: "f/dashboard-possibility-space", path: wt.path, pathUrl: openUrl(wt.path),
+    basename: "dashboard-possibility-space", folder: null, wtName: wt.name, wtChip: true,
+    repoOwner: null, repoName: null, repoUrl: null, baseBranch: "develop", baseTarget: openUrl(wt.original_cwd) });
+  const plain = sense("workspace", { workspace: { current_dir: "C:\\code\\my repo", repo: { owner: "o", name: "n" } } });
+  assert.deepStrictEqual([plain.branch, plain.folder, plain.basename, plain.wtChip], [null, "my repo", "my repo", false]);
+  assert.strictEqual(plain.pathUrl, openUrl("C:/code/my%20repo"));
+  assert.deepStrictEqual([plain.repoUrl, plain.repoOwner, plain.repoName], ["https://github.com/o/n", "o", "n"]);
+  const based = sense("workspace", { workspace: { current_dir: "C:\\x", repo: { owner: "o", name: "n" } }, worktree: { path: "C:\\x", branch: "feature/a b" } });
+  assert.strictEqual(based.baseTarget, "https://github.com/o/n/tree/feature/a%20b");
+  assert.strictEqual(sense("workspace", MINIMAL).path, null, "never absent, readings empty");
+});
+check("git readings from a scratch repo (zeros are null; clean; op)", () => withHome(home => {
+  const repo = path.join(home, "repo");
+  fs.mkdirSync(repo);
+  const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  if (git("init", "-q").status !== 0) return;                              /* no git on PATH: nothing to test */
+  const payload = { workspace: { current_dir: repo } };
+  assert.deepStrictEqual(sense("git", payload), { ahead: null, behind: null, staged: null, modified: null, untracked: null,
+    conflicts: null, stash: null, op: null, clean: true });
+  fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "a.txt");
+  fs.writeFileSync(path.join(repo, "b.txt"), "b\n");
+  fs.rmSync(path.join(home, ".claude", "dashboard-state"), { recursive: true, force: true });   /* drop the 15 s cache */
+  const dirty = sense("git", payload);
+  assert.deepStrictEqual([dirty.staged, dirty.untracked, dirty.clean], [1, 1, false]);
+  fs.writeFileSync(path.join(repo, ".git", "MERGE_HEAD"), "0".repeat(40) + "\n");
+  assert.strictEqual(sense("git", payload).op, "MERGE");
+  assert.strictEqual(sense("git", { workspace: { current_dir: home } }), null, "not a repo");
+  assert.strictEqual(sense("git", MINIMAL), null);
+}));
+check("pr and ci readings; merged or closed counts as absent", () => withHome((home, state) => {
+  assert.deepStrictEqual(sense("pr", FULL), { number: 12, url: FULL.pr.url, reviewState: "approved", checksUrl: FULL.pr.url + "/checks" });
+  assert.strictEqual(sense("ci", FULL), null, "no cache yet");
+  const cache = path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json");
+  writeJson(cache, { at: Date.now(), state: "OPEN", checks: { pass: 2, fail: 1, pending: 0, total: 3 } });
+  assert.deepStrictEqual(sense("ci", FULL), { pass: 2, fail: 1, pending: null, total: 3, checksUrl: FULL.pr.url + "/checks" });
+  for (const done of ["MERGED", "CLOSED"]) {
+    writeJson(cache, { at: Date.now(), state: done, checks: { pass: 3, fail: 0, pending: 0, total: 3 } });
+    assert.strictEqual(sense("pr", FULL), null, done);
+    assert.strictEqual(sense("ci", FULL), null, done);
+  }
+  assert.strictEqual(sense("pr", MINIMAL), null);
+  assert.strictEqual(sense("pr", { pr: { number: 3 } }), null, "no url");
+}));
+check("transcript readings", () => {
+  const tp = FULL.transcript_path;
+  assert.deepStrictEqual(sense("transcript", FULL), { path: tp, pathUrl: openUrl(tp), logsDir: path.win32.dirname(tp), logsUrl: openUrl(path.win32.dirname(tp)) });
+  assert.strictEqual(sense("transcript", { transcript_path: "bare.jsonl" }).logsUrl, null, "no folder to open");
+  assert.strictEqual(sense("transcript", MINIMAL), null);
+});
+check("default navigation widgets", () => withHome((home, state) => {
+  const where = faceOf("where", FULL);
+  assert.ok(where.includes("⑂ f/dashboard-possibility-space") && where.includes(openUrl(FULL.worktree.path)));
+  assert.ok(E.stripAnsi(faceOf("where", { workspace: { current_dir: "C:\\code\\proj" } })).startsWith("📂 proj"));
+  assert.ok(E.stripAnsi(faceOf("worktree", FULL)).startsWith("📂 dashboard-possibility-space".slice(0, defaultWidget("worktree").width - 1)));
+  assert.ok(faceOf("pr", FULL).includes("\x1b[4;32m🔗 PR #12"), "approved: green link");
+  writeJson(path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json"), { at: Date.now(), checks: { pass: 2, fail: 1, pending: 0, total: 3 } });
+  const ci = faceOf("ci", FULL);
+  assert.ok(ci.includes(SGR.red + "2/3") && ci.includes("\x1b]8;;" + FULL.pr.url + "/checks\x1b\\"), "red rollup, opens the checks page");
+  const repo = { workspace: { current_dir: "C:\\x", repo: { owner: "o", name: "n" } } };
+  assert.ok(faceOf("repo", repo).includes("🌐 o/n") && faceOf("issues", repo).includes("https://github.com/o/n/issues"));
+  assert.strictEqual(E.stripAnsi(faceOf("issues", MINIMAL)).trim(), "", "no repo: no issues link");
+  assert.ok(faceOf("logs", FULL).includes("[") && faceOf("transcript", FULL).includes("📜"));
+  assert.ok(faceOf("base", FULL).includes("🌳"));
+}));
+check("the legacy bridge is gone: the bar is the manifest", () => {
+  const source = fs.readFileSync(STATUSLINE, "utf8");
+  for (const name of ["gitIntelText", "ciSegment", "PR_STYLE", "line2Parts", "function tip("]) assert.ok(!source.includes(name), name);
+  withHome(() => {
+    const run = spawnSync(process.execPath, [STATUSLINE], { input: JSON.stringify(FULL), encoding: "utf8",
+      env: { ...process.env, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1", DASHBOARD_JSON: path.join(FIXTURES, "manifest-v2.json") } });
+    assert.strictEqual(run.stdout.trim().split("\n").length, 1, "a one-row manifest prints one line");
+  });
+});
+
 /* the webapp previews with sensors.sample.json, so its keys must be the
    engine's real reading keys (plan Task 9, checked per sensor as it lands) */
 [["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL],
- ["session", FULL], ["churn", FULL], ["modes", FULL]]
+ ["session", FULL], ["churn", FULL], ["modes", FULL], ["workspace", FULL], ["pr", FULL], ["transcript", FULL]]
   .forEach(([id, payload, args]) =>
     check("sensors.sample.json keys match the " + id + " sensor", () =>
       assert.deepStrictEqual(Object.keys(SAMPLE[id]).sort(), Object.keys(sense(id, payload, args)).sort())));

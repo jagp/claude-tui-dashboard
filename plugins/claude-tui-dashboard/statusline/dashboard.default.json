@@ -1,10 +1,12 @@
 {
-  "$comment": "The shipped bar (lean spec D10), used when ~/.claude/dashboard.json is missing or invalid. Widgets arrive one sensor at a time (plan Tasks 5-8); until then statusline.js prints the not-yet-ported legacy segments on lines under these rows. Each widget's meta.widthNote records how its width was chosen.",
+  "$comment": "The shipped bar (lean spec D10), used when ~/.claude/dashboard.json is missing or invalid. Each widget's meta.widthNote records how its width was chosen.",
   "version": 2,
   "hideAbsent": false,
   "rows": [
     { "row": 1, "separator": "space", "budget": 110 },
-    { "row": 2, "separator": "space", "budget": 140 }
+    { "row": 2, "separator": "space", "budget": 140 },
+    { "row": 3, "separator": "space", "budget": 110 },
+    { "row": 4, "separator": "space", "budget": 70 }
   ],
   "widgets": [
     { "id": "badge", "row": 1, "slot": 1, "width": 3, "sensor": "identity",
@@ -154,6 +156,28 @@
         { "is": true, "label": "{stamp}*", "color": "yellow" }, { "label": "{stamp}", "color": "dim" } ] } },
       "label": "{@mark.label}", "color": "@mark",
       "tooltip": ["rendered", "{stamp}", ["payload-frozen", "{frozenFor}", "(long-turn?)"]],
-      "meta": { "widthNote": "\"12:05:09\" 8 + \"*\" when frozen = 9" } }
+      "meta": { "widthNote": "\"12:05:09\" 8 + \"*\" when frozen = 9" } },
+
+    {"id":"where","row":3,"slot":1,"width":32,"sensor":"workspace","label":[{"text":"⑂ {branchShort}"},{"text":"📂 {folder}"}],"action":"{pathUrl}","dress":"link","meta":{"widthNote":"⑂ 2 + space 1 + a 29-char short branch (f/three-words) = 32; with no branch, 📂 + the folder name instead"}},
+
+    {"id":"git","row":3,"slot":2,"width":24,"sensor":"git","hideAbsent":true,"ramps":{"state":{"on":"clean","stops":[{"is":true,"glyph":"✔","color":"green","label":"clean"}]}},"label":{"join":" ","parts":[{"text":"↑{ahead}","color":"green"},{"text":"↓{behind}","color":"red"},{"text":"●{staged}","color":"green"},{"text":"✚{modified}","color":"yellow"},{"text":"…{untracked}","color":"dim"},{"text":"✖{conflicts}","color":"red"},{"text":"⚑{stash}","color":"magenta"},{"text":"{op}","color":"red"},{"text":"{@state}","color":"@state"}]},"tooltip":["git",["ahead","{ahead}"],["behind","{behind}"],["staged","{staged}"],["modified","{modified}"],["untracked","{untracked}"],["conflicts","{conflicts}"],["stash","{stash}"],["{op}","in-progress"],"{@state.label}"],"meta":{"widthNote":"four 2-digit counters and an op flag: \"↑2 ●12 ✚34 …5 REBASE\" = 21, +3 spare = 24"}},
+
+    {"id":"worktree","row":3,"slot":3,"width":24,"sensor":"workspace","ramps":{"chip":{"on":"wtChip","stops":[{"is":true,"label":"📂 {wtName}"}]}},"label":"{@chip.label}","action":"{pathUrl}","dress":"link","meta":{"widthNote":"📂 2 + space 1 + 21 chars of worktree name"}},
+
+    {"id":"pr","row":3,"slot":4,"width":11,"sensor":"pr","hideAbsent":true,"ramps":{"review":{"on":"reviewState","stops":[{"is":"approved","color":"green"},{"is":"changes_requested","color":"red"},{"is":"draft","color":"dim"},{"is":"pending","color":"yellow"}]}},"label":"🔗 PR #{number}","color":"@review","action":"{url}","dress":"link","meta":{"widthNote":"🔗 2 + \" PR #\" 5 + 4 digits = 11"}},
+
+    {"id":"ci","row":3,"slot":5,"width":11,"sensor":"ci","hideAbsent":true,"ramps":{"ci":{"on":"fail","stops":[{"above":0,"color":"red"},{"on":"pending","above":0,"color":"yellow"},{"color":"green"}]}},"label":[{"text":"🚦 "},{"text":"{pass}/{total}","color":"@ci"}],"action":"{checksUrl}","meta":{"widthNote":"🚦 2 + space 1 + \"99/100\" 6 = 9, +2 spare = 11"}},
+
+    {"id":"repo","row":4,"slot":1,"width":30,"sensor":"workspace","label":"🌐 {repoOwner}/{repoName}","action":"{repoUrl}","dress":"link","meta":{"widthNote":"🌐 2 + space 1 + 27 chars of owner/name"}},
+
+    {"id":"issues","row":4,"slot":2,"width":9,"sensor":"workspace","ramps":{"has":{"on":"repoUrl","stops":[{"present":true,"label":"🐛 issues"}]}},"label":"{@has.label}","action":"{repoUrl}/issues","dress":"link","meta":{"widthNote":"\"🐛 issues\" = 9"}},
+
+    {"id":"cwd","row":4,"slot":3,"width":6,"sensor":"workspace","ramps":{"here":{"on":"path","stops":[{"present":true,"label":"📁 cwd"}]}},"label":"{@here.label}","action":"{pathUrl}","dress":"link","meta":{"widthNote":"\"📁 cwd\" = 6"}},
+
+    {"id":"logs","row":4,"slot":4,"width":4,"sensor":"transcript","hideAbsent":true,"ramps":{"open":{"on":"logsUrl","stops":[{"present":true,"glyph":"📒"}]}},"label":"{@open}","action":"{logsUrl}","dress":"button","meta":{"widthNote":"[📒] = 4"}},
+
+    {"id":"transcript","row":4,"slot":5,"width":4,"sensor":"transcript","hideAbsent":true,"glyph":"📜","action":"{pathUrl}","dress":"button","meta":{"widthNote":"[📜] = 4"}},
+
+    {"id":"base","row":4,"slot":6,"width":4,"sensor":"workspace","ramps":{"open":{"on":"baseTarget","stops":[{"present":true,"glyph":"🌳"}]}},"label":"{@open}","action":"{baseTarget}","dress":"button","meta":{"widthNote":"[🌳] = 4"}}
   ]
 }
