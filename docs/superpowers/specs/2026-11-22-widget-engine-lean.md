@@ -34,7 +34,7 @@ output.
 | D9 | **Several separator types.** The manifest defines named types. Each row names a default type, normally `space`; `pipe` is the usual alternative. A widget may override the separator in front of it with `sep`. |
 | D10 | **The default manifest is today's statusline,** re-expressed as v2 widgets. It is a placeholder for the user's own design, not a fidelity target: small differences from today's output are fine. |
 | D11 | **v1 is retired.** The engine reads only `version: 2`. The v1 row-3 reader, the v1 fixture, and the webapp's v1 export are replaced, not kept for compatibility. Anything else (a missing file, bad JSON, another version) falls back to `dashboard.default.json`. |
-| D12 | **One cell-width algorithm, two implementations.** The engine (Node) and the webapp (browser) cannot import a common module, so both implement the reference pseudocode in §5.1 and both must pass the same conformance vectors (§6). |
+| D12 | **One shared implementation.** Cell width, fitting, layout and validation live in `statusline/statusline-contract.js`, which the engine `require`s and the webapp loads with a `<script>` tag. §5.1 is its reference pseudocode, and the conformance vectors (§6) prove it against the terminal. (Superseded 2026-11-2x: the first version of this decision had two implementations.) |
 | D13 | **Placeholder:** `◐ ◓ ◑ ◒`, dimmed, advancing once a second. Any frames can be configured. |
 
 ## 3. Manifest
