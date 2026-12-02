@@ -214,12 +214,20 @@ function needleField(rampId, field, scope) {
   return filled === null ? undefined : filled;
 }
 
+/* Readings are plain text. A name taken from a repo or a session can carry
+   escape sequences or newlines, which would reach the terminal and break
+   exact width, so they are removed here, before anything measures them. */
+function plainReading(value) {
+  return stripAnsi(String(value)).replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+}
+
 function fillTemplate(template, scope) {
   let dropped = false;
   const out = String(template).replace(/\{([^{}]+)\}/g, (whole, name) => {
     const value = lookup(name.trim(), scope);
-    if (value === undefined || value === null || value === "") { dropped = true; return ""; }
-    return String(value);
+    const text = value === undefined || value === null ? "" : plainReading(value);
+    if (text === "") { dropped = true; return ""; }
+    return text;
   });
   return dropped ? null : out;
 }
