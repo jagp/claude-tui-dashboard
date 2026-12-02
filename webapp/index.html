@@ -587,7 +587,7 @@ a { color: var(--link); }
 
   <section class="export panel" aria-label="Export">
     <h2 class="panel__title">export &mdash; dashboard.json</h2>
-    <p class="panel__hint">a version 2 manifest, saved as ~/.claude/dashboard.json. note: the shipped statusline still reads only v1 and ignores this file until the v2 engine lands. your work autosaves in this browser on every change; export when you want the file.</p>
+    <p class="panel__hint">a version 2 manifest, saved as ~/.claude/dashboard.json. the statusline reads it once the v2 engine is installed (run /claude-tui-dashboard:activate-dashboard after updating the plugin). your work autosaves in this browser on every change; export when you want the file.</p>
     <div class="forge__warning" id="export-warning" hidden></div>
     <textarea class="export__json" id="export-json" rows="14" readonly aria-label="exported dashboard.json"></textarea>
     <div class="export__tools">
