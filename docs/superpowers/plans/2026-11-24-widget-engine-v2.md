@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status (2026-12-04):** Tasks 1–12 done. Track B landed on `develop` as `acd9f0b`; track A is on `feature/widget-engine` awaiting the whole-branch review and merge. The v1 converter (Task 12) was struck.
+
 **Goal:** Replace the hard-coded statusline with a manifest-driven widget engine (`version: 2`), and give the webapp a v2 editor that previews and exports the same manifest.
 
 **Architecture:** `statusline.js` becomes engine + sensors; the bar's content moves to `dashboard.default.json`, deployed beside it. Sensors return plain readings; the engine resolves templates, fits plain text to the declared width, then applies color and link dress. The shared contract (cell width, fitting, row layout, templates, validation) is written once, in `statusline/statusline-contract.js`, deployed beside `statusline.js`; the engine `require()`s it and the webapp loads it with a `<script>` tag. (Changed 2026-11-28 at the user's direction: "saved once, served twice". It replaced a webapp copy proven equal by tests.)
@@ -39,7 +41,7 @@ A and B touch disjoint files after Task 1. Track A owns `plugins/claude-tui-dash
 1. **A user manifest names a sensor or separator that doesn't exist.** Expect the widget to show the placeholder (unknown sensor) or the row default separator (unknown `sep`), not a fallback of the whole bar. Pinned in Task 4.
 2. **A widget lacks a positive integer `width`, or two widgets share an `id`.** Expect the manifest to be rejected as a whole and the default to render, because a widget without a width cannot be laid out and D6 forbids dropping it. The webapp import rejects the same file with the same reason. Pinned in Tasks 4 and 12.
 3. **The terminal is narrower than a row.** The engine never reflows; expect exit 0 and the full row printed. The default manifest must fit its own budgets so this only bites custom layouts. Pinned in Task 9.
-4. **A v1 `dashboard.json` from the old webapp sits in `~/.claude`.** Expect the default bar, no row 3, no error. Pinned in Task 4; Task 12 offers conversion on import.
+4. **A v1 `dashboard.json` from the old webapp sits in `~/.claude`.** Expect the default bar, no row 3, no error. Pinned in Task 4. No conversion: the v1 converter was struck on 2026-12-04 (user: "ignore the v1-v2 converter").
 5. **Tooltip readings carry `%`, spaces, or non-ASCII.** Expect August §5.3 sanitising (`%`→`%25`, whitespace→`+`, bytes outside 32–126 dropped, 1000-char clip) so the hover never collapses to "Link". Pinned in Task 3.
 
 ---
@@ -58,9 +60,9 @@ A and B touch disjoint files after Task 1. Track A owns `plugins/claude-tui-dash
 **Interfaces:**
 - Produces: the three contract files below, read by both tracks. Neither track edits them without updating the other's tests.
 
-- [ ] **Step 1: Correct §5.1.** Replace the first `graphemeWidth` rule with: *if g contains a code point with `Emoji_Presentation` or `Regional_Indicator`, or contains U+FE0F → 2.* (Flags are two regional indicators and keycaps are `digit + FE0F + 20E3`; neither is `Extended_Pictographic` with presentation, so the old rule measured them as 1.) Replace "written once in the conformance file's header" with "stored under the `eastAsianWide` key of `cell-width.vectors.json`".
+- [x] **Step 1: Correct §5.1.** Replace the first `graphemeWidth` rule with: *if g contains a code point with `Emoji_Presentation` or `Regional_Indicator`, or contains U+FE0F → 2.* (Flags are two regional indicators and keycaps are `digit + FE0F + 20E3`; neither is `Extended_Pictographic` with presentation, so the old rule measured them as 1.) Replace "written once in the conformance file's header" with "stored under the `eastAsianWide` key of `cell-width.vectors.json`".
 
-- [ ] **Step 2: Write `cell-width.vectors.json`** as `{ "eastAsianWide": [[start, end], …], "vectors": [[text, width], …] }`. The ranges are the Unicode East Asian Width `W` and `F` blocks (at least `1100–115F, 2E80–303E, 3041–33FF, 3400–4DBF, 4E00–9FFF, A000–A4CF, AC00–D7A3, F900–FAFF, FE30–FE4F, FF00–FF60, FFE0–FFE6, 20000–2FFFD, 30000–3FFFD`). Required vectors (VS Code's terminal, ambiguous-width = 1):
+- [x] **Step 2: Write `cell-width.vectors.json`** as `{ "eastAsianWide": [[start, end], …], "vectors": [[text, width], …] }`. The ranges are the Unicode East Asian Width `W` and `F` blocks (at least `1100–115F, 2E80–303E, 3041–33FF, 3400–4DBF, 4E00–9FFF, A000–A4CF, AC00–D7A3, F900–FAFF, FE30–FE4F, FF00–FF60, FFE0–FFE6, 20000–2FFFD, 30000–3FFFD`). Required vectors (VS Code's terminal, ambiguous-width = 1):
 
 ```json
 [["", 0], ["abc", 3], ["Σ 123", 5], ["é", 1], ["中文", 4],
@@ -71,7 +73,7 @@ A and B touch disjoint files after Task 1. Track A owns `plugins/claude-tui-dash
  ["\u001b]8;;https://x\u0007link\u001b]8;;\u0007", 4]]
 ```
 
-- [ ] **Step 3: Write `layout.vectors.json`** as an array of `{ name, manifest, expectRows }`, where every widget is static (`label` only, no sensors) so no sensor is involved, and `expectRows` is the exact plain text. Required cases:
+- [x] **Step 3: Write `layout.vectors.json`** as an array of `{ name, manifest, expectRows }`, where every widget is static (`label` only, no sensors) so no sensor is involved, and `expectRows` is the exact plain text. Required cases:
 
 | name | setup | expectRows[0] |
 |---|---|---|
@@ -86,11 +88,11 @@ A and B touch disjoint files after Task 1. Track A owns `plugins/claude-tui-dash
 
 Each case also carries `expectWidths` (row widths), which equal `cellWidth(expectRows[i])`.
 
-- [ ] **Step 4: Write `sensors.sample.json`**: one object per sensor id in August §7, whose keys are exactly that row's readings, filled with the values `tests/fixtures/full.json` should produce. This is what the webapp previews with. Track A's Task 9 asserts the engine's readings on `full.json` have the same keys.
+- [x] **Step 4: Write `sensors.sample.json`**: one object per sensor id in August §7, whose keys are exactly that row's readings, filled with the values `tests/fixtures/full.json` should produce. This is what the webapp previews with. Track A's Task 9 asserts the engine's readings on `full.json` have the same keys.
 
-- [ ] **Step 5: Create both empty test files and add CI steps** (`node plugins/claude-tui-dashboard/tests/engine.tests.js`, `node tests/webapp/contract.tests.js`). Run both; expected: exit 0.
+- [x] **Step 5: Create both empty test files and add CI steps** (`node plugins/claude-tui-dashboard/tests/engine.tests.js`, `node tests/webapp/contract.tests.js`). Run both; expected: exit 0.
 
-- [ ] **Step 6: Commit on `feature/widget-contract`, merge to `develop`.**
+- [x] **Step 6: Commit on `feature/widget-contract`, merge to `develop`.**
 
 ```bash
 git commit -m "feat(contract): shared cell-width, layout and sensor-sample vectors"
@@ -107,11 +109,11 @@ git commit -m "feat(contract): shared cell-width, layout and sensor-sample vecto
 **Interfaces:**
 - Produces: `stripAnsi(text: string): string`, `cellWidth(text: string): number`, `fitText(text: string, width: number): string` (plain in, plain out, exactly `width` cells).
 
-- [ ] **Step 1: Failing tests.** `cellWidth` passes every vector in `cell-width.vectors.json`. `fitText` cases: `fitText("ab",4) === "ab  "`, `fitText("abcdef",4) === "abc…"`, `fitText("中文字",4) === "中… "`, `fitText("x",1) === "x"`, `fitText("xy",1) === "…"`, and for every vector text `t` and widths 1–8, `cellWidth(fitText(stripAnsi(t), w)) === w`.
-- [ ] **Step 2: Run:** `node plugins/claude-tui-dashboard/tests/engine.tests.js`. Expected: FAIL, `cellWidth is not a function`.
-- [ ] **Step 3: Implement** per lean §5.1 (as corrected in Task 1), using `Intl.Segmenter` and `\p{…}` escapes. Load `eastAsianWide` ranges from a constant copied from the vectors file. `stripAnsi` removes CSI (`\x1b[…m`) and OSC 8 with both `\x1b\\` and `\x07` terminators.
-- [ ] **Step 4: Run.** Expected: PASS, and `node plugins/claude-tui-dashboard/tests/run-tests.js` still passes all 81 checks.
-- [ ] **Step 5: Commit** `feat(engine): cell width and exact-width fitting`.
+- [x] **Step 1: Failing tests.** `cellWidth` passes every vector in `cell-width.vectors.json`. `fitText` cases: `fitText("ab",4) === "ab  "`, `fitText("abcdef",4) === "abc…"`, `fitText("中文字",4) === "中… "`, `fitText("x",1) === "x"`, `fitText("xy",1) === "…"`, and for every vector text `t` and widths 1–8, `cellWidth(fitText(stripAnsi(t), w)) === w`.
+- [x] **Step 2: Run:** `node plugins/claude-tui-dashboard/tests/engine.tests.js`. Expected: FAIL, `cellWidth is not a function`.
+- [x] **Step 3: Implement** per lean §5.1 (as corrected in Task 1), using `Intl.Segmenter` and `\p{…}` escapes. Load `eastAsianWide` ranges from a constant copied from the vectors file. `stripAnsi` removes CSI (`\x1b[…m`) and OSC 8 with both `\x1b\\` and `\x07` terminators.
+- [x] **Step 4: Run.** Expected: PASS, and `node plugins/claude-tui-dashboard/tests/run-tests.js` still passes all 81 checks.
+- [x] **Step 5: Commit** `feat(engine): cell width and exact-width fitting`.
 
 ---
 
@@ -127,7 +129,7 @@ git commit -m "feat(contract): shared cell-width, layout and sensor-sample vecto
   - `resolveTemplate(tpl, ctx): string | null`, where `ctx = { readings: { [alias]: object|null }, needle(rampId): stop|null, glyph: string }`. `null` means "drop this unit" (August §5.3).
   - `renderWidget(def, readings, opts): string`, where `readings` is `{ [alias]: object|null }` and `opts = { now: number, hide: boolean, placeholder: {frames, color} }`. The visible width of the result is exactly `def.width`.
 
-- [ ] **Step 1: Failing tests.**
+- [x] **Step 1: Failing tests.**
   - `resolveTemplate("⑂ {ws.branchShort}", {readings:{ws:{branchShort:"f/abc"}}}) === "⑂ f/abc"`; the same with `branchShort: null` gives `null`.
   - Label parts `["↑{git.ahead}", "↓{git.behind}"]` with `ahead: 2, behind: null` renders `"↑2"` padded to width.
   - Ramp: the August §5.4 `tank` example picks `🪫` when `dryBeforeReset` is true and `🔋` otherwise; `{@tank.color}` resolves.
@@ -136,10 +138,10 @@ git commit -m "feat(contract): shared cell-width, layout and sensor-sample vecto
   - Link dress: the OSC 8 envelope wraps only the fitted text, and the padding sits outside the link.
   - Tooltip `["100%", "two words"]` gives the URI `claudectl://tip/100%25+two+words`; tooltip plus action gives `…/do/<encodeURIComponent(action)>` (August §5.6).
   - A ramp that throws, or a template that throws, makes the widget render as absent.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Order: resolve every unit to plain text → join parts → `fitText` against `width` → apply color and dress (August §5.5 table) to the fitted text only → append padding uncolored. When parts carry different colors, fit the joined plain text first, then re-split it at the original part boundaries.
-- [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat(engine): template, ramp and dress rendering at exact width`.
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.** Order: resolve every unit to plain text → join parts → `fitText` against `width` → apply color and dress (August §5.5 table) to the fitted text only → append padding uncolored. When parts carry different colors, fit the joined plain text first, then re-split it at the original part boundaries.
+- [x] **Step 4: Run.** Expected: PASS.
+- [x] **Step 5: Commit** `feat(engine): template, ramp and dress rendering at exact width`.
 
 ---
 
@@ -161,7 +163,7 @@ git commit -m "feat(contract): shared cell-width, layout and sensor-sample vecto
   - `renderBar(manifest, payload, raw, now): string`.
   - `SENSORS: { [id]: (payload, args, tick) => object | null }` (empty registry; tasks 5–8 fill it), memoised per `id + JSON.stringify(args)` per tick.
 
-- [ ] **Step 1: Failing tests.**
+- [x] **Step 1: Failing tests.**
   - Every case in `layout.vectors.json` renders `expectRows` exactly.
   - Unknown sensor id: the placeholder renders and the rest of the row is intact.
   - Unknown `sep`: the row default is used.
@@ -169,10 +171,10 @@ git commit -m "feat(contract): shared cell-width, layout and sensor-sample vecto
   - A widget whose every label fragment drops (all readings `null`) renders `width` blank cells. This replaces the August `show` for mode chips.
   - `validateManifest` rejects a missing `width`, a duplicate `id`, `version: 1`, and a `pipe` separator declared `width: 2`, each with a distinct `reason`.
   - In `run-tests.js`, replace the row-3 checks: a v2 fixture renders its widgets; a v1 file, a missing file, and bad JSON each render the default bar with exit 0.
-- [ ] **Step 2: Run both test files.** Expected: FAIL.
-- [ ] **Step 3: Implement** per August §6.1, with one bridge so the bar stays complete mid-migration: `render()` prints the manifest's rows, then the legacy rows built from segments no default widget claims yet. The bridge is deleted in Task 8. Wrap the whole tick so any throw outside a widget prints a minimal `status` line.
-- [ ] **Step 4: Run both.** Expected: PASS, with the 81 legacy checks less the replaced row-3 checks.
-- [ ] **Step 5: Commit** `feat(engine): v2 manifest, layout and tick; retire the v1 row`.
+- [x] **Step 2: Run both test files.** Expected: FAIL.
+- [x] **Step 3: Implement** per August §6.1, with one bridge so the bar stays complete mid-migration: `render()` prints the manifest's rows, then the legacy rows built from segments no default widget claims yet. The bridge is deleted in Task 8. Wrap the whole tick so any throw outside a widget prints a minimal `status` line.
+- [x] **Step 4: Run both.** Expected: PASS, with the 81 legacy checks less the replaced row-3 checks.
+- [x] **Step 5: Commit** `feat(engine): v2 manifest, layout and tick; retire the v1 row`.
 
 ---
 
@@ -200,11 +202,11 @@ The existing glyph checks in `run-tests.js` that cover those segments must keep 
 | 8 | `feat(engine): port workspace sensors; drop the legacy bridge` | `gitIntel`/`gitIntelText` → `git`, `prStatus`/`prIsDone` → `pr` (merged or closed counts as absent), `ciSegment` → `ci` (detached refresh and lock intact), branch, folder and base links → `workspace`, 📒/📜 → `transcript`. The "line 2 always has two links" fallback is dropped (D6): the repo, issues and cwd links become ordinary widgets. Delete the bridge from Task 4. |
 
 Steps per task:
-- [ ] **Step 1: Failing tests:** reading assertions for each new sensor in `engine.tests.js`.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement the sensors, add the widgets, delete the old functions.**
-- [ ] **Step 4: Run both test files.** Expected: PASS, with the legacy glyph checks for these segments unchanged.
-- [ ] **Step 5: Commit** with the message in the table.
+- [x] **Step 1: Failing tests:** reading assertions for each new sensor in `engine.tests.js`.
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement the sensors, add the widgets, delete the old functions.**
+- [x] **Step 4: Run both test files.** Expected: PASS, with the legacy glyph checks for these segments unchanged.
+- [x] **Step 5: Commit** with the message in the table.
 
 ---
 
@@ -216,15 +218,15 @@ Steps per task:
 - Modify: the `statusline.js` header comment (lines 1–50), plugin `README.md`, and `CHANGELOG.md` (Unreleased: v2 engine, v1 retired).
 - Test: `tests/engine.tests.js`
 
-- [ ] **Step 1: Failing tests.**
+- [x] **Step 1: Failing tests.**
   - The default manifest passes `validateManifest`, and every row's `Σ widths + Σ printed separators ≤ budget`.
   - Rendering `full.json` gives each output line a `cellWidth` equal to that row's computed width.
   - The engine's readings on `full.json` have exactly the keys in `contract/sensors.sample.json`.
   - The rendered output contains no legacy-only code path (grep the source for `dashboardRow` and the bridge: absent).
-- [ ] **Step 2: Run.** Expected: FAIL until docs and skills are updated and widths are corrected.
-- [ ] **Step 3: Implement:** fix widths and budgets, and update the skills and docs.
-- [ ] **Step 4: Run all three suites,** including `powershell -NoProfile -ExecutionPolicy Bypass -File plugins/claude-tui-dashboard/tests/handler.tests.ps1`. Expected: all PASS. Then render once by hand in a VS Code terminal (`Get-Content tests/fixtures/full.json | node statusline/statusline.js`), and confirm the rows are aligned and the placeholder spins across redraws.
-- [ ] **Step 5: Commit** `docs(engine): deploy the default manifest; document v2`.
+- [x] **Step 2: Run.** Expected: FAIL until docs and skills are updated and widths are corrected.
+- [x] **Step 3: Implement:** fix widths and budgets, and update the skills and docs.
+- [x] **Step 4: Run all three suites,** including `powershell -NoProfile -ExecutionPolicy Bypass -File plugins/claude-tui-dashboard/tests/handler.tests.ps1`. Expected: all PASS. Then render once by hand in a VS Code terminal (`Get-Content tests/fixtures/full.json | node statusline/statusline.js`), and confirm the rows are aligned and the placeholder spins across redraws.
+- [x] **Step 5: Commit** `docs(engine): deploy the default manifest; document v2`.
 
 ---
 
@@ -237,11 +239,11 @@ Steps per task:
 **Interfaces:**
 - Produces, in the contract block: `stripAnsi`, `cellWidth`, `fitText`, `layoutRow(rowDef, items, separators)`, `validateManifest(doc)`, with the same names, signatures and reasons as track A. Unlike the engine's `layoutRow`, `items[i].text` is plain preview text.
 
-- [ ] **Step 1: Failing test.** `contract.tests.js` reads `index.html`, extracts the text between the sentinels, evaluates it with `new Function(text + "; return {stripAnsi, cellWidth, fitText, layoutRow, validateManifest};")`, then runs every case in `cell-width.vectors.json` and `layout.vectors.json`, plus the three `validateManifest` rejections from Task 4.
-- [ ] **Step 2: Run:** `node tests/webapp/contract.tests.js`. Expected: FAIL, sentinels not found.
-- [ ] **Step 3: Implement** per lean §4, §5 and §5.1.
-- [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat(webapp): contract block proven against the shared vectors`.
+- [x] **Step 1: Failing test.** `contract.tests.js` reads `index.html`, extracts the text between the sentinels, evaluates it with `new Function(text + "; return {stripAnsi, cellWidth, fitText, layoutRow, validateManifest};")`, then runs every case in `cell-width.vectors.json` and `layout.vectors.json`, plus the three `validateManifest` rejections from Task 4.
+- [x] **Step 2: Run:** `node tests/webapp/contract.tests.js`. Expected: FAIL, sentinels not found.
+- [x] **Step 3: Implement** per lean §4, §5 and §5.1.
+- [x] **Step 4: Run.** Expected: PASS.
+- [x] **Step 5: Commit** `feat(webapp): contract block proven against the shared vectors`.
 
 ---
 
@@ -258,16 +260,16 @@ Steps per task:
   - `fromManifest(doc): state`
   - `previewRows(manifest, readings, now): string[]`, plain text with simple `{alias.reading}` substitution and fragment dropping. Ramps preview as their first stop (Claude's call: the webapp is not a second engine). *Superseded 2026-11-28: ramps are matched in the shared contract file, so the preview matches them for real.*
 
-- [ ] **Step 1: Failing tests.** `fromManifest(toManifest(s))` round-trips the default state. `previewRows` of a manifest built from `layout.vectors.json` equals `expectRows`. A widget with absent sample readings previews the placeholder frame chosen by `now`.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement the model and the editor.**
+- [x] **Step 1: Failing tests.** `fromManifest(toManifest(s))` round-trips the default state. `previewRows` of a manifest built from `layout.vectors.json` equals `expectRows`. A widget with absent sample readings previews the placeholder frame chosen by `now`.
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement the model and the editor.**
   - **Rows panel:** add or remove rows; per row, the default separator (`space` preselected, `pipe` offered) and the budget.
   - **Widget card fields:** row, slot, width, `sep`, `hideAbsent`, sensors (picked from `SAMPLE_READINGS` keys), label, tooltip and action. The action keeps the existing actions reservoir.
   - **Manifest-level settings:** `hideAbsent` toggle; placeholder frames.
   - **Bar:** renders `previewRows`, animated once a second; each row shows a budget meter `used / budget`.
   - **Over budget:** git commit is disabled while a row is over budget, with the reason shown.
-- [ ] **Step 4: Run tests.** Expected: PASS. Then open `webapp/index.html` in a browser and build a two-row bar; the preview alignment matches `previewRows`.
-- [ ] **Step 5: Commit** `feat(webapp): v2 rows, widgets and budgeted preview`.
+- [x] **Step 4: Run tests.** Expected: PASS. Then open `webapp/index.html` in a browser and build a two-row bar; the preview alignment matches `previewRows`.
+- [x] **Step 5: Commit** `feat(webapp): v2 rows, widgets and budgeted preview`.
 
 ---
 
@@ -279,10 +281,10 @@ Steps per task:
 
 **Interfaces:**
 - Consumes: `toManifest`, `fromManifest`, `validateManifest`.
-- Produces: `convertV1(doc): object`, which maps each v1 `row[]` button to a static widget on a new last row (`slot` = index + 1, `width` = `cellWidth(glyph)`, tooltip and action copied) and drops dividers and flex items. This is the cheap answer to "write in whatever's worth keeping". It's optional: strike this step if v1 files no longer exist anywhere.
+- ~~Produces: `convertV1(doc)`~~ **Struck 2026-12-04** (user: "ignore the v1-v2 converter"). Import rejects a `version: 1` file with the `validateManifest` reason.
 
-- [ ] **Step 1: Failing tests.** Export output passes `validateManifest`. Importing a file with a missing `width` shows that exact reason. `convertV1` on the deleted v1 fixture's content (inline it in the test) yields a valid v2 manifest whose widgets keep the glyphs and the tip/do URIs.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.** The export panel shows `version: 2` JSON with Copy and Download. Import validates, offers `convertV1` when `version === 1`, then merges or replaces as today.
-- [ ] **Step 4: Run tests.** Expected: PASS. In a browser: export, paste the export back, and the bar is unchanged.
-- [ ] **Step 5: Commit** `feat(webapp): v2 export and import with v1 conversion`.
+- [x] **Step 1: Failing tests.** Export output passes `validateManifest`. Importing a file with a missing `width` shows that exact reason. Importing a `version: 1` file is rejected with its reason.
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.** The export panel shows `version: 2` JSON with Copy and Download. Import validates, rejects `version: 1`, then merges or replaces as today.
+- [x] **Step 4: Run tests.** Expected: PASS. In a browser: export, paste the export back, and the bar is unchanged.
+- [x] **Step 5: Commit** `feat(webapp): v2 export and import`.
