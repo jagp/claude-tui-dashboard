@@ -2,7 +2,7 @@
   "$comment": [
     "PURPOSE: Tests whether dashboard.json files are rejected, and the exact error each one gets.",
     "Used by: webapp tests and engine tests. reason null means valid; otherwise both report this exact reason.",
-    "Checks run in this order: object, version, rows, widgets, separators, each row, each widget (id, row, slot, width, duplicate id).",
+    "Checks run in this order: object, version, rows, widgets, separators, each row (positive integer, declared once), each widget (id, row, slot, width, row declared, duplicate id).",
     "Defaults are left out of each case: separators (space, pipe), the placeholder, hideAbsent false, budget 78."
   ],
   "cases": [
@@ -119,6 +119,8 @@
         ]
       },
       "reason": "duplicate widget id \"a\""
-    }
+    },
+    {"name":"duplicate-row","manifest":{"version":2,"rows":[{"row":1},{"row":1}],"widgets":[]},"reason":"row 1 is declared twice"},
+    {"name":"widget-on-undeclared-row","manifest":{"version":2,"rows":[{"row":1}],"widgets":[{"id":"a","row":1,"slot":1,"width":1,"label":"a"},{"id":"b","row":2,"slot":1,"width":1,"label":"b"}]},"reason":"widget \"b\" is on row 2, which rows does not declare"}
   ]
 }
