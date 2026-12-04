@@ -12,10 +12,11 @@
 //      the webapp in statusline-contract.js; colors and links added here)
 //   4. join each row's widgets with separators; print the rows
 // The shipped default (dashboard.default.json) lays out today's bar:
-//     1  <model><effort> <ctx gauge> [⚠] ⌛ 5h │ 📅 7d 🔋 burn Σ tokens ~$cost
-//     2  💸 $/h ⏱ wall 🔥 cache <session> <±churn> <chips> 👤 🐉 <clock>
-//     3  ⑂ <short branch> <git intel> 📂 <worktree> 🔗 PR #<n> 🚦 <ci>
-//     4  🌐 <repo> 🐛 issues 📁 cwd [📒] [📜] [🌳]
+//     1  <model><effort> <ctx gauge> [⚠] ⌛ 5h │ 📅 7d 🔋 burn Σ tokens ~$cost [usage n/a]
+//     2  💸 $/h ⏱ wall 🔥 cache <session> 👤 🐉 <clock> <±churn> <chips>
+//     3  ⑂ <short branch> <git intel> 🔗 PR #<n> 🚦 <ci> 📂 <worktree>
+//     4  📁 cwd [📒] [📜] [🌳] 🌐 <repo> 🐛 issues
+// (slot order as of 7a67fa0: always-present widgets first, often-blank last)
 //
 // Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆); the
 // ranking reads straight off the glyphs. Σ is the exact token count (raw
@@ -1146,8 +1147,8 @@ function widgetReadings(def, payload, tick) {
 // The manifest's rows, joined by "\n" (lean §4):
 //   for each row in `rows` order -> its widgets in slot order -> each
 //   rendered at exactly its width -> separators between neighbours.
-// A row that has no widgets prints no line. Any throw -> "" (the legacy
-// lines still print; the outer catch in render mode prints "status").
+// A row that has no widgets prints no line. Any throw -> "", and the caller
+// (render, statusline.js#1025) then prints "status", so the bar never vanishes.
 function renderBar(manifest, payload, raw, now) {
   if (!CONTRACT || !manifest) return "";
   try {
