@@ -472,7 +472,9 @@ function validateManifest(doc) {
   for (let index = 0; index < doc.rows.length; index++) {
     const rowDef = doc.rows[index];
     if (!rowDef || !isPositiveInteger(rowDef.row)) return fail("rows[" + index + "] needs a positive integer row");
+    if (doc.rows.slice(0, index).some(earlier => earlier.row === rowDef.row)) return fail("row " + rowDef.row + " is declared twice");
   }
+  const declared = new Set(doc.rows.map(rowDef => rowDef.row));
   const seen = new Set();
   for (let index = 0; index < doc.widgets.length; index++) {
     const def = doc.widgets[index];
@@ -480,6 +482,7 @@ function validateManifest(doc) {
     for (const field of ["row", "slot", "width"]) {
       if (!isPositiveInteger(def[field])) return fail("widget \"" + def.id + "\" needs a positive integer " + field);
     }
+    if (!declared.has(def.row)) return fail("widget \"" + def.id + "\" is on row " + def.row + ", which rows does not declare");
     if (seen.has(def.id)) return fail("duplicate widget id \"" + def.id + "\"");
     seen.add(def.id);
   }
