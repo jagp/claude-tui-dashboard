@@ -351,6 +351,8 @@
       "readings": {"s": {"mode": "on"}},
       "now": 0,
       "expectRows": ["a  "]
-    }
+    },
+    {"name":"reading-escapes-and-newlines-stripped","note":"readings never carry escape sequences or control characters (review 2026-12-04): stripped before fitting","manifest":{"version":2,"rows":[{"row":1,"separator":"space"}],"widgets":[{"id":"a","row":1,"slot":1,"width":6,"label":"{session.name}","sensor":"session"}]},"readings":{"session":{"name":"\u001b[31mab\ncd\u001b]8;;https://x\u0007"}},"now":0,"expectRows":["abcd  "]},
+    {"name":"reading-only-control-chars-drops","note":"a reading that is nothing but control characters counts as empty, so its fragment drops","manifest":{"version":2,"rows":[{"row":1,"separator":"space"}],"widgets":[{"id":"a","row":1,"slot":1,"width":4,"label":"s:{session.name}","sensor":"session"}]},"readings":{"session":{"name":"\u001b[2J\r"}},"now":0,"expectRows":["    "]}
   ]
 }
