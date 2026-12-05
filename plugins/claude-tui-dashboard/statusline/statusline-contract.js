@@ -91,11 +91,21 @@ const CATALOG = {
   },
   ornaments: {
     "context.percent": { after: "%" },
+    "context.used": { after: "%" },
+    "context.remaining": { after: "%" },
     "windows.remaining": { after: "%" },
-    "burn.rateText": { after: "%/h" }
+    "windows.used": { after: "%" },
+    "burn.rateText": { after: "%/h" },
+    "burn.sevenDayUsed": { after: "%" },
+    "cost.apiShare": { after: "%" }
   },
   widths: {
     "context.percent": 4,        /* 100% */
+    "context.used": 4,
+    "context.remaining": 4,
+    "windows.used": 4,
+    "burn.sevenDayUsed": 4,
+    "cost.apiShare": 4,
     "windows.remaining": 4,      /* 100% */
     "burn.rateText": 7,          /* 10.0%/h or 9999%/h */
     "cost.usd": 8,               /* $9999.99 */
