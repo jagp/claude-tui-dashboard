@@ -1,10 +1,10 @@
 # Widget engine, lean spec
 
-**Date:** 2026-11-22 (ratified 2026-11-24; amended 2026-12-04: atoms)
-**Status:** Ratified through D13. The 2026-12-04 amendment (D14–D19, and the
-rewritten §1, §3, §4 and §5) was reviewed 2026-12-05; the user corrected D14
-and D15 (units belong to values; the manifest states every width) and added
-D20. Awaiting the user's sign-off on the corrected text. Decisions are
+**Date:** 2026-11-22 (ratified 2026-11-24; amended 2026-12-04: atoms; ratified 2026-12-05)
+**Status:** Ratified through D20 (D14–D19 amended 2026-12-04, corrected and
+ratified with D20 by the user 2026-12-05, together with both *Claude's calls*
+it raised: the catalog fixes each reading's ornament, and an atom without
+`width` makes the manifest invalid). Decisions are
 the user's; calls left to Claude are marked *Claude's call* and can be
 overridden.
 **Replaces:** `2026-08-29-widget-engine-design.md` (the August draft) wherever
@@ -87,7 +87,7 @@ output.
 - **Separator item**: `{ "sep": "<type>" }`.
 - **Widget item**: `id` (unique), `atoms` (array), optional `tooltip`, `action`, `dress`, `hideAbsent`, `args` (per sensor, e.g. `{ "windows": { "key": "five_hour" } }`), `cluster` (a documentation label).
 - **Atoms:**
-  - Every atom has `width` (D15). The engine never computes one.
+  - Every atom has `width` (D15). The engine never computes one. *Claude's call, ratified 2026-12-05:* an atom without `width` makes the manifest invalid, so the engine falls back to the default (D11).
   - `{ "label": "text", "width": n, "color"?: c }`
   - `{ "value": "<sensor>.<reading>", "width": n, "color"?: c }`: prints the reading with its catalog ornament (`cost.usd` → `$1.23`, `context.pct` → `42%`); the ornament counts toward `width` (D14).
   - `{ "glyph": "<glyph set id>", "width": n }` for a catalog set, or `{ "glyph": { "on": "<sensor>.<reading>", "stops": [...] } }` inline (stops and matchers per August §5.4).
