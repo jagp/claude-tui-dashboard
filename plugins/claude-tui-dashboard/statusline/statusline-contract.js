@@ -17,6 +17,8 @@
      resolveWidget ............ lean §5 + August §5.3 templates
      validateManifest ......... manifest.vectors.json reasons
      toManifest / fromManifest  the editor's model <-> the file
+     CATALOG / readingOf / formatValue / suggestedWidth / glyphSetOf
+                               lean D14, D15, D18 (atoms)
 
    A classic script, not an ES module: module scripts refuse to
    load from file://, and the webapp can be opened from disk.
@@ -26,7 +28,95 @@
    The engine test asserts this copy equals the file. */
 const EAST_ASIAN_WIDE = [[4352,4447],[11904,12350],[12353,13311],[13312,19903],[19968,40959],[40960,42191],[44032,55203],[63744,64255],[65072,65103],[65280,65376],[65504,65510],[131072,196605],[196608,262141]];
 
-const DEFAULT_SEPARATORS = { space: { text: " ", width: 1 }, pipe: { text: " │ ", width: 3 } };
+/* ---------- the catalog (lean D14, D15, D18) ----------
+   What the manifest's atoms may name, kept in this one file:
+     glyphSets   id -> { on: "<sensor>.<reading>", stops: [...] }; the old
+                 ramps (August §5.4 matchers), now shared and read by full name.
+                 `heat` and `on` and `open` meant different sets in different
+                 widgets, so they are split: context-heat / burn-heat,
+                 thinking-on / fast-on, transcript-open / workspace-open.
+     ornaments   "<sensor>.<reading>" -> { before?, after? }: the mark a value
+                 atom prints around its reading (never on text that has it).
+     widths      "<sensor>.<reading>" -> suggested cells, ornament included,
+                 only where the sample's own width would be too narrow.
+     actions     the click templates, named for the webapp's button.
+     separators  the row separator types. */
+const CATALOG = {
+  glyphSets: {
+    medal: { on: "identity.model.tier", stops: [
+      { is: "haiku", glyph: "🥉" }, { is: "sonnet", glyph: "🥈" }, { is: "opus", glyph: "🥇" },
+      { is: "fable", glyph: "🏆" }, { glyph: "🎖️" } ] },
+    effort: { on: "identity.effort.level", stops: [
+      { is: "low", glyph: "○" }, { is: "medium", glyph: "◐" }, { is: "high", glyph: "●" },
+      { is: "xhigh", glyph: "◉" }, { is: "max", glyph: "★", color: "yellow" }, { glyph: "·" } ] },
+    gauge: { on: "context.used", stops: [
+      { atLeast: 80, glyph: "█" }, { atLeast: 60, glyph: "▇" }, { atLeast: 40, glyph: "▅" },
+      { atLeast: 20, glyph: "▃" }, { glyph: "▁" } ] },
+    "context-heat": { on: "context.usable", stops: [
+      { atLeast: 90, color: "red" }, { atLeast: 70, color: "yellow" }, { color: "green" } ] },
+    "burn-heat": { on: "burn.rate", stops: [
+      { on: "burn.dryBeforeReset", is: true, color: "red" }, { atLeast: 15, color: "yellow" }, { color: "green" } ] },
+    warn: { on: "context.trap", stops: [ { is: true, glyph: "⚠", color: "yellow" } ] },
+    na: { on: "windows.count", stops: [ { is: 0, label: "usage n/a" } ] },
+    fuel: { on: "windows.remaining", stops: [
+      { atMost: 20, color: "red" }, { atMost: 45, color: "yellow" }, { color: "green" } ] },
+    tank: { on: "burn.dryBeforeReset", stops: [
+      { is: true, glyph: "🪫", say: ["RUNS-DRY-BEFORE-RESET", "{burn.resetAt}"] }, { glyph: "🔋" } ] },
+    spend: { on: "cost.rate", stops: [
+      { atLeast: 6, color: "red" }, { atLeast: 2.5, color: "yellow" }, { color: "green" } ] },
+    clock: { on: "cost.wallMs", stops: [ { atLeast: 60000, label: "⏱ {cost.wall}" } ] },
+    icon: { on: "cache.state", stops: [ { is: "warm", glyph: "🔥" }, { glyph: "🧊", color: "dim" } ] },
+    hurry: { on: "cache.leftMs", stops: [ { below: 60000, color: "yellow" }, { color: "green" } ] },
+    vimc: { on: "modes.vim", stops: [
+      { is: "INSERT", color: "green" }, { is: "VISUAL", color: "magenta" }, { color: "dim" } ] },
+    "thinking-on": { on: "modes.thinking", stops: [ { is: true, glyph: "💭" } ] },
+    "fast-on": { on: "modes.fast", stops: [ { is: true, glyph: "⚡" } ] },
+    stage: { on: "pet.level", stops: [
+      { is: 1, glyph: "🥚" }, { is: 2, glyph: "🐣" }, { is: 3, glyph: "🐥" }, { is: 4, glyph: "🦕" }, { glyph: "🐉" } ] },
+    face: { on: "pet.mood", stops: [
+      { is: "frazzled", label: "(x_x)" }, { is: "worried", label: "(o_o;)" }, { is: "busy", label: "(>w<)" }, { label: "(^-^)" } ] },
+    mark: { on: "stale.frozen", stops: [
+      { is: true, label: "{stale.stamp}*", color: "yellow" }, { label: "{stale.stamp}", color: "dim" } ] },
+    state: { on: "git.clean", stops: [ { is: true, glyph: "✔", color: "green", label: "clean" } ] },
+    chip: { on: "workspace.wtChip", stops: [ { is: true, label: "📂 {workspace.wtName}" } ] },
+    review: { on: "pr.reviewState", stops: [
+      { is: "approved", color: "green" }, { is: "changes_requested", color: "red" },
+      { is: "draft", color: "dim" }, { is: "pending", color: "yellow" } ] },
+    ci: { on: "ci.fail", stops: [
+      { above: 0, color: "red" }, { on: "ci.pending", above: 0, color: "yellow" }, { color: "green" } ] },
+    has: { on: "workspace.repoUrl", stops: [ { present: true, label: "🐛 issues" } ] },
+    here: { on: "workspace.path", stops: [ { present: true, label: "📁 cwd" } ] },
+    "transcript-open": { on: "transcript.logsUrl", stops: [ { present: true, glyph: "📒" } ] },
+    "workspace-open": { on: "workspace.baseTarget", stops: [ { present: true, glyph: "🌳" } ] }
+  },
+  ornaments: {
+    "context.percent": { after: "%" },
+    "windows.remaining": { after: "%" },
+    "burn.rateText": { after: "%/h" }
+  },
+  widths: {
+    "context.percent": 4,        /* 100% */
+    "windows.remaining": 4,      /* 100% */
+    "burn.rateText": 7,          /* 10.0%/h or 9999%/h */
+    "cost.usd": 8,               /* $9999.99 */
+    "cost.wall": 6,              /* 99h59m */
+    "tokens.total": 9,           /* under a billion */
+    "session.name": 21,
+    "windows.resetStamp": 11     /* 12/31 23:59 */
+  },
+  actions: [
+    { id: "copy-session-id", name: "Copy session id", template: "claudectl://copy/{session.id}" },
+    { id: "open-path", name: "Open folder", template: "{workspace.pathUrl}" },
+    { id: "open-pr", name: "Open pull request", template: "{pr.url}" },
+    { id: "open-checks", name: "Open CI checks", template: "{ci.checksUrl}" },
+    { id: "open-repo", name: "Open repository", template: "{workspace.repoUrl}" },
+    { id: "open-issues", name: "Open issues", template: "{workspace.repoUrl}/issues" },
+    { id: "open-logs", name: "Open logs folder", template: "{transcript.logsUrl}" },
+    { id: "open-base", name: "Open base branch", template: "{workspace.baseTarget}" }
+  ],
+  separators: { space: { text: " ", width: 1 }, pipe: { text: " │ ", width: 3 } }
+};
+const DEFAULT_SEPARATORS = CATALOG.separators;  /* alias until the atoms plan's Task 2 removes it */
 const DEFAULT_PLACEHOLDER = { frames: ["◐", "◓", "◑", "◒"], color: "dim" };
 const DEFAULT_BUDGET = 78;
 const FALLBACK_SEPARATOR = { text: " ", width: 1 }; /* row names a type that doesn't exist */
@@ -230,6 +320,51 @@ function fillTemplate(template, scope) {
     return text;
   });
   return dropped ? null : out;
+}
+
+/* ---------- catalog readers (lean D14, D15, D18) ---------- */
+
+/* readingOf("cost.usd", readings) -> readings.cost.usd
+   walk the dotted name one step at a time; any missing step -> undefined */
+function readingOf(ref, readings) {
+  return readPath(readings, String(ref).split("."));
+}
+
+/* formatValue("context.percent", readings) -> "42%"
+   1. read the reading; null, undefined or "" -> "" (ornament dropped too)
+   2. clean it (plainReading), then wrap it in its catalog ornament */
+function formatValue(ref, readings) {
+  const reading = readingOf(ref, readings);
+  if (reading === undefined || reading === null || reading === "") return "";
+  const ornament = hasOwn(CATALOG.ornaments, ref) ? CATALOG.ornaments[ref] : {};
+  return (ornament.before || "") + plainReading(reading) + (ornament.after || "");
+}
+
+/* glyphSetOf(spec) -> a glyph set or null
+   a string names a catalog set; an object with stops is an inline set */
+function glyphSetOf(spec) {
+  if (typeof spec === "string") return hasOwn(CATALOG.glyphSets, spec) ? CATALOG.glyphSets[spec] : null;
+  if (spec && typeof spec === "object" && Array.isArray(spec.stops)) return spec;
+  return null;
+}
+
+/* suggestedWidth(atom, sample) -> cells, never below 1
+   label -> its own width
+   glyph -> the widest glyph any stop of its set can show
+   value -> the catalog's listed width, else the sample's formatted width */
+function suggestedWidth(atom, sample) {
+  let cells = 0;
+  if (typeof atom.label === "string") {
+    cells = cellWidth(atom.label);
+  } else if (atom.glyph !== undefined) {
+    const set = glyphSetOf(atom.glyph);
+    cells = set
+      ? Math.max(0, ...set.stops.map(stop => (typeof stop.glyph === "string" ? cellWidth(stop.glyph) : 0)))
+      : cellWidth(atom.glyph);                                       /* a literal glyph */
+  } else if (typeof atom.value === "string") {
+    cells = hasOwn(CATALOG.widths, atom.value) ? CATALOG.widths[atom.value] : cellWidth(formatValue(atom.value, sample));
+  }
+  return Math.max(1, cells);
 }
 
 /* scope = everything a template can see for one widget */
@@ -548,7 +683,8 @@ function toManifest(state) {
    the webapp's own script uses directly. */
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
-    EAST_ASIAN_WIDE, DEFAULT_SEPARATORS, DEFAULT_PLACEHOLDER, DEFAULT_BUDGET,
+    EAST_ASIAN_WIDE, CATALOG, DEFAULT_SEPARATORS, readingOf, formatValue, suggestedWidth, glyphSetOf,
+    DEFAULT_PLACEHOLDER, DEFAULT_BUDGET,
     stripAnsi, cellWidth, fitText, layoutRow, rowWidth, validateManifest,
     resolveWidget, resolveTooltip, composeUri, previewLayout, previewRows,
     boundSensors, sortRowWidgets,
