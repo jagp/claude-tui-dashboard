@@ -840,5 +840,35 @@ check("sensors.sample.json keys match burn, cache, stale, account", () => withHo
   for (const id of Object.keys(live)) assert.deepStrictEqual(Object.keys(SAMPLE[id]).sort(), Object.keys(live[id]).sort(), id);
 }));
 
+/* ---------- catalog (atoms plan Task 1; lean D14, D15, D18) ---------- */
+check("formatValue adds the catalog ornament", () => {
+  assert.strictEqual(E.formatValue("context.percent", SAMPLE), "42%");
+  assert.strictEqual(E.formatValue("cost.usd", SAMPLE), "$3.42");          // already text: no ornament
+});
+check("formatValue is empty, ornament too, for an empty reading", () => {
+  assert.strictEqual(E.formatValue("git.behind", SAMPLE), "");             // null in the sample
+  assert.strictEqual(E.formatValue("nope.nothing", SAMPLE), "");
+});
+check("no ornamented reading already carries its mark", () => {
+  for (const [ref, mark] of Object.entries(E.CATALOG.ornaments)) {
+    const text = String(E.readingOf(ref, SAMPLE));
+    assert.ok(text !== "undefined", ref + " is not in the sample");
+    if (mark.before) assert.ok(!text.startsWith(mark.before), ref);        // "$3.42" + "$" would print "$$3.42"
+    if (mark.after) assert.ok(!text.endsWith(mark.after), ref);
+  }
+});
+check("every glyph set reads a reading the sample has", () => {
+  for (const [id, set] of Object.entries(E.CATALOG.glyphSets))
+    for (const ref of [set.on, ...set.stops.map(stop => stop.on).filter(Boolean)])
+      assert.ok(E.readingOf(ref, SAMPLE) !== undefined, id + " reads " + ref);   // the full ref: 24 sets were rewritten by hand
+});
+check("suggested width holds 100%", () => {
+  assert.ok(E.suggestedWidth({ value: "context.percent" }, SAMPLE) >= 4);
+});
+check("suggested widths for label and glyph", () => {
+  assert.strictEqual(E.suggestedWidth({ label: "Σ " }, SAMPLE), 2);
+  assert.strictEqual(E.suggestedWidth({ glyph: "medal" }, SAMPLE), 2);
+});
+
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
