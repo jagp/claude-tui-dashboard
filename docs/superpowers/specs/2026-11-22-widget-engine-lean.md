@@ -2,7 +2,9 @@
 
 **Date:** 2026-11-22 (ratified 2026-11-24; amended 2026-12-04: atoms)
 **Status:** Ratified through D13. The 2026-12-04 amendment (D14–D19, and the
-rewritten §1, §3, §4 and §5) is **awaiting the user's review**. Decisions are
+rewritten §1, §3, §4 and §5) was reviewed 2026-12-05; the user corrected D14
+and D15 (units belong to values; the manifest states every width) and added
+D20. Awaiting the user's sign-off on the corrected text. Decisions are
 the user's; calls left to Claude are marked *Claude's call* and can be
 overridden.
 **Replaces:** `2026-08-29-widget-engine-design.md` (the August draft) wherever
@@ -44,12 +46,13 @@ output.
 | D11 | **v1 is retired.** The engine reads only `version: 2`. Anything else (a missing file, bad JSON, another version) falls back to `dashboard.default.json`. |
 | D12 | **One shared implementation.** Cell width, fitting, layout and validation live in `statusline/statusline-contract.js`, which the engine `require`s and the webapp loads with a `<script>` tag. §5.1 is its reference pseudocode, and the conformance vectors (§6) prove it against the terminal. |
 | D13 | **Placeholder:** `◐ ◓ ◑ ◒`, dimmed, advancing once a second. Any frames can be configured. |
-| D14 | **A widget is a string of atoms** (user, 2026-12-04). Three atom types: **`label`** (text the user typed, any length), **`value`** (a sensor reading, printed), **`glyph`** (a sensor reading shown as a glyph from a glyph set: the August draft's "ramp"). The widget, not the atom, owns the tooltip and the click action. |
-| D15 | **Widths come from atoms.** A `label` is as wide as its text unless the user sets `width`. A `value` needs a `width`, because its data's length is unknown. A `glyph` is as wide as the widest glyph in its set. Nothing in the contract caps a width; the only minimum is that an atom can't be narrower than 1 cell. |
+| D14 | **A widget is a string of atoms** (user, 2026-12-04). Three atom types: **`label`** (text the user typed, any length), **`value`** (a sensor reading, printed with its ornament), **`glyph`** (a sensor reading shown as a glyph from a glyph set: the August draft's "ramp"). The widget, not the atom, owns the tooltip and the click action. **A unit is part of its value** (user, 2026-12-05): the `%` in `42%` or the `$` in `$1.23` is an ornament (a mark that qualifies the number), not a label and not an atom. It prints inside the value atom, counts toward that atom's width, and nothing can be placed between the number and its ornament. Each reading's ornament comes from the catalog (D18). |
+| D15 | **The manifest states every width** (corrected by the user, 2026-12-05). Every atom carries `width`. The webapp proposes defaults (a `label`: its text's width; a `glyph`: the widest glyph in its set; a `value`: the catalog's suggested width for that reading, ornament included) and the user may override any of them. The engine reads widths and never works one out itself: if the catalog suggests 5 cells and the manifest says 8, the engine prints 8. Nothing caps a width; the only minimum is 1 cell. |
 | D16 | **Order is array order.** A row is the array of its items; rows print in array order. No `row` or `slot` numbers. |
 | D17 | **Separators are atoms the user places** (user, 2026-12-04). They sit between widgets in a row's items, can be strung together, added at the edges, changed, or deleted so two widgets abut. The engine inserts none. When the webapp adds a widget, it puts the manifest's default separator (`separator`, normally `space`) between the new widget and each neighbour; the user can then override or remove it. |
-| D18 | **One functionality catalog** (`contract/catalog.json`) lists what can be placed: every sensor with its readings and a sample value, every built-in glyph set, the click actions, and the separator types. The webapp builds its atom buttons from it. It never lists bars, labels or widths. |
+| D18 | **One functionality catalog** (`contract/catalog.json`) lists what can be placed: every sensor with its readings (each with a sample value, its ornament, and a suggested width), every built-in glyph set, the click actions, and the separator types. The webapp builds its atom buttons from it. It never lists bars, labels or widths. |
 | D19 | **The shipped default is a showcase** (user, 2026-12-04): the bar in the plugin's screenshots and demos, two rows within 150 cells, grouped by theme. Its layout choices are choices for that showcase, not limits on what users can build. Tests that pin its faces are tests of the showcase, not of the contract. |
+| D20 | **The engine reproduces the webapp exactly** (user, 2026-12-05). The webapp's preview is the reference; the engine's output for the same manifest must match it cell for cell. The engine makes no layout decisions of its own: no inserted separators, no inferred widths, no reflow. Anything the user sees in the preview, including extra spacing they added for readability, comes from the manifest. |
 
 ## 3. Manifest
 
@@ -65,12 +68,14 @@ output.
   },
   "rows": [
     { "budget": 150, "items": [
-      { "id": "badge", "atoms": [ { "glyph": "model" }, { "glyph": "effort" } ],
+      { "id": "badge", "atoms": [ { "glyph": "model", "width": 2 }, { "glyph": "effort", "width": 1 } ],
         "tooltip": ["model", "{identity.model.name}"] },
       { "sep": "space" },
-      { "id": "cost", "atoms": [ { "label": "~" }, { "value": "cost.usd", "width": 8 } ] },
+      { "id": "cost", "atoms": [ { "value": "cost.usd", "width": 8 } ] },
       { "sep": "pipe" },
-      { "id": "tokens", "atoms": [ { "label": "Σ " }, { "value": "tokens.total", "width": 9 } ] }
+      { "id": "context", "atoms": [ { "label": "ctx ", "width": 4 }, { "value": "context.pct", "width": 4 } ] },
+      { "sep": "space" }, { "sep": "space" },
+      { "id": "tokens", "atoms": [ { "label": "Σ ", "width": 2 }, { "value": "tokens.total", "width": 9 } ] }
     ] }
   ]
 }
@@ -82,9 +87,10 @@ output.
 - **Separator item**: `{ "sep": "<type>" }`.
 - **Widget item**: `id` (unique), `atoms` (array), optional `tooltip`, `action`, `dress`, `hideAbsent`, `args` (per sensor, e.g. `{ "windows": { "key": "five_hour" } }`), `cluster` (a documentation label).
 - **Atoms:**
-  - `{ "label": "text", "width"?: n, "color"?: c }`
-  - `{ "value": "<sensor>.<reading>", "width": n, "color"?: c }`
-  - `{ "glyph": "<glyph set id>" }` for a catalog set, or `{ "glyph": { "on": "<sensor>.<reading>", "stops": [...] } }` inline (stops and matchers per August §5.4).
+  - Every atom has `width` (D15). The engine never computes one.
+  - `{ "label": "text", "width": n, "color"?: c }`
+  - `{ "value": "<sensor>.<reading>", "width": n, "color"?: c }`: prints the reading with its catalog ornament (`cost.usd` → `$1.23`, `context.pct` → `42%`); the ornament counts toward `width` (D14).
+  - `{ "glyph": "<glyph set id>", "width": n }` for a catalog set, or `{ "glyph": { "on": "<sensor>.<reading>", "stops": [...] } }` inline (stops and matchers per August §5.4).
   - `color` is a color name (August §5.5) or a glyph set whose stops carry colors (*Claude's call*: this keeps "red under 20%" without an expression language).
 - **Tooltips and actions** stay templates (August §5.3), reading `{<sensor>.<reading>}`: they are prose, not laid out, so they don't need atoms.
 - Unknown fields are ignored by the engine and preserved by tooling.
