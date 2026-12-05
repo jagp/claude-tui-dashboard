@@ -4,7 +4,7 @@
 **Status:** Ratified through D20 (D14–D19 amended 2026-12-04, corrected and
 ratified with D20 by the user 2026-12-05, together with both *Claude's calls*
 it raised: the catalog fixes each reading's ornament, and an atom without
-`width` makes the manifest invalid). Decisions are
+`width` makes the manifest invalid). Commit 9a29654 (2026-12-05, after that ratification) added four more *Claude's calls* that the user has **not yet confirmed**: the catalog lives in `statusline-contract.js` instead of `contract/catalog.json` (D18); the contract adds ornaments and sensors keep numbers (D14); an empty reading blanks its atom while labels always print (§5); one row walk in the contract (D20). Decisions are
 the user's; calls left to Claude are marked *Claude's call* and can be
 overridden.
 **Replaces:** `2026-08-29-widget-engine-design.md` (the August draft) wherever
