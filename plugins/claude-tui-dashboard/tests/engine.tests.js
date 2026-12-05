@@ -870,5 +870,22 @@ check("suggested widths for label and glyph", () => {
   assert.strictEqual(E.suggestedWidth({ glyph: "medal" }, SAMPLE), 2);
 });
 
+check("glyphSetOf resolves ids and inline sets, else null", () => {
+  assert.strictEqual(E.glyphSetOf("medal"), E.CATALOG.glyphSets.medal);
+  const inline = { on: "cost.rate", stops: [{ glyph: "x" }] };
+  assert.strictEqual(E.glyphSetOf(inline), inline);
+  assert.strictEqual(E.glyphSetOf("nope"), null);
+  assert.strictEqual(E.glyphSetOf(42), null);
+  assert.strictEqual(E.glyphSetOf({}), null);
+});
+check("every catalog width and ornament names a reading the sample has", () => {
+  for (const ref of [...Object.keys(E.CATALOG.widths), ...Object.keys(E.CATALOG.ornaments)])
+    assert.ok(E.readingOf(ref, SAMPLE) !== undefined, ref + " is not in the sample");
+});
+check("suggested width of a percent reading holds 100%", () => {
+  for (const ref of ["context.used", "context.remaining", "windows.used", "burn.sevenDayUsed", "cost.apiShare"])
+    assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) >= 4, ref);
+});
+
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
