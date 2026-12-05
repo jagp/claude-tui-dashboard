@@ -96,6 +96,24 @@ output.
 - **Tooltips and actions** stay templates (August §5.3), reading `{<sensor>.<reading>}`: they are prose, not laid out, so they don't need atoms.
 - Unknown fields are ignored by the engine and preserved by tooling.
 
+### 3.1 The showcase (D19)
+
+The shipped `dashboard.default.json` (user, 2026-12-05). Two rows, each `budget: 150`, grouped by theme, shown here rendered from `contract/sensors.sample.json` and padded to their declared widths (`│` = a `pipe` separator; one space between widgets = a `space` separator). A showcase, not a limit (D19): tests that pin these faces test the showcase.
+
+```
+row 1 (142 cells), the model, its spend, the session:
+🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310   $3.42   $2.28/h   ⏱ 1h30m   🔥 4:12 │ dashboard-possibility  🐣 +120-30
+row 2 (129 cells), modes, the repo, links:
+NORMAL 💭 ⚡ 🤖 reviewer  🎨 explanatory │ ⑂ f/dashboard-possibility-space  ↑2 ●3 ✚1     │ 🔗 PR #12 🚦 5/5  │ 📁 [📒] [📜] 12:05
+```
+
+
+`[📒]` and `[📜]` are three atoms each: label `[`, glyph, label `]` (D21).
+
+Declared widths, in order. Row 1: badge 3, gauge 6, trap 1, 5h window 12, 7d window 7, burn 18, tokens 9, cost 7, spend 9, clock 9, cache 7, session 22, pet 2, churn 9. Row 2: vim 6, thinking 2, fast 2, agent 12, style 14, branch 32, git 12, PR 9, CI 7, cwd 2, logs 4, transcript 4, stale 5. Dropped from today's four rows: `account`, `repo`, `issues`, `base`, `dirs`, `usage-na`. They stay buildable from the catalog.
+
+**Marks that vanish with their value:** a mark that means nothing without its reading (`↑ ● ✚` in git, `🤖` before the agent, `🎨` before the style, `⑂` before the branch) is a **glyph atom** whose set has a `present: true` stop carrying the mark and a catch-all stop with `glyph: ""`. It is never a label, because labels always print (§5). Units on numbers stay ornaments.
+
 ## 4. Layout (the engine/webapp sync contract)
 
 For each row, in array order: print each item in order (a widget at its width, §5; a separator as its text), then join the rows with newlines. A row with no items prints no line. That's the whole layout. A row's width is the sum of its items' widths, and the webapp keeps it `≤ budget`.
