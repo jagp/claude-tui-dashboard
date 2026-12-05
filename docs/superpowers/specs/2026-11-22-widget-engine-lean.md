@@ -53,6 +53,7 @@ output.
 | D18 | **One functionality catalog** lists what can be placed. *Claude's call (2026-12-05):* it is the `CATALOG` constant in `statusline-contract.js`, because that file already reaches both the engine (deployed beside it) and the webapp (a `<script>` tag that works from `file://`); a separate JSON file would reach neither. `CATALOG` holds the glyph sets, each reading's ornament and suggested width, the click actions, and the separator types; the sensors, their readings and a sample of each stay in `contract/sensors.sample.json`. The webapp builds its atom buttons from both. Neither lists bars, labels or widths of a bar. |
 | D19 | **The shipped default is a showcase** (user, 2026-12-04): the bar in the plugin's screenshots and demos, two rows within 150 cells, grouped by theme. Its layout choices are choices for that showcase, not limits on what users can build. Tests that pin its faces are tests of the showcase, not of the contract. |
 | D20 | **The engine reproduces the webapp exactly** (user, 2026-12-05). The webapp's preview is the reference; the engine's output for the same manifest must match it cell for cell. *Claude's call:* one function in the shared contract walks the rows and resolves every item; the engine only adds colors and links to its result, and a test checks that the engine's output with escapes stripped equals the preview. The engine makes no layout decisions of its own: no inserted separators, no inferred widths, no reflow. Anything the user sees in the preview, including extra spacing they added for readability, comes from the manifest. |
+| D21 | **Brackets are ordinary characters** (user, 2026-12-05). There is no `button` dress. A bracket is text like any other (a `label` atom, or a separator type's text) and counts toward the declared width, so what the webapp previews is exactly what the engine prints. `dress` keeps one value, `link`, which styles a widget as a link and takes no cells. |
 
 ## 3. Manifest
 
@@ -160,7 +161,7 @@ Tests pin this contract, not today's output.
 |---|---|
 | §5.3 templates and placeholders | in force for tooltips and actions only; labels are atoms (D14) |
 | §5.4 ramps, stops, matchers | in force as glyph sets (D14); a glyph set is a ramp |
-| §5.5 colors and dress | in force |
+| §5.5 colors and dress | in force, except the `button` dress (D21) |
 | §5.6 the tip/do link URI | in force |
 | §7 sensor catalog | in force; "absent" now means placeholder (or hidden, D5); `windows` with `args.key: "*"` is retired |
 | §6.1 tick | in force |
