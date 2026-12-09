@@ -172,7 +172,7 @@ for (const [name, body] of fallbacks) {
   else fs.writeFileSync(badPath, body);
   r = run(full, { DASHBOARD_JSON: badPath });
   ok(
-    r.status === 0 && !r.stdout.includes("🚀") && r.stdout.split("\n").filter(Boolean).length === defaultLines,
+    r.status === 0 && !r.stdout.includes("🚀") && r.stdout.includes("🏆") && r.stdout.split("\n").filter(Boolean).length === defaultLines,
     `dash-fallback: ${name} renders the default bar`,
     `status=${r.status} stdout=${JSON.stringify(r.stdout)}`,
   );
