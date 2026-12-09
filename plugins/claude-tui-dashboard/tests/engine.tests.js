@@ -525,7 +525,15 @@ check("a throwing sensor blanks only its own atom (isolated per sensor, not by t
   withSensor("test-boom2", () => { throw new Error("boom"); }, () =>
     withSensor("test-fine", () => ({ v: "OK" }), () =>
       assert.deepStrictEqual(plainBar(oneRow([{ id: "a", atoms: [{ value: "test-boom2.x", width: 2 }, { value: "test-fine.v", width: 2 }] }])), ["  OK"]))));
+check("separators print bare on the raw bar: no SGR, no OSC around the text", () => {
+  const colored = (id, text, color) => ({ id, atoms: [{ label: text, width: 1, color }] });
+  const manifest = oneRow([colored("a", "a", "red"), { sep: "pipe" }, { id: "l", dress: "link", action: "https://x", atoms: [{ label: "l", width: 1 }] }, SPACE, colored("b", "b", "green")],
+    { separators: { pipe: { text: " │ ", width: 3 } } });
+  assert.strictEqual(E.renderBar(manifest, {}, "", 0),
+    "\x1b[31ma\x1b[39m │ " + link("https://x", "\x1b[4;36ml\x1b[24;39m") + " \x1b[32mb\x1b[39m");
+});
 check("several rows, in rows order", () =>
+
   assert.deepStrictEqual(plainBar({ version: 2, rows: [
     { budget: 9, items: [labelWidget("b", "b")] }, { budget: 9, items: [labelWidget("a", "a")] }] }), ["b", "a"]));
 check("separator type names like Object methods fall back, never print undefined", () => {
