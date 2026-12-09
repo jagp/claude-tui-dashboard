@@ -345,6 +345,38 @@ check("tooltip on a plain widget: bare envelope, text not restyled", () =>
 check("tooltip and action: tip/do URI", () =>
   assert.strictEqual(render({ atoms: [atom("label", "hi", 2)], tooltip: ["t"], action: "claudectl://copy/abc" }),
     link("claudectl://tip/t/do/" + encodeURIComponent("claudectl://copy/abc"), "hi")));
+/* a literal action is the one URI part that reaches the envelope unencoded (composeUri returns it as is when
+   there is no tooltip); the contract strips every C0/C1 control character (ESC, BEL, newline, tab, DEL, 0x80-0x9f)
+   from the resolved URI on every path, so no consumer can be broken out of its row or its OSC 8 envelope */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+check("control characters never reach the URI: action only, tooltip only, both", () => {
+  const dirty = "https://x/\u001b\\evil\u0007\nmore\tend\u007f\u0085\u009b";
+  const resolve = (fields, readings) => E.resolveWidget(widget(Object.assign({ atoms: [atom("label", "hi", 4)] }, fields)), BARE, readings || {}, 0);
+  const onlyAction = resolve({ action: dirty });
+  assert.strictEqual(onlyAction.uri, "https://x/\\evilmoreend");
+  assert.strictEqual(onlyAction.action, "https://x/\\evilmoreend");
+  const onlyTip = resolve({ tooltip: ["a\u001bb", "c\nd", "{s.w}"] }, { s: { w: "x\u0007y" } });
+  assert.ok(!CONTROL.test(onlyTip.uri), JSON.stringify(onlyTip.uri));
+  const both = resolve({ tooltip: ["t"], action: dirty });
+  assert.strictEqual(both.uri, "claudectl://tip/t/do/" + encodeURIComponent("https://x/\\evilmoreend"));
+  assert.ok(!CONTROL.test(both.uri) && !CONTROL.test(both.action));
+  /* a reading filled into the action is cleaned too, and a template that is nothing but control bytes is no action */
+  const filled = E.resolveWidget(widget({ atoms: [atom("label", "hi", 4)], action: "{s.u}" }), BARE, { s: { u: "https://y/\u001b[31m\r\n" } }, 0);
+  assert.ok(!CONTROL.test(filled.uri), JSON.stringify(filled.uri));
+  assert.strictEqual(resolve({ action: "\u001b\u0007\n" }).uri, "");
+});
+check("a link with control bytes in its action: one line, escapes stripped equals the preview", () => {
+  for (const action of ["https://x\n", "https://x/\u001b\\evil\u0007\nmore"]) {
+    const manifest = { version: 2, rows: [{ budget: 20, items: [
+      { id: "a", dress: "link", action, atoms: [{ label: "hi", width: 4 }] }, { sep: "space" }, { id: "b", atoms: [{ label: "next", width: 4 }] }] }] };
+    assert.deepStrictEqual(E.validateManifest(manifest), { ok: true });
+    const raw = E.renderBar(manifest, {}, "", 0);
+    assert.ok(!raw.includes("\n") && !raw.includes("\x07"), JSON.stringify(raw));
+    assert.strictEqual(raw.split("\x1b]8;;").length, 3, "exactly one envelope, opened and closed: " + JSON.stringify(raw));
+    assert.strictEqual(E.stripAnsi(raw), "hi   next");
+    assert.strictEqual(E.stripAnsi(raw), E.previewRows(manifest, {}, 0).join("\n"));
+  }
+});
 check("a glyph set or reading that throws renders as absent", () => {
   const boom = { s: { get dry() { throw new Error("boom"); } } };
   const inline = { on: "s.dry", stops: [{ is: true, glyph: "!" }] };
