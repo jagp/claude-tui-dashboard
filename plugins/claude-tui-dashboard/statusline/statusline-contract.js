@@ -440,6 +440,14 @@ function resolveTooltip(tooltip, readings) {
     .slice(0, TOOLTIP_MAX);
 }
 
+/* uri / action text with every C0 and C1 control character (ESC, BEL, CR, LF, tab, DEL, 0x80-0x9f) removed. A
+   literal action reaches the OSC 8 envelope unencoded (composeUri returns it as is when there is no tooltip), so
+   one control byte could end the envelope or the row; the tooltip is already ASCII 32-126 and a tooltip + action
+   pair is percent-encoded, but every path is cleaned here, once, where the URI is made. */
+function cleanUri(text) {
+  return String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+}
+
 /* URI composition rule (August §5.6): statusline and handler MUST agree. */
 function composeUri(tooltip, action) {
   const tip = tooltip || "", act = action || "";
@@ -548,9 +556,9 @@ function resolveWidget(def, manifest, readings, now) {
     });
     const padding = pieces.length ? pieces[pieces.length - 1].padding : 0;
     const tooltip = resolveTooltip(def.tooltip, known);
-    const action = typeof def.action === "string" ? (fillTemplate(def.action, { data: known }) || "") : "";
+    const action = typeof def.action === "string" ? cleanUri(fillTemplate(def.action, { data: known }) || "") : "";
     const visible = pieces.some(piece => piece.content.trim() !== "");      /* a blank atom is not something to click */
-    const uri = visible && (tooltip || action) ? composeUri(tooltip, action) : "";
+    const uri = visible && (tooltip || action) ? cleanUri(composeUri(tooltip, action)) : "";
     const dress = uri && (def.dress === "link" || def.dress === "button") ? "link" : "plain";
     return { state: "ok", text: segments.map(segment => segment.text).join("") + " ".repeat(padding), segments, padding, dress, uri, tooltip, action };
   } catch (error) {
