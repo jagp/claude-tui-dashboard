@@ -1179,5 +1179,78 @@ check("suggested width of a percent reading holds 100%", () => {
     assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) >= 4, ref);
 });
 
+/* 13. the showcase default (plan Task 4; lean §3.1, D19)
+       The shipped dashboard.default.json is a marquee example, not a limit:
+       these checks pin the showcase's faces, so a change to the showcase
+       changes them on purpose. Every expected string is spec §3.1, rendered
+       from sensors.sample.json (trailing pad cells are trimmed). */
+const SHOWCASE_ROWS = [
+  "🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310   $3.42   $2.28/h   ⏱ 1h30m   🔥 4:12 │ dashboard-possibility  🐣 +120-30",
+  "NORMAL 💭 ⚡ 🤖 reviewer  🎨 explanatory │ ⑂ f/dashboard-possibility-space  ↑2 ●3 ✚1     │ 🔗 PR #12 🚦 5/5  │ 📁 [📒] [📜] 12:05"
+];
+/* the face of the items from widget `first` to widget `last` (inclusive, separators between kept) */
+function showcaseFace(first, last, readings) {
+  const items = DEFAULT_MANIFEST.rows.flatMap(row => row.items);
+  const ids = items.map(item => item.id);
+  const from = ids.indexOf(first), to = ids.indexOf(last);
+  assert.ok(from >= 0 && to >= from, first + ".." + last + " not in the showcase");
+  return E.previewRows(oneRow(items.slice(from, to + 1), { separators: DEFAULT_MANIFEST.separators }), readings, 0)[0].trimEnd();
+}
+const widgetIds = manifest => manifest.rows.flatMap(row => row.items).filter(item => item.id).map(item => item.id);
+/* a clean repo with no agent: the git sensor reports each count as null at zero
+   (gitSensor), and the agent reading is null */
+const CLEAN_REPO = Object.assign({}, SAMPLE, {
+  git: { ahead: null, behind: null, staged: null, modified: null, untracked: null, conflicts: null, stash: null, op: null, clean: true },
+  modes: Object.assign({}, SAMPLE.modes, { agentName: null, agentShort: null })
+});
+
+check("showcase is two rows within budget", () => {
+  const rows = E.previewRows(DEFAULT_MANIFEST, SAMPLE, 0);
+  assert.strictEqual(rows.length, 2);
+  for (const row of rows) assert.ok(E.cellWidth(row) <= 150, E.cellWidth(row) + " cells");
+});
+check("showcase passes validation", () => assert.deepStrictEqual(E.validateManifest(DEFAULT_MANIFEST), { ok: true }));
+check("showcase face: the model (badge, gauge, trap)", () =>
+  assert.strictEqual(showcaseFace("badge", "trap", SAMPLE), "🏆● ▅ 42%  ⚠"));
+check("showcase face: the usage windows", () =>
+  assert.strictEqual(showcaseFace("window-5h", "window-7d", SAMPLE), "5h 77% 14:40 7d 77%"));
+check("showcase face: the burn", () =>
+  assert.strictEqual(showcaseFace("burn", "burn", SAMPLE), "🔋 4.2%/h → 18:40"));
+check("showcase face: tokens, cost, spend, clock, cache", () =>
+  assert.strictEqual(showcaseFace("tokens", "cache", SAMPLE), "Σ 96310   $3.42   $2.28/h   ⏱ 1h30m   🔥 4:12"));
+check("showcase face: the session, the pet, the churn", () =>
+  assert.strictEqual(showcaseFace("session", "churn", SAMPLE), "dashboard-possibility  🐣 +120-30"));
+check("showcase face: the modes", () =>
+  assert.strictEqual(showcaseFace("vim", "style", SAMPLE), "NORMAL 💭 ⚡ 🤖 reviewer  🎨 explanatory"));
+check("showcase face: the branch and the git counts", () =>
+  assert.strictEqual(showcaseFace("branch", "git", SAMPLE), "⑂ f/dashboard-possibility-space  ↑2 ●3 ✚1"));
+check("showcase face: the pull request and CI", () =>
+  assert.strictEqual(showcaseFace("pr", "ci", SAMPLE), "🔗 PR #12 🚦 5/5"));
+check("showcase face: the links and the stale stamp", () =>
+  assert.strictEqual(showcaseFace("cwd", "stale", SAMPLE), "📁 [📒] [📜] 12:05"));
+check("showcase: the two whole rows equal spec 3.1", () =>
+  assert.deepStrictEqual(E.previewRows(DEFAULT_MANIFEST, SAMPLE, 0).map(row => row.trimEnd()), SHOWCASE_ROWS));
+check("showcase with no readings shows placeholders, not blank rows", () => {
+  const rows = E.previewRows(DEFAULT_MANIFEST, {}, 0);
+  assert.strictEqual(rows.length, 2);
+  for (const row of rows) assert.ok(row.trim().length > 0 && row.includes("◐"), JSON.stringify(row));
+});
+check("showcase on a clean repo shows no stray marks", () => {
+  for (const id of ["git", "agent"])
+    assert.strictEqual(showcaseFace(id, id, CLEAN_REPO), "", id + " must print only blanks");
+  const row = E.previewRows(DEFAULT_MANIFEST, CLEAN_REPO, 0)[1];
+  for (const mark of ["↑", "●", "✚", "🤖"]) assert.ok(!row.includes(mark), mark);
+  /* and the blank widgets carry no link: the engine prints no OSC 8 envelope for them */
+  const painted = id => withSensors(CLEAN_REPO, () => {
+    const item = DEFAULT_MANIFEST.rows.flatMap(r => r.items).find(i => i.id === id);
+    return E.renderBar(oneRow([item], { separators: DEFAULT_MANIFEST.separators }), {}, "", 0);
+  });
+  for (const id of ["git", "agent"]) assert.ok(!painted(id).includes("\x1b]8;"), id + " must carry no link");
+});
+check("showcase: every widget id is unique", () => {
+  const ids = widgetIds(DEFAULT_MANIFEST);
+  assert.strictEqual(new Set(ids).size, ids.length);
+});
+
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
