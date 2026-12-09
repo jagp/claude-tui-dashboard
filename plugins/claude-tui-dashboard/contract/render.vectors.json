@@ -247,6 +247,24 @@
       "expectTooltip": "RUNS-DRY-BEFORE-RESET+14:40"
     },
     {
+      "name": "all-atoms-blank-no-link",
+      "note": "nothing visible, however many atoms: no link (interior padding is not content)",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"glyph":"warn","width":2},{"glyph":"warn","width":2}],"action":"https://x","dress":"link"}]}]},
+      "readings": {"context":{"trap":false}},
+      "now": 0,
+      "expectRows": ["    "],
+      "expectDress": "plain"
+    },
+    {
+      "name": "blank-label-atoms-no-link",
+      "note": "a whitespace-only label is blank for this rule",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":" ","width":1},{"glyph":"warn","width":2}],"action":"https://x","dress":"link"}]}]},
+      "readings": {"context":{"trap":false}},
+      "now": 0,
+      "expectRows": ["   "],
+      "expectDress": "plain"
+    },
+    {
       "name": "dress-link",
       "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"hi","width":2}],"action":"https://x","dress":"link"}]}]},
       "readings": {},

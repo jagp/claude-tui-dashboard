@@ -311,12 +311,13 @@ function glyphSetOf(spec) {
    value -> the catalog's listed width, else the sample's formatted width */
 function suggestedWidth(atom, sample) {
   let cells = 0;
+  atom = atom && typeof atom === "object" ? atom : {};
   if (typeof atom.label === "string") {
     cells = cellWidth(atom.label);
   } else if (atom.glyph !== undefined) {
     const set = glyphSetOf(atom.glyph);
     cells = set
-      ? Math.max(0, ...set.stops.map(stop => (typeof stop.glyph === "string" ? cellWidth(stop.glyph) : 0)))
+      ? Math.max(0, ...set.stops.map(stop => (stop && typeof stop.glyph === "string" ? cellWidth(stop.glyph) : 0)))
       : cellWidth(atom.glyph);                                       /* a literal glyph */
   } else if (typeof atom.value === "string") {
     cells = hasOwn(CATALOG.widths, atom.value) ? CATALOG.widths[atom.value] : cellWidth(formatValue(atom.value, sample));
@@ -354,6 +355,7 @@ function colorSetOf(color) {
 /* sensors the atoms read: value atoms, glyph sets, color sets, color templates */
 function atomSensors(def) {
   const found = [];
+  def = def && typeof def === "object" ? def : {};
   (Array.isArray(def.atoms) ? def.atoms : []).forEach(atom => {
     if (!atom || typeof atom !== "object") return;
     if (typeof atom.value === "string") found.push(atom.value.split(".")[0]);
@@ -369,6 +371,7 @@ function atomSensors(def) {
    atoms first (what the cells show), then tooltip and action templates
    (what the link says): the engine runs all of them */
 function sensorsOf(def) {
+  def = def && typeof def === "object" ? def : {};
   const all = atomSensors(def).concat(
     templateSensors(JSON.stringify(def.tooltip === undefined ? "" : def.tooltip)),
     templateSensors(typeof def.action === "string" ? def.action : ""));
@@ -376,8 +379,12 @@ function sensorsOf(def) {
 }
 
 /* widgetWidth(def) = Σ atom widths (layout never depends on content) */
+function atomWidth(atom) {
+  return atom && isPositiveInteger(atom.width) ? atom.width : 0;      /* anything else prints zero cells */
+}
+
 function widgetWidth(def) {
-  return (Array.isArray(def.atoms) ? def.atoms : []).reduce((total, atom) => total + (atom && Number.isInteger(atom.width) ? atom.width : 0), 0);
+  return (def && Array.isArray(def.atoms) ? def.atoms : []).reduce((total, atom) => total + atomWidth(atom), 0);
 }
 
 /* ---------- tooltips (August §5.3) ----------
@@ -486,14 +493,24 @@ function atomColor(atom, readings) {
 function placeholderFrame(manifest, now) {
   const configured = manifest.placeholder && manifest.placeholder.frames;
   const frames = Array.isArray(configured) && configured.length ? configured : DEFAULT_PLACEHOLDER.frames;
-  return String(frames[Math.floor(now / 1000) % frames.length]);
+  const tick = Number.isFinite(now) && now >= 0 ? Math.floor(now / 1000) : 0;   /* a bad clock shows frame 0 */
+  const frame = frames[tick % frames.length];
+  return typeof frame === "string" ? plainReading(frame) : "";                /* cleaned like any reading */
 }
 
 function blankWidget(state, width) {
   return { state, text: " ".repeat(width), segments: [], padding: width, dress: "plain", uri: "", tooltip: "", action: "" };
 }
 
+/* the last resort when even the blank fallback can't be built (a width too
+   big to print): nothing at all, hidden */
+function nothingWidget() {
+  return { state: "hidden", text: "", segments: [], padding: 0, dress: "plain", uri: "", tooltip: "", action: "" };
+}
+
 function absentWidget(def, manifest, now) {
+  def = def && typeof def === "object" ? def : {};
+  manifest = manifest && typeof manifest === "object" ? manifest : {};
   const width = widgetWidth(def);
   if (manifest.hideAbsent === true || def.hideAbsent === true) return blankWidget("hidden", width);
   const color = (manifest.placeholder && typeof manifest.placeholder.color === "string") ? manifest.placeholder.color : DEFAULT_PLACEHOLDER.color;
@@ -506,13 +523,16 @@ function absentWidget(def, manifest, now) {
 }
 
 function resolveWidget(def, manifest, readings, now) {
+  def = def && typeof def === "object" ? def : {};
+  manifest = manifest && typeof manifest === "object" ? manifest : {};
   try {
-    const known = readings || {};
+    const known = readings && typeof readings === "object" ? readings : {};
     const sensors = atomSensors(def).filter((id, index, all) => all.indexOf(id) === index);
-    if (sensors.length > 0 && sensors.every(id => known[id] === undefined || known[id] === null)) return absentWidget(def, manifest, now);
+    if (sensors.length > 0 && sensors.every(id => !hasOwn(known, id) || known[id] === undefined || known[id] === null)) return absentWidget(def, manifest, now);
     /* 2. fit each atom, then string them: content colored, padding bare */
     const pieces = (Array.isArray(def.atoms) ? def.atoms : []).map(atom => {
-      const fitted = fitParts(atomFace(atom, known), atom.width);
+      const width = atomWidth(atom);
+      const fitted = width > 0 ? fitParts(atomFace(atom, known), width) : { content: "", padding: 0 };
       return { content: fitted.content, padding: fitted.padding, color: atomColor(atom, known) };
     });
     const segments = [];
@@ -529,11 +549,12 @@ function resolveWidget(def, manifest, readings, now) {
     const padding = pieces.length ? pieces[pieces.length - 1].padding : 0;
     const tooltip = resolveTooltip(def.tooltip, known);
     const action = typeof def.action === "string" ? (fillTemplate(def.action, { data: known }) || "") : "";
-    const uri = segments.length > 0 && (tooltip || action) ? composeUri(tooltip, action) : "";
+    const visible = pieces.some(piece => piece.content.trim() !== "");      /* a blank atom is not something to click */
+    const uri = visible && (tooltip || action) ? composeUri(tooltip, action) : "";
     const dress = uri && (def.dress === "link" || def.dress === "button") ? "link" : "plain";
     return { state: "ok", text: segments.map(segment => segment.text).join("") + " ".repeat(padding), segments, padding, dress, uri, tooltip, action };
   } catch (error) {
-    return absentWidget(def, manifest, now);
+    try { return absentWidget(def, manifest, now); } catch (again) { return nothingWidget(); }
   }
 }
 
@@ -548,19 +569,22 @@ function resolveWidget(def, manifest, readings, now) {
    The engine adds colors and links to this result; the webapp prints it as
    plain text (previewRows). Nothing is inserted, inferred or reflowed. */
 function separatorOf(type, manifest) {
-  if (manifest.separators && typeof manifest.separators === "object" && hasOwn(manifest.separators, type)) return manifest.separators[type];
-  return hasOwn(CATALOG.separators, type) ? CATALOG.separators[type] : FALLBACK_SEPARATOR;
+  const usable = entry => entry && typeof entry === "object" && typeof entry.text === "string";
+  const own = manifest.separators && typeof manifest.separators === "object" && hasOwn(manifest.separators, type) ? manifest.separators[type] : null;
+  if (usable(own)) return own;                                         /* null or not an object: fall through */
+  return hasOwn(CATALOG.separators, type) && usable(CATALOG.separators[type]) ? CATALOG.separators[type] : FALLBACK_SEPARATOR;
 }
 
 function layoutBar(manifest, readingsFor, now) {
-  return (Array.isArray(manifest.rows) ? manifest.rows : []).map(rowDef => {
+  if (!manifest || typeof manifest !== "object" || !Array.isArray(manifest.rows)) return [];
+  return manifest.rows.map(rowDef => {
     const items = [];
     let used = 0;
     (rowDef && Array.isArray(rowDef.items) ? rowDef.items : []).forEach(item => {
       if (item && typeof item.sep === "string") {
-        const separator = separatorOf(item.sep, manifest);
-        items.push({ kind: "sep", type: item.sep, text: separator.text });
-        used += separator.width;
+        const text = plainReading(separatorOf(item.sep, manifest).text);   /* cleaned like any text */
+        items.push({ kind: "sep", type: item.sep, text });
+        used += cellWidth(text);
       } else if (item && typeof item === "object") {
         let readings = {};
         try { readings = readingsFor(item) || {}; } catch (error) { /* absent below */ }
@@ -568,7 +592,7 @@ function layoutBar(manifest, readingsFor, now) {
         used += widgetWidth(item);
       }
     });
-    return { budget: rowDef ? rowDef.budget : undefined, used, items };
+    return { budget: rowDef && typeof rowDef === "object" ? rowDef.budget : undefined, used, items };
   });
 }
 
@@ -587,9 +611,12 @@ function validateManifest(doc) {
   const fail = reason => ({ ok: false, reason });
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return fail("manifest must be a JSON object");
   if (doc.version !== 2) return fail("version must be 2");
-  /* the pre-atom shape: widgets[] with row and slot, and rows that hold no items */
+  /* the pre-atom shape: widgets[] that has widgets in it, or rows of the old
+     kind (a `row` number, no items). An empty leftover widgets[] beside valid
+     rows is just an unknown field. */
   const hasItems = Array.isArray(doc.rows) && doc.rows.some(rowDef => rowDef && Array.isArray(rowDef.items));
-  if (Array.isArray(doc.widgets) && !hasItems) return fail("this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp");
+  const oldRows = Array.isArray(doc.rows) && doc.rows.some(rowDef => rowDef && typeof rowDef === "object" && (hasOwn(rowDef, "row") || !Array.isArray(rowDef.items)));
+  if (Array.isArray(doc.widgets) && !hasItems && (doc.widgets.length > 0 || oldRows)) return fail("this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp");
   if (!Array.isArray(doc.rows)) return fail("rows must be an array");
   if (doc.separators !== undefined) {
     if (!doc.separators || typeof doc.separators !== "object" || Array.isArray(doc.separators)) return fail("separators must be an object");
@@ -661,6 +688,7 @@ function defaultManifest() {
    positive integer budget (a missing one would switch budget enforcement
    off) and an items array. */
 function fromManifest(doc) {
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return { manifest: defaultManifest() };
   const manifest = deepCopy(doc);
   const defaults = defaultManifest();
   if (typeof manifest.hideAbsent !== "boolean") manifest.hideAbsent = false;
@@ -680,7 +708,8 @@ function fromManifest(doc) {
 }
 
 function toManifest(state) {
-  const manifest = deepCopy(state.manifest);
+  const held = state && state.manifest && typeof state.manifest === "object" ? state.manifest : defaultManifest();
+  const manifest = deepCopy(held);
   manifest.version = 2;
   return manifest;
 }

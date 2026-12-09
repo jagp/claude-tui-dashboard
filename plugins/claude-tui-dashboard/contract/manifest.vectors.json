@@ -52,7 +52,19 @@
     },
     {
       "name": "old-shape-v2-no-rows",
-      "manifest": {"version":2,"widgets":[]},
+      "manifest": {"version":2,"widgets":[{"id":"a","row":1,"slot":1,"width":1,"label":"a"}]},
+      "reason": "this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp"
+    },
+    {
+      "name": "valid-leftover-empty-widgets",
+      "note": "rows: [] is valid and unknown fields are ignored: an empty leftover widgets[] is not the old shape",
+      "manifest": {"version":2,"widgets":[],"rows":[]},
+      "reason": null
+    },
+    {
+      "name": "old-shape-empty-widgets-old-rows",
+      "note": "no widgets, but the rows are the old kind",
+      "manifest": {"version":2,"widgets":[],"rows":[{"row":1,"separator":"space","budget":78}]},
       "reason": "this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp"
     },
     {
