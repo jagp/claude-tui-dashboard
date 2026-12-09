@@ -99,11 +99,20 @@ fs.writeFileSync(
   path.join(stateDir, sid + ".json"),
   JSON.stringify([{ t: Date.now() - 300000, five_hour_used: 20, seven_day_used: 60 }]),
 );
+const burnStart = Date.now();
 r = run(full);
 ok(r.status === 0, "burn: exit 0");
 ok(r.stdout.includes("🔋"), "burn: battery segment rendered");
 ok(/%\/h/.test(r.stdout), "burn: rate unit %/h in display");
-ok(r.stdout.includes("empty ~"), "burn: empty-at projection");
+// The " empty ~" label atom prints whatever the reading is, so pin the projected time itself:
+// 20% -> 23.4% in 5 minutes leaves (100 - 23.4) / 3.4 * 5 = 112.65 minutes, local clock H:MM.
+{
+  const projected = /empty ~(\d{1,2}):(\d{2})/.exec(r.stdout.replace(/\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\/g, ""));
+  const wanted = new Date(burnStart + 112.65 * 60000);
+  const wantedMinutes = wanted.getHours() * 60 + wanted.getMinutes();
+  const off = projected ? (((Number(projected[1]) * 60 + Number(projected[2]) - wantedMinutes) % 1440) + 1440) % 1440 : NaN;
+  ok(off <= 2 || off >= 1438, "burn: empty-at projection", "printed " + (projected ? projected[0] : "no time after 'empty ~'") + ", wanted about " + wanted.getHours() + ":" + String(wanted.getMinutes()).padStart(2, "0"));
+}
 ok(r.stdout.includes("claudectl://tip/burn+"), "burn: tooltip prose");
 const state = JSON.parse(fs.readFileSync(path.join(stateDir, sid + ".json"), "utf8"));
 ok(Array.isArray(state) && state.length === 2, "burn: history appended (2 samples)");
