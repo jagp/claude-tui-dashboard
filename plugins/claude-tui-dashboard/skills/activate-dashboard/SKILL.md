@@ -47,7 +47,8 @@ If the invocation carries an argument that parses as a JSON object, do NOT
 deploy anything. This is the seam for the future state where activation
 consumes a dashboard config (the web editor's exported artifact):
 
-1. Validate the object as a `version: 2` manifest (the shape is in the
+1. Validate the object as a `version: 2` atom manifest (`rows[].items`, each
+   item a widget with `atoms`, or a `{ "sep": … }` separator; the shape is in the
    repo's `docs/superpowers/specs/2026-11-22-widget-engine-lean.md` §3, and
    `${CLAUDE_PLUGIN_ROOT}/statusline/dashboard.default.json` is a full
    example) with the engine's own check, so the reasons match what the
@@ -63,8 +64,9 @@ MANIFEST_EOF
 ```
 
    It prints `{"ok":true}` or `{"ok":false,"reason":"…"}` (for example
-   `version must be 2`, `widget "a" needs a positive integer width`,
-   `duplicate widget id "a"`, `not valid JSON`).
+   `version must be 2`, `widget "a" atom 0 needs a positive integer width`,
+   `duplicate widget id "a"`, `this manifest uses widgets[]; it predates atoms
+   and must be rebuilt in the webapp`, `not valid JSON`).
 2. Output ONLY the object itself — one fenced code block, no prose
    before or after, no file writes, no settings changes.
 3. Unknown keys pass through untouched (forward compatibility). If the check
@@ -137,8 +139,7 @@ Windows commands is unreliable.
 ## Step 4 — Verify
 
 Pipe a sample payload through the deployed script and confirm the default
-bar's four rows render (model badge first on row 1, the ⑂ branch or 📂
-folder link first on row 3), and that the output is not the one-line
+bar's rows render (the model badge first on row 1), and that the output is not the one-line
 "statusline-contract.js missing" message. (If the user already has their own
 `~/.claude/dashboard.json`, the bar is theirs instead: check that it renders
 its rows, which may have no links at all.)
