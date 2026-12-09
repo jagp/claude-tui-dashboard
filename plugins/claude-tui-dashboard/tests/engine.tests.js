@@ -462,7 +462,8 @@ function withSensors(readings, body) {
 readJson("layout.vectors.json").cases.forEach(c =>
   check("renderBar layout " + c.name, () => assert.deepStrictEqual(plainBar(c.manifest), c.expectRows)));
 check("engine equals preview", () => {                         // D20
-  const manifests = [DEFAULT_MANIFEST, ...readJson("layout.vectors.json").cases.map(c => c.manifest), ...readJson("render.vectors.json").cases.map(c => c.manifest)];
+  const fixtureManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "manifest-v2.json"), "utf8"));   /* the multi-atom coloured link widgets */
+  const manifests = [DEFAULT_MANIFEST, fixtureManifest, ...readJson("layout.vectors.json").cases.map(c => c.manifest), ...readJson("render.vectors.json").cases.map(c => c.manifest)];
   for (const manifest of manifests)
     for (const readings of [SAMPLE, {}]) {
       const engine = withSensors(readings, () => E.stripAnsi(E.renderBar(manifest, {}, "", 0)));
@@ -990,7 +991,13 @@ check("git: an op is never clean, and leads the face so it is never cut", () => 
   assert.strictEqual(sense("git", { workspace: { current_dir: repo } }).clean, false);
   const busy = { git: { ahead: 2, behind: 1, staged: 3, modified: 12, untracked: 9, conflicts: 1, stash: 1, op: "CHERRY-PICK", clean: false } };
   assert.ok(E.stripAnsi(faceFrom("git", busy)).startsWith("CHERRY-PICK"));
-  assert.ok(!E.stripAnsi(faceFrom("git", { git: { clean: true } })).includes("CHERRY"), "clean: no op");
+  /* both directions, on the same readings: the op is the face's first 11 cells when set, blank when not */
+  const calm = faceFrom("git", { git: Object.assign({}, busy.git, { op: null }) });
+  assert.strictEqual(E.stripAnsi(calm).slice(0, 11), " ".repeat(11), "no op: its cells stay blank");
+  assert.ok(!E.stripAnsi(calm).includes("CHERRY") && !calm.includes("CHERRY"), "no op: nothing of the old one");
+  const rebase = faceFrom("git", { git: { clean: true, op: "REBASE" } });
+  assert.ok(E.stripAnsi(rebase).startsWith("REBASE     "), "op on otherwise empty readings");
+  assert.ok(rebase.includes("claudectl://tip/git+REBASE"), "and in the tooltip");
 }));
 check("pr colors per review state; ci color order; total 0 absent", () => withHome((home, state) => {
   const pr = review => faceOf("pr", Object.assign({}, FULL, { pr: Object.assign({}, FULL.pr, { review_state: review }) }));
