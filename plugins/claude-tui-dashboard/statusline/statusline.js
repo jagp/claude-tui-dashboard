@@ -1,26 +1,24 @@
 #!/usr/bin/env node
 // Claude Code status line — reads live session JSON from stdin and prints the
-// bar a v2 manifest describes (widget engine v2: an engine plus sensors).
+// bar an atom manifest describes (widget engine v2: an engine plus sensors).
 // Docs: https://code.claude.com/docs/en/statusline
 // Plain CommonJS, no deps. Must always print (and never throw), or the bar hides.
 //
 // How a tick works (spec: docs/superpowers/specs/2026-11-22-widget-engine-lean.md):
 //   1. load the manifest: ~/.claude/dashboard.json if it is a valid
 //      version-2 file, else dashboard.default.json beside this file
-//   2. run each sensor a widget binds (SENSORS: plain readings, no colors)
-//   3. render each widget at exactly its declared width (rules shared with
-//      the webapp in statusline-contract.js; colors and links added here)
-//   4. join each row's widgets with separators; print the rows
-// The shipped default (dashboard.default.json) lays out today's bar:
-//     1  <model><effort> <ctx gauge> [⚠] ⌛ 5h │ 📅 7d 🔋 burn Σ tokens ~$cost [usage n/a]
-//     2  💸 $/h ⏱ wall 🔥 cache <session> 👤 🐉 <clock> <±churn> <chips>
-//     3  ⑂ <short branch> <git intel> 🔗 PR #<n> 🚦 <ci> 📂 <worktree>
-//     4  📁 cwd [📒] [📜] [🌳] 🌐 <repo> 🐛 issues
-// (slot order as of 7a67fa0: always-present widgets first, often-blank last)
+//   2. run each sensor a widget needs (SENSORS: plain readings, no colors;
+//      sensorsOf(widget) names them)
+//   3. layoutBar (the contract's one row walk) resolves every row item at
+//      exactly its declared width; this file only paints its result with
+//      colors and links (D20: the engine makes no layout decisions, so what
+//      prints equals what the webapp previews, cell for cell)
+//   4. print the rows that have items, joined by newlines
+// The shipped default (dashboard.default.json) is a manifest like any other.
 //
-// Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆); the
-// ranking reads straight off the glyphs. Σ is the exact token count (raw
-// digits, no abbreviation). Branches show as f/first-three-words.
+// Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆) in the
+// catalog's "medal" glyph set. Σ is the exact token count (raw digits, no
+// abbreviation). Branches show as f/first-three-words.
 //
 // Tooltips: most widgets are OSC 8 links whose URI is designed prose —
 // claudectl://tip/<plus-separated-words>. Hovering a link shows the raw URI,
@@ -153,14 +151,14 @@ if (RUN_AS_PROGRAM) {
 // --- glyph scales (swap any of these in one place) --------------------------
 
 // The medal ladder (model tier), the effort circles and the context gauge
-// blocks now live as ramps in dashboard.default.json (widgets "badge" and
-// "gauge"); the sensors below only report the readings they key on.
+// blocks live as glyph sets in the contract's CATALOG; the sensors below only
+// report the readings they key on.
 
 // Session buddy, a growth ladder over cumulative session activity (#45596
 // "Bring Back Buddy", the glyph state-machine version). These are the score
 // ceilings of levels 1-5 over lines-touched + minutes-alive + ktokens-fed;
-// the "pet" widget's ramps turn the level into 🥚 🐣 🐥 🦕 🐉 and the mood
-// into an ASCII kaomoji for the tooltip (the URI channel only carries bytes
+// the catalog's "stage" and "face" glyph sets turn the level into 🥚 🐣 🐥 🦕 🐉
+// and the mood into an ASCII kaomoji for the tooltip (the URI channel only carries bytes
 // 32-126 — the emoji holds the emotion, the tooltip holds the vitals).
 const PET_STAGE_CEILINGS = [5, 25, 75, 200, Infinity];
 
@@ -189,10 +187,9 @@ function identitySensor(d) {
 // --- SGR color helpers -------------------------------------------------------
 
 // Color codes for the engine's dress table (renderWidget, near the end of
-// this file). Threshold coloring lives in the manifest's ramps, so color is
-// never decorative: every hue is a reading.
+// this file). Threshold coloring lives in the catalog's color sets, so color
+// is never decorative: every hue is a reading.
 const C = { red: "31", green: "32", yellow: "33", magenta: "35", cyan: "36" };
-const dim = (s) => `\x1b[2m${s}\x1b[22m`;
 
 // --- clickable links (OSC 8) ------------------------------------------------
 
@@ -1025,12 +1022,12 @@ function render(d, rawJson) {
   return renderBar(loadManifest(), d, rawJson, Date.now()) || "status";
 }
 
-// --- widget render (engine v2) ---------------------------------------------
+// --- widget paint (engine v2) ------------------------------------------------
 //
 // The contract (statusline-contract.js resolveWidget) does everything that
-// is plain text: readings -> templates and ramps -> fit to exactly `width`
-// cells, split into colored segments plus trailing padding. This section
-// only adds the escape codes, per August §5.5:
+// is plain text: readings -> catalog sets and templates -> fit each atom to
+// exactly its width, split into colored segments plus trailing padding. This
+// section only adds the escape codes, per August §5.5:
 //
 //   color      plain dress          link dress
 //   none       as-is                \e[4;36m … \e[24;39m   (the classic link look)
@@ -1038,11 +1035,11 @@ function render(d, rawJson) {
 //   dim        \e[2m … \e[22m       \e[2;4m … \e[22;24m
 //   256:N      \e[38;5;Nm … \e[39m  \e[4;38;5;Nm … \e[24;39m
 //
-//   1. wrap each segment in its color (link look when dress is link/button)
+//   1. wrap each segment in its color (link look when dress is link)
 //   2. a URI wraps all the content once in an OSC 8 envelope (linkWrap);
 //      on a plain widget that envelope is the hover tooltip, unstyled
-//   3. button: dim "[" … "]" around it
-//   4. padding last, bare: never colored, never inside the link
+//   3. padding last, bare: never colored, never inside the link
+// No bracket dress: brackets, where wanted, are glyph text inside an atom (D21).
 function sgrPair(color, linked) {
   const c256 = /^256:(\d{1,3})$/.exec(color);
   if (color === "dim") return linked ? ["2;4", "22;24"] : ["2", "22"];
@@ -1057,16 +1054,25 @@ function paint(text, color, linked) {
   return pair ? `\x1b[${pair[0]}m${text}\x1b[${pair[1]}m` : text;
 }
 
+// paintWidget(widget): a resolved widget (the contract's resolveWidget result)
+// -> its escape-coded string. Never throws: a malformed result prints nothing.
+function paintWidget(widget) {
+  try {
+    const linked = widget.dress !== "plain";
+    let body = widget.segments.map(segment => paint(segment.text, segment.color, linked)).join("");
+    if (widget.uri && body) body = linkWrap(widget.uri, body);
+    return body + " ".repeat(widget.padding);
+  } catch {
+    return "";
+  }
+}
+
+// renderWidget(def, manifest, readings, now): resolve one widget, then paint it.
 // Never throws: a def the contract can't survive (say, a width too big to
 // build as a string) prints nothing rather than taking the bar down.
 function renderWidget(def, manifest, readings, now) {
   try {
-    const widget = CONTRACT.resolveWidget(def, manifest, readings, now);
-    const linked = widget.dress !== "plain";
-    let body = widget.segments.map(segment => paint(segment.text, segment.color, linked)).join("");
-    if (widget.uri && body) body = linkWrap(widget.uri, body);
-    if (widget.dress === "button") body = dim("[") + body + dim("]");
-    return body + " ".repeat(widget.padding);
+    return paintWidget(CONTRACT.resolveWidget(def, manifest, readings, now));
   } catch {
     return "";
   }
@@ -1126,12 +1132,18 @@ const SENSORS = {
   transcript: transcriptSensor,
 };
 
-// readings for one widget, keyed by sensor id, as resolveWidget expects
+// widgetReadings(def, payload, tick) -> { sensorId: readings | null }
+//   for each sensor the widget needs (sensorsOf: its atoms, then its tooltip
+//   and action templates):
+//     unknown sensor id -> skipped (the contract reads a missing id as absent)
+//     args = def.args[id] (per-sensor args, e.g. { windows: { key: "five_hour" } })
+//     run once per tick per (id, args) (tick.memo); a throw or a non-object = null
 function widgetReadings(def, payload, tick) {
   const readings = {};
-  for (const id of Object.values(CONTRACT.boundSensors(def))) {
+  for (const id of CONTRACT.sensorsOf(def)) {
     if (!Object.prototype.hasOwnProperty.call(SENSORS, id)) continue;   // unknown sensor -> absent
-    const args = def.args && typeof def.args === "object" ? def.args : {};
+    const given = def.args && typeof def.args === "object" ? def.args[id] : null;
+    const args = given && typeof given === "object" ? given : {};
     const key = id + " " + JSON.stringify(args);
     if (!tick.memo.has(key)) {
       let reading = null;
@@ -1144,21 +1156,20 @@ function widgetReadings(def, payload, tick) {
   return readings;
 }
 
-// The manifest's rows, joined by "\n" (lean §4):
-//   for each row in `rows` order -> its widgets in slot order -> each
-//   rendered at exactly its width -> separators between neighbours.
-// A row that has no widgets prints no line. Any throw -> "", and the caller
-// (render, statusline.js#1025) then prints "status", so the bar never vanishes.
+// renderBar(manifest, payload, raw, now) -> the bar's rows joined by "\n" (lean §4, D20):
+//   layoutBar walks every row's items in order and resolves each widget
+//   (the contract owns the walk and every width); here each resolved widget
+//   is painted and each separator printed as its text.
+//   A row with no items prints no line (the same filter as previewRows).
+// Any throw -> "", and the caller (render) then prints "status", so the bar
+// never vanishes.
 function renderBar(manifest, payload, raw, now) {
   if (!CONTRACT || !manifest) return "";
   try {
     const tick = { now, raw, memo: new Map() };
-    return manifest.rows
-      .map(rowDef => CONTRACT.sortRowWidgets(manifest.widgets.filter(def => def.row === rowDef.row)))
-      .map((defs, index) => defs.length === 0 ? null : CONTRACT.layoutRow(manifest.rows[index],
-        defs.map(def => ({ def, text: renderWidget(def, manifest, widgetReadings(def, payload, tick), now) })),
-        manifest.separators))
-      .filter(line => line !== null)
+    return CONTRACT.layoutBar(manifest, def => widgetReadings(def, payload, tick), now)
+      .filter(row => row.items.length > 0)
+      .map(row => row.items.map(item => (item.kind === "widget" ? paintWidget(item.widget) : item.text)).join(""))
       .join("\n");
   } catch {
     return "";

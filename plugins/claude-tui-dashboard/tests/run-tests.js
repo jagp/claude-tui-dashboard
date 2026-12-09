@@ -13,6 +13,9 @@ const path = require("path");
 const SCRIPT = path.join(__dirname, "..", "statusline", "statusline.js");
 const FIX = path.join(__dirname, "fixtures");
 const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "claude-tui-dashboard-test-"));
+// The sensor checks below read a fixture manifest (atom shape) that carries a
+// widget for every sensor, so they do not depend on what the shipped default shows.
+const FIXTURE_MANIFEST = path.join(FIX, "manifest-v2.json");
 
 function run(input, extraEnv) {
   return spawnSync(process.execPath, [SCRIPT], {
@@ -25,6 +28,7 @@ function run(input, extraEnv) {
       HOME: fakeHome,
       CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1",
       DASHBOARD_DEFAULT_JSON: "", // never a developer's own default manifest
+      DASHBOARD_JSON: FIXTURE_MANIFEST, // overridden per call by the fallback checks
       ...extraEnv,
     },
   });
@@ -131,14 +135,15 @@ for (const garbage of ["{", "", "null", "[1,2", "\x00\x01"]) {
   );
 }
 
-// --- dashboard.json (v2 manifest) ------------------------------------------------
-// A valid v2 file is the whole bar: its rows and nothing else. Anything else (a v1 file,
-// a missing file, bad JSON) silently falls back to the default manifest:
-// the same number of lines as a run with no dashboard.json at all, exit 0.
-const dashEnv = { DASHBOARD_JSON: path.join(FIX, "manifest-v2.json") };
+// --- dashboard.json (v2 atom manifest) ---------------------------------------------
+// A valid file is the whole bar: its rows and nothing else. Anything else (a v1 file,
+// a pre-atoms v2 file, a missing file, bad JSON) silently falls back to the default
+// manifest: the same number of lines as a run with no dashboard.json at all, exit 0.
+const dashEnv = { DASHBOARD_JSON: FIXTURE_MANIFEST };
+const bareText = (text) => text.replace(/\x1b\][^\x1b]*\x1b\\|\x1b\[[0-9;]*m/g, "");   // drop OSC 8 links and colors
 r = run(full, dashEnv);
 ok(r.status === 0, "dash: exit 0");
-ok(r.stdout.split("\n")[0].includes("🔥") && r.stdout.split("\n")[0].includes("📈"), "dash: v2 widgets on the first row");
+ok(r.stdout.split("\n")[0].includes("🚀") && r.stdout.split("\n")[0].includes("📈"), "dash: v2 widgets on the first row");
 ok(
   r.stdout.includes(
     "claudectl://tip/cache+hot+4:12+left/do/" +
@@ -147,13 +152,18 @@ ok(
   "dash: tip+do URI composition",
 );
 ok(r.stdout.includes("claudectl://tip/tokens+today+81k"), "dash: tooltip-only URI");
-ok(r.stdout.includes(" │ "), "dash: widget sep \"pipe\" between the two");
-ok(r.stdout.split("\n").filter(Boolean).length === 1, "dash: the manifest is the whole bar (one row, one line)");
+ok(bareText(r.stdout.split("\n")[0]).includes("🚀 │ 📈"), "dash: item sep \"pipe\" between the two");
+const fixtureRows = JSON.parse(fs.readFileSync(FIXTURE_MANIFEST, "utf8")).rows.length;
+ok(r.stdout.split("\n").filter(Boolean).length === fixtureRows, "dash: the manifest is the whole bar (one line per row)");
 
 const badPath = path.join(fakeHome, "bad.json");
-const defaultLines = run(full).stdout.split("\n").filter(Boolean).length;  // fakeHome has no dashboard.json
+const defaultLines = run(full, { DASHBOARD_JSON: path.join(fakeHome, "no-such.json") }).stdout.split("\n").filter(Boolean).length;  // the shipped default
+const oldShape = { version: 2, rows: [{ row: 1, separator: "space", budget: 40 }], widgets: [{ id: "x", row: 1, slot: 1, width: 2, label: "🚀" }] };
+const noWidth = { version: 2, rows: [{ budget: 20, items: [{ id: "x", atoms: [{ label: "🚀" }] }] }] };
 const fallbacks = [
-  ["v1 file", JSON.stringify({ version: 1, row: [{ type: "button", glyph: "🔥" }] })],
+  ["v1 file", JSON.stringify({ version: 1, row: [{ type: "button", glyph: "🚀" }] })],
+  ["pre-atoms v2 file (widgets, row, slot)", JSON.stringify(oldShape)],
+  ["atom without a width", JSON.stringify(noWidth)],
   ["bad JSON", "{nope"],
   ["missing file", null],
 ];
@@ -162,7 +172,7 @@ for (const [name, body] of fallbacks) {
   else fs.writeFileSync(badPath, body);
   r = run(full, { DASHBOARD_JSON: badPath });
   ok(
-    r.status === 0 && !r.stdout.includes("🔥") && r.stdout.split("\n").filter(Boolean).length === defaultLines,
+    r.status === 0 && !r.stdout.includes("🚀") && r.stdout.split("\n").filter(Boolean).length === defaultLines,
     `dash-fallback: ${name} renders the default bar`,
     `status=${r.status} stdout=${JSON.stringify(r.stdout)}`,
   );
@@ -288,7 +298,7 @@ for (const doneState of ["MERGED", "CLOSED"]) {
   ok(!r.stdout.includes("PR #12"), `pr-state: ${doneState} PR link hidden`);
   ok(!r.stdout.includes("🚦"), `pr-state: ${doneState} PR hides CI too`);
   // Absence checks pass vacuously if line 2 never rendered — pin that it did.
-  ok(r.stdout.includes("⑂"), `pr-state: ${doneState} line 2 still renders`);
+  ok(r.stdout.includes("⑂"), `pr-state: ${doneState} the branch row still renders`);
 }
 fs.writeFileSync(
   ciCacheFile,
