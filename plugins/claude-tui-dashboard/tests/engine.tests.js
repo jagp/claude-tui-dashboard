@@ -474,7 +474,7 @@ check("the engine walks rows through layoutBar only: no row loop of its own", ()
   const source = fs.readFileSync(STATUSLINE, "utf8");
   for (const name of ["sortRowWidgets", "layoutRow", "rowWidth", "boundSensors", "separatorBefore", "previewLayout", "DEFAULT_SEPARATORS", "DEFAULT_BUDGET", "manifest.widgets"])
     assert.ok(!source.includes(name), name);
-  assert.ok(!/\bbutton\b/.test(source.replace(/\/\/.*$/gm, "")), "no button dress code");
+  assert.ok(!/\bbutton\b/.test(source.replace(/(?<!:)\/\/.*$/gm, "")), "no button dress code");
 });
 check("unknown sensor: placeholder, rest of the row intact", () =>
   assert.deepStrictEqual(plainBar(oneRow([
@@ -532,6 +532,24 @@ check("separators print bare on the raw bar: no SGR, no OSC around the text", ()
     { separators: { pipe: { text: " │ ", width: 3 } } });
   assert.strictEqual(E.renderBar(manifest, {}, "", 0),
     "\x1b[31ma\x1b[39m │ " + link("https://x", "\x1b[4;36ml\x1b[24;39m") + " \x1b[32mb\x1b[39m");
+});
+check("the bar's own time reaches the placeholder frame (layoutBar gets `now`)", () => {
+  const absent = oneRow([{ id: "a", atoms: [{ value: "no-such-sensor.x", width: 1 }] }]);
+  assert.deepStrictEqual(plainBar(absent, 0), ["◐"]);
+  assert.deepStrictEqual(plainBar(absent, 1000), ["◓"]);
+  assert.deepStrictEqual(plainBar(absent, 2000), ["◑"]);
+});
+check("a sensor gets (payload, args, tick): the payload as given, the tick's now, raw and memo", () => {
+  let got = null;
+  const payload = { marker: 1 };
+  withSensor("test-tick", (...given) => { got = given; return { v: "v" }; }, () =>
+    E.renderBar(oneRow([{ id: "a", args: { "test-tick": { k: 1 } }, atoms: [{ value: "test-tick.v", width: 1 }] }]), payload, "RAW", 1234));
+  assert.strictEqual(got.length, 3);
+  assert.strictEqual(got[0], payload);
+  assert.deepStrictEqual(got[1], { k: 1 });
+  assert.strictEqual(got[2].now, 1234);
+  assert.strictEqual(got[2].raw, "RAW");
+  assert.ok(got[2].memo instanceof Map);
 });
 check("several rows, in rows order", () =>
 
@@ -696,8 +714,11 @@ check("badge, trap and the pipe between the windows", () => withHome(() => {
   assert.ok(E.stripAnsi(E.renderBar(FIXTURE_MANIFEST, FULL, "", 0)).includes(" │ 7d"));
 }));
 check("cost and tokens fit realistic extremes", () => {
-  assert.ok(!E.stripAnsi(faceOf("cost", { cost: { total_cost_usd: 1234.56 } })).includes("…"));
-  assert.ok(faceOf("tokens", { context_window: { total_input_tokens: 1234567890 } }).includes("total+1234567890"));
+  const cost = E.stripAnsi(faceOf("cost", { cost: { total_cost_usd: 1234.56 } }));
+  assert.ok(cost.startsWith("~$1234.56") && !cost.includes("…"), JSON.stringify(cost));
+  const tokens = faceOf("tokens", { context_window: { total_input_tokens: 1234567890 } });
+  assert.ok(E.stripAnsi(tokens).startsWith("Σ 1234567890") && !E.stripAnsi(tokens).includes("…"), JSON.stringify(E.stripAnsi(tokens)));
+  assert.ok(tokens.includes("total+1234567890"));
 });
 
 /* Task 6: a stop's `say` is a word list; "{@ramp.say}" as a whole tooltip
@@ -890,8 +911,11 @@ check("chip tooltips and faces read the right readings", () => {
   assert.ok(faceOf("style", long).includes("claudectl://tip/output-style+learning"));
   assert.ok(faceOf("session", FULL).includes("claudectl://tip/session+" + FULL.session_id + "+click+copies+id/do/"));
 });
-check("a tooltip word made only of non-ASCII drops whole (no trailing +)", () =>
-  assert.strictEqual(E.resolveTooltip(["agent", "{name}"], { s: { name: "审查" } }, ["s"]), "agent"));
+check("a tooltip word made only of non-ASCII drops whole (no trailing +)", () => {
+  assert.strictEqual(E.resolveTooltip(["agent", "{s.name}"], { s: { name: "审查" } }), "agent");     /* the word fills, then sanitizes to nothing */
+  assert.strictEqual(E.resolveTooltip(["agent", "{s.name}", "x"], { s: { name: "审查" } }), "agent+x");
+  assert.strictEqual(E.resolveTooltip(["agent", "{s.name}"], { s: { name: "ab审" } }), "agent+ab", "a word with some ASCII keeps its ASCII");
+});
 check("without statusline-contract.js, even unparseable stdin prints the named fix", () => {
   const lonely = fs.mkdtempSync(path.join(os.tmpdir(), "statusline-alone-"));
   try {
@@ -973,8 +997,9 @@ check("navigation widgets", () => withHome((home, state) => {
   const repo = { workspace: { current_dir: "C:\\x", repo: { owner: "o", name: "n" } } };
   assert.ok(faceOf("repo", repo).includes("🌐 n") && faceOf("issues", repo).includes("https://github.com/o/n/issues"));
   assert.strictEqual(E.stripAnsi(faceOf("issues", MINIMAL)).trim(), "", "no repo: no issues link");
-  assert.ok(faceOf("logs", FULL).includes("[") && faceOf("transcript", FULL).includes("📜"));
-  assert.ok(faceOf("base", FULL).includes("🌳"));
+  assert.strictEqual(E.stripAnsi(faceOf("logs", FULL)).trim(), "[📒]");
+  assert.strictEqual(E.stripAnsi(faceOf("transcript", FULL)).trim(), "[📜]");
+  assert.strictEqual(E.stripAnsi(faceOf("base", FULL)).trim(), "[🌳]");
 }));
 check("workspace edge cases: chip only when names differ, host, branch needs a path", () => {
   const same = sense("workspace", { worktree: { path: "C:\\w", branch: "wt", name: "wt" } });

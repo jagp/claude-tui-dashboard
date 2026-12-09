@@ -44,7 +44,7 @@
       { "sep": "space" },
       { "id": "tokens", "tooltip": ["in", "{tokens.in}", "out", "{tokens.out}", "cache-r", "{tokens.cacheRead}", "cache-w", "{tokens.cacheWrite}", ["cache-hit", "{tokens.cacheHit}"], "total", "{tokens.total}"], "atoms": [
         { "label": "Σ ", "width": 2 },
-        { "value": "tokens.total", "width": 9 } ] },
+        { "value": "tokens.total", "width": 11 } ] },
       { "sep": "space" },
       { "id": "cost", "tooltip": ["cost", "estimate", "{cost.usd}"], "atoms": [
         { "label": "~", "width": 1 },
