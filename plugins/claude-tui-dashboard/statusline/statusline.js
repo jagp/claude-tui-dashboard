@@ -37,10 +37,9 @@
 // Render cost stays well under CC's 300ms debounce; every sensor swallows
 // its own errors — telemetry must never cost the statusline.
 //
-// Rows 3-4 carry the links: branch or folder, worktree, PR and CI checks,
-// repo, issues, cwd, and the emoji controls (📒 logs folder · 📜 transcript ·
-// 🌳 base branch). Every link is an OSC 8 hyperlink (Ctrl/Alt+click). A
-// widget with nothing to show stays blank at its width: nothing reflows.
+// Links: a widget with a tooltip or action is an OSC 8 hyperlink
+// (Ctrl/Alt+click); with dress "link" it also looks like one. A widget with
+// nothing to show stays blank at its width: nothing reflows.
 //
 // Local paths: on Windows they use the custom claudectl:// scheme. VS Code's
 // terminal hijacks file:// links into Quick Open, but it must hand an unknown
