@@ -1035,9 +1035,13 @@ function render(d, rawJson) {
 //   256:N      \e[38;5;Nm … \e[39m  \e[4;38;5;Nm … \e[24;39m
 //
 //   1. wrap each segment in its color (link look when dress is link)
-//   2. a URI wraps all the content once in an OSC 8 envelope (linkWrap);
-//      on a plain widget that envelope is the hover tooltip, unstyled
-//   3. padding last, bare: never colored, never inside the link
+//   2. a URI wraps the widget in an OSC 8 envelope (linkWrap); on a plain
+//      widget that envelope is the hover tooltip, unstyled
+//   3. the envelope and the link style (underline, colour) run from the
+//      first non-blank cell to the last non-blank cell of the widget,
+//      continuous across blank gaps between atoms; blank cells before the
+//      first and after the last (a blank leading atom, trailing blank atoms,
+//      the padding) are bare: no envelope, no underline, no colour
 // No bracket dress: brackets, where wanted, are glyph text inside an atom (D21).
 function sgrPair(color, linked) {
   const c256 = /^256:(\d{1,3})$/.exec(color);
@@ -1058,9 +1062,19 @@ function paint(text, color, linked) {
 function paintWidget(widget) {
   try {
     const linked = widget.dress !== "plain";
-    let body = widget.segments.map(segment => paint(segment.text, segment.color, linked)).join("");
-    if (widget.uri && body) body = linkWrap(widget.uri, body);
-    return body + " ".repeat(widget.padding);
+    const padding = " ".repeat(widget.padding);
+    if (!widget.uri) return widget.segments.map(segment => paint(segment.text, segment.color, linked)).join("") + padding;
+    const text = widget.segments.map(segment => segment.text).join("");
+    const first = text.search(/\S/);
+    if (first < 0) return text + padding;
+    const end = text.trimEnd().length;                                  // one past the last non-blank cell
+    let offset = 0, inner = "";
+    for (const segment of widget.segments) {
+      const from = Math.max(first - offset, 0), to = Math.min(end - offset, segment.text.length);
+      if (to > from) inner += paint(segment.text.slice(from, to), segment.color, linked);
+      offset += segment.text.length;
+    }
+    return text.slice(0, first) + linkWrap(widget.uri, inner) + text.slice(end) + padding;
   } catch {
     return "";
   }

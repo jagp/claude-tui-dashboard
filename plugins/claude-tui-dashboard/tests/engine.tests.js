@@ -293,8 +293,13 @@ check("statusline prints without statusline-contract.js", () => {
 
 /* 11. one widget, with color and link dress (plan Task 3; August 5.5, 5.6)
        renderWidget is the engine's: the contract fits plain text, then
-       statusline.js wraps the fitted text in escape codes. Padding always
-       sits outside both the color and the link. Widgets are atom-shaped:
+       statusline.js wraps the fitted text in escape codes. The link envelope
+       (and, under link dress, the underline and colour) runs from the first
+       non-blank cell to the last non-blank cell of the widget, continuous
+       across blank gaps between atoms; blank cells before the first and after
+       the last (a blank leading atom, the padding) are bare: no envelope, no
+       underline, no colour. A plain widget with a tooltip or action follows the
+       same envelope rule, unstyled. Widgets are atom-shaped:
        `atoms` is a list of { label | value | glyph, color?, width }. */
 const BARE = { version: 2, rows: [] };
 const widget = fields => Object.assign({ id: "w", atoms: [{ label: "x", width: 4 }] }, fields);
@@ -345,6 +350,33 @@ check("tooltip on a plain widget: bare envelope, text not restyled", () =>
 check("tooltip and action: tip/do URI", () =>
   assert.strictEqual(render({ atoms: [atom("label", "hi", 2)], tooltip: ["t"], action: "claudectl://copy/abc" }),
     link("claudectl://tip/t/do/" + encodeURIComponent("claudectl://copy/abc"), "hi")));
+/* the envelope / link-style span (D): first non-blank cell to last non-blank cell, exact strings */
+const BLANK = atom("glyph", { on: "s.x", stops: [{ is: true, glyph: "!" }] }, 3);
+const OFF = { s: { x: false } };
+check("link dress: the underline runs across an interior gap between atoms, and the envelope with it", () => {
+  const two = [atom("label", "ab", 4, "red"), atom("label", "cd", 2, "green")];
+  const printed = render({ atoms: two, action: "https://x", dress: "link" });
+  assert.strictEqual(printed, link("https://x", "\x1b[4;31mab\x1b[24;39m\x1b[4;36m  \x1b[24;39m\x1b[4;32mcd\x1b[24;39m"));
+  assert.strictEqual(E.stripAnsi(printed), "ab  cd");
+  assert.strictEqual(render({ atoms: [atom("label", "ab", 4), atom("label", "cd", 2)], action: "https://x", dress: "link" }),
+    link("https://x", "\x1b[4;36mab  cd\x1b[24;39m"));
+});
+check("link dress: a blank leading atom is bare, the link starts at the first printed cell", () => {
+  const printed = render({ atoms: [BLANK, atom("label", "ok", 2)], action: "https://x", dress: "link" }, OFF);
+  assert.strictEqual(printed, "   " + link("https://x", "\x1b[4;36mok\x1b[24;39m"));
+  assert.strictEqual(E.stripAnsi(printed), "   ok");
+});
+check("link dress: blank atoms after the last printed cell are bare too", () => {
+  const printed = render({ atoms: [atom("label", "ok", 2), BLANK, atom("label", " ", 1)], action: "https://x", dress: "link" }, OFF);
+  assert.strictEqual(printed, link("https://x", "\x1b[4;36mok\x1b[24;39m") + "    ");
+});
+check("plain dress with a tooltip: bare envelope over the printed cells only, blank atoms outside it", () => {
+  const trailing = render({ atoms: [atom("label", "hi", 2), BLANK, atom("glyph", { on: "s.x", stops: [{ is: true, glyph: "!" }] }, 2)], tooltip: ["t"] }, OFF);
+  assert.strictEqual(trailing, link("claudectl://tip/t", "hi") + "     ");
+  assert.strictEqual(E.stripAnsi(trailing), "hi     ");
+  const leading = render({ atoms: [BLANK, atom("label", "hi", 2, "red"), atom("label", "yo", 2)], tooltip: ["t"] }, OFF);
+  assert.strictEqual(leading, "   " + link("claudectl://tip/t", "\x1b[31mhi\x1b[39myo"));
+});
 /* a literal action is the one URI part that reaches the envelope unencoded (composeUri returns it as is when
    there is no tooltip); the contract strips every C0/C1 control character (ESC, BEL, newline, tab, DEL, 0x80-0x9f)
    from the resolved URI on every path, so no consumer can be broken out of its row or its OSC 8 envelope */
