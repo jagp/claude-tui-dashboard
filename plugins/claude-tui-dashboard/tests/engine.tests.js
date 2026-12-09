@@ -192,8 +192,88 @@ check("widgetWidth is the sum of the atom widths", () => {
   assert.strictEqual(E.widgetWidth({}), 0);
 });
 check("the removed pre-atom names are gone from the contract", () =>
-  ["previewLayout", "sortRowWidgets", "layoutRow", "rowWidth", "boundSensors", "DEFAULT_SEPARATORS", "DEFAULT_BUDGET"].forEach(name =>
+  ["previewLayout", "sortRowWidgets", "separatorBefore", "layoutRow", "rowWidth", "boundSensors", "DEFAULT_SEPARATORS", "DEFAULT_BUDGET"].forEach(name =>
     assert.ok(!(name in E) || E[name] === undefined, name)));
+
+/* 9c. fix round 1: nothing visible carries no link; the contract never throws;
+       zero-cell atoms; prototype-named sensors; old-shape test; cleaning */
+const SAMPLE_FOR_FIX = readJson("sensors.sample.json");
+const BLANKS = (action, atoms) => E.resolveWidget({ id: "a", action: "https://x", dress: "link", atoms }, { version: 2 }, { context: { trap: false } }, 0);
+check("every atom blank: no link, however many atoms (the interior padding is not content)", () => {
+  [[{ glyph: "warn", width: 2 }], [{ glyph: "warn", width: 2 }, { glyph: "warn", width: 2 }],
+   [{ label: " ", width: 1 }, { glyph: "warn", width: 2 }, { label: "  ", width: 3 }]].forEach(atoms => {
+    const shown = BLANKS("https://x", atoms);
+    assert.deepStrictEqual([shown.uri, shown.dress], ["", "plain"], JSON.stringify(atoms));
+  });
+  assert.strictEqual(BLANKS("https://x", [{ glyph: "warn", width: 2 }, { label: "k", width: 1 }]).uri, "https://x");
+});
+check("the contract never throws, whatever the manifest, widget or width", () => {
+  const HUGE = { id: "a", atoms: [{ label: "x", width: 2 ** 31 }] };
+  assert.doesNotThrow(() => E.resolveWidget(HUGE, { version: 2 }, {}, 0));
+  const huge = E.resolveWidget(HUGE, { version: 2 }, {}, 0);
+  assert.deepStrictEqual([huge.state, huge.text, huge.uri], ["hidden", "", ""]);
+  assert.doesNotThrow(() => E.resolveWidget({ id: "a", atoms: [{ value: "cost.usd", width: 2 ** 31 }] }, { version: 2 }, { cost: { usd: "$1" } }, 0));
+  assert.doesNotThrow(() => E.resolveWidget(null, { version: 2 }, {}, 0));
+  assert.doesNotThrow(() => E.resolveWidget({ id: "a", atoms: [{ label: "a", width: 1 }] }, null, {}, 0));
+  assert.doesNotThrow(() => E.resolveWidget({ id: "a", atoms: [{ value: "cost.usd", width: 2 }] }, null, null, 0));
+  [null, undefined, 5, "x", [], {}, { rows: 5 }, { rows: null }, { rows: [null, 5, {}, { items: 5 }, { items: [null, 5, "x", { sep: null }, { sep: 5 }] }] },
+   { rows: [{ items: [{ sep: "pipe" }] }], separators: { pipe: null } }, { rows: [{ items: [{ sep: "pipe" }] }], separators: { pipe: 5 } },
+   { rows: [{ items: [{ sep: "pipe" }] }], separators: 5 }, { rows: [{ items: [{ sep: "pipe" }] }], separators: null }].forEach(odd => {
+    assert.doesNotThrow(() => E.layoutBar(odd, () => ({}), 0), JSON.stringify(odd));
+    assert.doesNotThrow(() => E.previewRows(odd, {}, 0), JSON.stringify(odd));
+  });
+  [null, undefined, 5, "x", [], {}, { rows: 5 }, { rows: [] }].forEach(odd => assert.deepStrictEqual(E.layoutBar(odd, () => ({}), 0), [], JSON.stringify(odd)));
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "pipe" }] }], separators: { pipe: null } }, {}, 0), [" │ "], "a null entry falls through to the catalog");
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "pipe" }] }], separators: { pipe: 5 } }, {}, 0), [" │ "]);
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "nope" }] }], separators: { nope: null } }, {}, 0), [" "], "no entry anywhere: one space");
+  assert.deepStrictEqual([E.sensorsOf(null), E.sensorsOf(undefined), E.sensorsOf(5), E.widgetWidth(null), E.widgetWidth(5)], [[], [], [], 0, 0]);
+  assert.strictEqual(E.suggestedWidth({ glyph: { stops: [null] } }, SAMPLE_FOR_FIX), 1);
+  assert.strictEqual(E.suggestedWidth(null, SAMPLE_FOR_FIX), 1);
+  assert.deepStrictEqual(E.fromManifest(null), { manifest: E.defaultManifest() });
+  assert.deepStrictEqual(E.fromManifest([]), { manifest: E.defaultManifest() });
+  assert.deepStrictEqual(E.toManifest({}), E.defaultManifest());
+  assert.deepStrictEqual(E.toManifest(null), E.defaultManifest());
+  assert.doesNotThrow(() => E.validateManifest({ version: 2, rows: [null, { budget: 1, items: [] }] }));
+  assert.doesNotThrow(() => E.fromManifest({ version: 2, rows: [null, 5, { items: 3 }] }));
+});
+check("an atom whose width is not a positive integer prints zero cells (printed = widgetWidth = used)", () => {
+  [undefined, 0, -3, 2.5, "3", null, NaN].forEach(width => {
+    const def = { id: "a", atoms: [{ label: "ab", width: 2 }, { label: "cdef", width }, { value: "cost.usd", width }] };
+    const shown = E.resolveWidget(def, { version: 2 }, { cost: { usd: "$1" } }, 0);
+    assert.strictEqual(shown.text, "ab", String(width));
+    assert.strictEqual(E.widgetWidth(def), 2);
+    assert.strictEqual(E.layoutBar({ rows: [{ budget: 9, items: [def] }] }, () => ({ cost: { usd: "$1" } }), 0)[0].used, 2);
+  });
+  assert.strictEqual(E.widgetWidth({ atoms: [{ label: "a", width: -3 }, { label: "b", width: 4 }] }), 4);
+});
+check("a prototype-named sensor is absent like any unknown one", () =>
+  ["constructor", "toString", "__proto__", "hasOwnProperty"].forEach(name => {
+    const shown = E.resolveWidget({ id: "a", atoms: [{ value: name + ".x", width: 3 }] }, { version: 2 }, {}, 0);
+    assert.deepStrictEqual([shown.state, shown.text], ["placeholder", "◐  "], name);
+  }));
+check("old shape: only a real pre-atom file predates atoms; leftover empty widgets do not", () => {
+  const reason = doc => E.validateManifest(doc).reason;
+  const PREDATES = "this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp";
+  assert.deepStrictEqual(E.validateManifest({ version: 2, widgets: [], rows: [] }), { ok: true });
+  assert.deepStrictEqual(E.validateManifest({ version: 2, widgets: [], rows: [{ budget: 150, items: [] }] }), { ok: true });
+  assert.strictEqual(reason({ version: 2, widgets: [{ id: "a" }], rows: [] }), PREDATES);
+  assert.strictEqual(reason({ version: 2, widgets: [], rows: [{ row: 1, separator: "space", budget: 78 }] }), PREDATES);
+  assert.strictEqual(reason({ version: 2, widgets: [{ id: "a" }] }), PREDATES);
+  assert.strictEqual(reason({ version: 2, widgets: [] }), "rows must be an array");
+  const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "statusline", "dashboard.default.json"), "utf8"));
+  if (Array.isArray(shipped.widgets)) assert.strictEqual(reason(shipped), PREDATES);   /* until Task 4 rewrites it */
+});
+check("placeholder frames and separator text are cleaned; a non-string frame is blank", () => {
+  const def = { id: "a", atoms: [{ value: "cost.usd", width: 4 }] };
+  const frame = (frames, now) => E.resolveWidget(def, { version: 2, placeholder: { frames } }, {}, now).text;
+  assert.strictEqual(frame(["\u001b[31mX\nY"], 0), "X" + "Y" + "  ");
+  assert.strictEqual(frame([null], 0), "    ");
+  assert.strictEqual(frame([5], 0), "    ");
+  assert.strictEqual(frame(["a", "b"], 1000), "b   ");
+  [NaN, -1000, Infinity, "x", null, undefined].forEach(now => assert.strictEqual(frame(["a", "b"], now), "a   ", String(now)));
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "n" }] }], separators: { n: { text: "\n", width: 1 } } }, {}, 0), [""]);
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "n" }, { sep: "e" }] }], separators: { n: { text: "\n", width: 1 }, e: { text: "\u001b[31m|", width: 2 } } }, {}, 0), ["|"]);
+});
 
 /* 10. never throw: deployed without statusline-contract.js beside it, the
        statusline exits 0 and prints one line naming the missing file and
