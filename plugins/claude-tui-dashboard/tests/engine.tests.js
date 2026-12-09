@@ -59,33 +59,72 @@ cw.vectors.forEach(([text]) => {
       assert.strictEqual(E.cellWidth(E.fitText(E.stripAnsi(text), width)), width));
 });
 
-/* 5. layout vectors: rows of static widgets, three ways
-      - previewRows on the whole manifest
-      - rowWidth from declared widths alone, which must equal the printed width
-      - layoutRow fed pre-fitted labels */
+/* 5. layout vectors: whole rows of static widgets, from the manifest alone
+      - previewRows must equal expectRows
+      - the row's declared `used` (layoutBar) must equal the printed width */
+const widgetOf = (c, index) => E.layoutBar(c.manifest, () => c.readings || {}, c.now || 0)[0].items[index || 0].widget;
 readJson("layout.vectors.json").cases.forEach(c => {
   check("layout " + c.name, () => assert.deepStrictEqual(E.previewRows(c.manifest, {}, 0), c.expectRows));
   check("layout widths " + c.name, () => {
-    const widths = c.manifest.rows.map(r => E.rowWidth(r, c.manifest.widgets.filter(w => w.row === r.row), c.manifest.separators));
-    assert.deepStrictEqual(widths, c.expectWidths);
+    const used = E.layoutBar(c.manifest, () => ({}), 0).filter(row => row.items.length > 0).map(row => row.used);
+    assert.deepStrictEqual(used, c.expectWidths);
     assert.deepStrictEqual(c.expectRows.map(E.cellWidth), c.expectWidths);
   });
-  check("layoutRow " + c.name, () => {
-    const rows = c.manifest.rows.map(r => {
-      const items = c.manifest.widgets
-        .map((def, i) => ({ def, i }))
-        .filter(x => x.def.row === r.row)
-        .sort((a, b) => a.def.slot - b.def.slot || a.i - b.i)
-        .map(x => ({ def: x.def, text: E.fitText(x.def.label, x.def.width) }));
-      return E.layoutRow(r, items, c.manifest.separators);
-    });
-    assert.deepStrictEqual(rows, c.expectRows);
-  });
+  check("layout manifest is valid " + c.name, () => assert.deepStrictEqual(E.validateManifest(c.manifest), { ok: true }));
+});
+check("layoutBar: one entry per row, in order, with budget, used and items", () => {
+  const bar = E.layoutBar({ version: 2, rows: [{ budget: 9, items: [{ id: "a", atoms: [{ label: "a", width: 2 }] }, { sep: "pipe" }] }, { budget: 5, items: [] }] }, () => ({}), 0);
+  assert.deepStrictEqual(bar.map(row => [row.budget, row.used, row.items.length]), [[9, 5, 2], [5, 0, 0]]);
+  assert.deepStrictEqual(bar[0].items.map(item => item.kind), ["widget", "sep"]);
+  assert.deepStrictEqual([bar[0].items[1].type, bar[0].items[1].text], ["pipe", " │ "]);
+  assert.strictEqual(bar[0].items[0].def.id, "a");
+});
+check("layoutBar asks for each widget's readings; a throw there leaves it absent", () => {
+  const asked = [];
+  const bar = E.layoutBar({ version: 2, rows: [{ budget: 9, items: [{ id: "a", atoms: [{ value: "cost.usd", width: 2 }] }, { id: "b", atoms: [{ value: "cost.usd", width: 2 }] }] }] },
+    def => { asked.push(def.id); if (def.id === "b") throw new Error("boom"); return { cost: { usd: "$1" } }; }, 0);
+  assert.deepStrictEqual(asked, ["a", "b"]);
+  assert.deepStrictEqual(bar[0].items.map(item => item.widget.text), ["$1", "◐ "]);
 });
 
-/* 6. render vectors: widgets with sensor readings, placeholders, hiding */
-readJson("render.vectors.json").cases.forEach(c =>
-  check("render " + c.name, () => assert.deepStrictEqual(E.previewRows(c.manifest, c.readings, c.now), c.expectRows)));
+/* 6. render vectors: widgets with sensor readings, placeholders, hiding,
+      glyph sets, colors, links */
+readJson("render.vectors.json").cases.forEach(c => {
+  check("render " + c.name, () => assert.deepStrictEqual(E.previewRows(c.manifest, c.readings, c.now), c.expectRows));
+  check("render manifest is valid " + c.name, () => assert.deepStrictEqual(E.validateManifest(c.manifest), { ok: true }));
+  check("render exact width " + c.name, () => {
+    const shown = widgetOf(c);
+    assert.strictEqual(E.cellWidth(shown.text), E.widgetWidth(c.manifest.rows[0].items[0]));
+    assert.strictEqual(E.stripAnsi(shown.segments.map(segment => segment.text).join("") + " ".repeat(shown.padding)), shown.text);
+  });
+  if (c.expectSegments) check("render segments " + c.name, () =>
+    assert.deepStrictEqual(widgetOf(c).segments.map(segment => [segment.text, segment.color]), c.expectSegments));
+  if (c.expectTooltip !== undefined) check("render tooltip " + c.name, () => assert.strictEqual(widgetOf(c).tooltip, c.expectTooltip));
+  if (c.expectAction !== undefined) check("render action " + c.name, () => assert.strictEqual(widgetOf(c).action, c.expectAction));
+  if (c.expectDress !== undefined) check("render dress " + c.name, () => assert.strictEqual(widgetOf(c).dress, c.expectDress));
+  if (c.expectSensors) check("sensorsOf and widgetWidth " + c.name, () => {
+    assert.deepStrictEqual(E.sensorsOf(c.manifest.rows[0].items[0]), c.expectSensors);
+    assert.strictEqual(E.widgetWidth(c.manifest.rows[0].items[0]), c.expectWidth);
+  });
+});
+check("a widget with a tooltip but no atom reading a sensor is not absent (lean §5)", () =>
+  assert.strictEqual(E.previewRows({ version: 2, rows: [{ budget: 9, items: [{ id: "a", tooltip: ["{git.ahead}"], atoms: [{ label: "hi", width: 2 }] }] }] }, {}, 0)[0], "hi"));
+check("a widget with nothing visible carries no link", () => {
+  const blank = { id: "a", action: "https://x", dress: "link", atoms: [{ glyph: "warn", width: 2 }] };
+  const shown = E.resolveWidget(blank, { version: 2 }, { context: { trap: false } }, 0);
+  assert.deepStrictEqual([shown.text, shown.uri, shown.action], ["  ", "", "https://x"]);
+});
+check("resolveWidget never throws on a throwing reading: the widget is absent", () => {
+  const boom = { cost: { get usd() { throw new Error("boom"); } } };
+  const shown = E.resolveWidget({ id: "a", atoms: [{ value: "cost.usd", width: 3 }] }, { version: 2 }, boom, 0);
+  assert.deepStrictEqual([shown.state, shown.text], ["placeholder", "◐  "]);
+});
+check("resolveWidget states: ok, placeholder, hidden", () => {
+  const def = { id: "a", atoms: [{ value: "cost.usd", width: 3 }] };
+  assert.strictEqual(E.resolveWidget(def, { version: 2 }, { cost: { usd: "$1" } }, 0).state, "ok");
+  assert.strictEqual(E.resolveWidget(def, { version: 2 }, {}, 0).state, "placeholder");
+  assert.strictEqual(E.resolveWidget(def, { version: 2, hideAbsent: true }, {}, 0).state, "hidden");
+});
 
 /* 7. manifest validation: valid, or rejected with this exact reason */
 readJson("manifest.vectors.json").cases.forEach(c =>
@@ -96,39 +135,65 @@ readJson("manifest.vectors.json").cases.forEach(c =>
   }));
 
 /* 8. model round trip: the editor's model <-> the file, unknown fields kept */
-check("defaultManifest is valid", () => assert.deepStrictEqual(E.validateManifest(E.defaultManifest()), { ok: true }));
+check("defaultManifest is valid, two empty rows of 150", () => {
+  const made = E.defaultManifest();
+  assert.deepStrictEqual(E.validateManifest(made), { ok: true });
+  assert.deepStrictEqual([made.separator, made.rows.map(row => [row.budget, row.items.length])], ["space", [[150, 0], [150, 0]]]);
+  assert.deepStrictEqual(made.separators, E.CATALOG.separators);
+});
 check("round trip keeps unknown fields at every level", () => {
   const doc = E.defaultManifest();
   doc.futureTop = { a: 1 };
   doc.rows[0].futureRow = "x";
-  doc.widgets.push({ id: "w1", row: 1, slot: 1, width: 3, glyph: "🔥", futureWidget: [1, 2], meta: { k: "v" } });
+  doc.rows[0].items.push({ id: "w1", atoms: [{ glyph: "medal", width: 2, futureAtom: 1 }], futureWidget: [1, 2], meta: { k: "v" } });
   assert.deepStrictEqual(E.toManifest(E.fromManifest(clone(doc))), doc);
 });
 check("toManifest output is valid", () => {
   const state = E.fromManifest(E.defaultManifest());
   assert.deepStrictEqual(E.validateManifest(E.toManifest(state)), { ok: true });
 });
-check("fromManifest fills missing separators and placeholder", () => {
-  const state = E.fromManifest({ version: 2, rows: [{ row: 1, separator: "space", budget: 78 }], widgets: [] });
+check("fromManifest fills missing separators, placeholder, default separator and row budgets", () => {
+  const state = E.fromManifest({ version: 2, rows: [{ items: [] }, {}] });
   const out = E.toManifest(state);
   assert.deepStrictEqual(out.separators, E.defaultManifest().separators);
   assert.deepStrictEqual(out.placeholder, E.defaultManifest().placeholder);
+  assert.strictEqual(out.separator, "space");
+  assert.deepStrictEqual(out.rows, [{ budget: 150, items: [] }, { budget: 150, items: [] }]);
+  assert.deepStrictEqual(E.validateManifest(out), { ok: true });
 });
 
-/* 9. tooltip sanitising + URI rule (August 5.3, 5.6) */
+/* 9. tooltip sanitising + URI rule (August 5.3, 5.6); names are full */
 check("tooltip words join with +, % becomes %25", () =>
-  assert.strictEqual(E.resolveTooltip(["burn", "{burn.rateText}%/h"], { burn: { rateText: "4.2" } }, ["burn"]), "burn+4.2%25/h"));
+  assert.strictEqual(E.resolveTooltip(["burn", "{burn.rateText}%/h"], { burn: { rateText: "4.2" } }), "burn+4.2%25/h"));
 check("tooltip drops words with an empty placeholder, and whole groups", () =>
-  assert.strictEqual(E.resolveTooltip(["git", ["ahead", "{git.ahead}"], ["behind", "{git.behind}"]], { git: { ahead: 2, behind: null } }, ["git"]), "git+ahead+2"));
+  assert.strictEqual(E.resolveTooltip(["git", ["ahead", "{git.ahead}"], ["behind", "{git.behind}"]], { git: { ahead: 2, behind: null } }), "git+ahead+2"));
 check("tooltip whitespace -> +, non-ASCII dropped, 1000 clip", () => {
-  assert.strictEqual(E.resolveTooltip(["a b", "é!"], {}, []), "a+b+!");
-  assert.strictEqual(E.resolveTooltip(["x".repeat(1200)], {}, []).length, 1000);
+  assert.strictEqual(E.resolveTooltip(["a b", "é!"], {}), "a+b+!");
+  assert.strictEqual(E.resolveTooltip(["x".repeat(1200)], {}).length, 1000);
 });
 check("composeUri rule", () => {
   assert.strictEqual(E.composeUri("hi", ""), "claudectl://tip/hi");
   assert.strictEqual(E.composeUri("", "https://x"), "https://x");
   assert.strictEqual(E.composeUri("hi", "claudectl://open/C:/x"), "claudectl://tip/hi/do/" + encodeURIComponent("claudectl://open/C:/x"));
 });
+
+/* 9b. sensorsOf, widgetWidth: what a widget needs and how wide it is */
+check("sensorsOf: atoms, glyph and color sets, tooltip and action, unique, first seen first", () => {
+  const def = { id: "a", tooltip: ["{pr.number}", "{@tank.say}"], action: "{workspace.pathUrl}", atoms: [
+    { label: "x", width: 1 }, { value: "cost.usd", width: 5 }, { glyph: "burn-heat", width: 1 },
+    { value: "session.name", color: "256:{session.hue}", width: 3 }, { value: "tokens.total", color: "fuel", width: 3 },
+    { glyph: { on: "git.ahead", stops: [{ glyph: "x" }] }, width: 1 }] };
+  assert.deepStrictEqual(E.sensorsOf(def), ["cost", "burn", "session", "tokens", "windows", "git", "pr", "workspace"]);
+  assert.deepStrictEqual(E.sensorsOf({ id: "b", atoms: [{ label: "x", width: 1 }] }), []);
+  assert.deepStrictEqual(E.sensorsOf({ id: "c" }), []);
+});
+check("widgetWidth is the sum of the atom widths", () => {
+  assert.strictEqual(E.widgetWidth({ atoms: [{ label: "a", width: 2 }, { value: "cost.usd", width: 7 }] }), 9);
+  assert.strictEqual(E.widgetWidth({}), 0);
+});
+check("the removed pre-atom names are gone from the contract", () =>
+  ["previewLayout", "sortRowWidgets", "layoutRow", "rowWidth", "boundSensors", "DEFAULT_SEPARATORS", "DEFAULT_BUDGET"].forEach(name =>
+    assert.ok(!(name in E) || E[name] === undefined, name)));
 
 /* 10. never throw: deployed without statusline-contract.js beside it, the
        statusline exits 0 and prints one line naming the missing file and

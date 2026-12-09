@@ -1,123 +1,94 @@
 {
   "$comment": [
-    "PURPOSE: Tests where widgets land on a row: padding, cutting, separators, slot order.",
-    "Used by: webapp tests and engine tests. Both must produce exactly expectRows.",
-    "Static widgets only (a label, no sensors). expectWidths[i] is the cell width of expectRows[i].",
-    "Defaults are left out of each case: separators (space, pipe), the placeholder, hideAbsent false, budget 78.",
-    "Spec: lean spec 4."
+      "PURPOSE: Tests whole rows: where separators land, padding, cutting, rows that print no line.",
+      "Used by: engine tests (and, from the atoms plan's Task 5, webapp tests). Both must produce exactly expectRows; expectWidths[i] is the cell width of expectRows[i] and the row's declared `used` figure.",
+      "Static widgets only (label atoms, no sensors); readings are {}. Rows with no items are left out of expectRows.",
+      "Spec: lean spec 4, D16, D17."
   ],
   "cases": [
     {
-      "name": "pad-and-sep",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 4, "label": "ab"},
-          {"id": "b", "row": 1, "slot": 2, "width": 2, "label": "c"}
-        ]
-      },
-      "expectRows": ["ab   c "],
-      "expectWidths": [7]
+      "name": "sep-between",
+      "note": "a separator prints where it is placed",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":2}]},{"sep":"space"},{"id":"b","atoms":[{"label":"b","width":1}]}]},{"budget":150,"items":[{"id":"c","atoms":[{"label":"a","width":2}]},{"sep":"pipe"},{"id":"d","atoms":[{"label":"b","width":1}]}]}]},
+      "expectRows": ["a  b","a  │ b"],
+      "expectWidths": [4,6]
     },
     {
-      "name": "sep-override",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 1, "label": "a"},
-          {"id": "b", "row": 1, "slot": 2, "width": 1, "label": "b", "sep": "pipe"}
-        ]
-      },
-      "expectRows": ["a │ b"],
+      "name": "no-sep-abut",
+      "note": "no separator item: the widgets abut; the engine inserts none",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]},{"id":"b","atoms":[{"label":"b","width":1}]}]}]},
+      "expectRows": ["ab"],
+      "expectWidths": [2]
+    },
+    {
+      "name": "sep-at-edges",
+      "note": "separators at the edges print",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"sep":"space"},{"id":"a","atoms":[{"label":"a","width":1}]},{"sep":"pipe"}]}]},
+      "expectRows": [" a │ "],
       "expectWidths": [5]
     },
     {
-      "name": "overflow",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 4, "label": "abcdef"}]
-      },
-      "expectRows": ["abc…"],
+      "name": "sep-strung",
+      "note": "two space items are two spaces",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]},{"sep":"space"},{"sep":"space"},{"id":"b","atoms":[{"label":"b","width":1}]}]}]},
+      "expectRows": ["a  b"],
       "expectWidths": [4]
     },
     {
-      "name": "wide-cut",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 4, "label": "中文字"}]
-      },
-      "expectRows": ["中… "],
-      "expectWidths": [4]
+      "name": "empty-row-no-line",
+      "note": "a row with no items prints no line",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[]},{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]}]},{"budget":150,"items":[]}]},
+      "expectRows": ["a"],
+      "expectWidths": [1]
     },
     {
-      "name": "first-sep-ignored",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 1, "label": "a", "sep": "pipe"},
-          {"id": "b", "row": 1, "slot": 2, "width": 1, "label": "b"}
-        ]
-      },
+      "name": "unknown-sep-type",
+      "note": "an unknown type prints one space",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]},{"sep":"nope"},{"id":"b","atoms":[{"label":"b","width":1}]}]}]},
       "expectRows": ["a b"],
       "expectWidths": [3]
     },
     {
-      "name": "two-rows",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}, {"row": 2, "separator": "space"}],
-        "widgets": [
-          {"id": "x", "row": 1, "slot": 1, "width": 1, "label": "x"},
-          {"id": "y", "row": 2, "slot": 1, "width": 2, "label": "y"}
-        ]
-      },
-      "expectRows": ["x", "y "],
-      "expectWidths": [1, 2]
-    },
-    {
-      "name": "slot-order",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "b", "row": 1, "slot": 2, "width": 1, "label": "b"},
-          {"id": "a", "row": 1, "slot": 1, "width": 1, "label": "a"}
-        ]
-      },
+      "name": "sep-type-like-object-method",
+      "note": "a name like an Object method falls back, never prints undefined",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]},{"sep":"constructor"},{"id":"b","atoms":[{"label":"b","width":1}]}]}]},
       "expectRows": ["a b"],
       "expectWidths": [3]
     },
     {
-      "name": "slot-tie",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 1, "label": "a"},
-          {"id": "b", "row": 1, "slot": 1, "width": 1, "label": "b"}
-        ]
-      },
-      "expectRows": ["a b"],
+      "name": "custom-separator",
+      "note": "the manifest's own types",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]},{"sep":"dot"},{"id":"b","atoms":[{"label":"b","width":1}]}]}],"separators":{"dot":{"text":" · ","width":3}}},
+      "expectRows": ["a · b"],
+      "expectWidths": [5]
+    },
+    {
+      "name": "pad-and-cut",
+      "note": "each widget exactly its width: cut to width - 1 plus an ellipsis, or padded",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"abcdef","width":4}]},{"id":"b","atoms":[{"label":"c","width":2}]}]}]},
+      "expectRows": ["abc…c "],
+      "expectWidths": [6]
+    },
+    {
+      "name": "atoms-abut",
+      "note": "padding is per atom",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"ab","width":3},{"label":"cd","width":2}]}]}]},
+      "expectRows": ["ab cd"],
+      "expectWidths": [5]
+    },
+    {
+      "name": "wide-label",
+      "note": "a 2-cell glyph in 3 cells",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"🔥","width":3}]}]}]},
+      "expectRows": ["🔥 "],
       "expectWidths": [3]
     },
     {
-      "name": "row-default-pipe",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "pipe"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 1, "label": "a"},
-          {"id": "b", "row": 1, "slot": 2, "width": 1, "label": "b", "sep": "space"},
-          {"id": "c", "row": 1, "slot": 3, "width": 1, "label": "c"}
-        ]
-      },
-      "expectRows": ["a b │ c"],
-      "expectWidths": [7]
+      "name": "row-order",
+      "note": "rows print in array order, items in array order",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"b","atoms":[{"label":"b","width":1}]}]},{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]}]}]},
+      "expectRows": ["b","a"],
+      "expectWidths": [1,1]
     }
   ]
 }

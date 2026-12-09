@@ -1,358 +1,286 @@
 {
   "$comment": [
-    "PURPOSE: Tests what a widget prints once its sensor readings are filled in.",
-    "Used by: webapp tests and engine tests. Both must produce exactly expectRows (plain text, no color).",
-    "readings: sensor id -> readings object; a missing or null entry means the sensor has no data. now: time in ms.",
-    "Defaults are left out of each case: separators (space, pipe), the placeholder, hideAbsent false, budget 78.",
-    "Spec: lean spec 5 (templates from the August draft 5.3)."
+      "PURPOSE: Tests what one widget prints once its sensor readings are filled in (atoms, lean spec 3 and 5).",
+      "Used by: engine tests (and, from the atoms plan's Task 5, webapp tests). previewRows(manifest, readings, now) must equal expectRows (plain text, no color).",
+      "readings: sensor id -> readings object; a missing or null entry means the sensor has no data. now: time in ms.",
+      "Defaults are left out of each case: separators (space, pipe), the placeholder, hideAbsent false.",
+      "Optional checks on the single widget: expectSegments [[text, color]] (content segments before the last atom's padding), expectTooltip, expectAction, expectDress, expectSensors + expectWidth (sensorsOf and widgetWidth)."
   ],
   "cases": [
     {
-      "name": "alias-reading",
-      "note": "sensor:git is shorthand for sensors {git:git}",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 4, "label": "↑{git.ahead}", "sensor": "git"}]
-      },
-      "readings": {"git": {"ahead": 2}},
-      "now": 0,
-      "expectRows": ["↑2  "]
-    },
-    {
-      "name": "bare-reading-single-sensor",
-      "note": "with exactly one bound sensor, a bare {reading} reads it (August 9 examples)",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 4, "label": "↑{ahead}", "sensor": "git"}]
-      },
-      "readings": {"git": {"ahead": 2}},
-      "now": 0,
-      "expectRows": ["↑2  "]
-    },
-    {
-      "name": "parts-drop",
-      "note": "a part whose placeholder is empty drops whole",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {
-            "id": "a",
-            "row": 1,
-            "slot": 1,
-            "width": 8,
-            "label": [{"text": "⑂ {ws.branchShort}"}, {"text": "↑{git.ahead}"}],
-            "sensors": {"ws": "workspace", "git": "git"}
-          }
-        ]
-      },
-      "readings": {"workspace": {"branchShort": "dev"}, "git": {"ahead": null}},
-      "now": 0,
-      "expectRows": ["⑂ dev   "]
-    },
-    {
-      "name": "parts-join",
-      "note": "join goes between surviving parts only",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {
-            "id": "a",
-            "row": 1,
-            "slot": 1,
-            "width": 6,
-            "label": {
-              "join": " ",
-              "parts": [{"text": "↑{git.ahead}"}, {"text": "↓{git.behind}"}, {"text": "●{git.staged}"}]
-            },
-            "sensor": "git"
-          }
-        ]
-      },
-      "readings": {"git": {"ahead": 2, "behind": null, "staged": 3}},
-      "now": 0,
-      "expectRows": ["↑2 ●3 "]
-    },
-    {
-      "name": "string-label-is-one-unit",
-      "note": "a plain string label is one unit: one empty placeholder blanks it",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {
-            "id": "a",
-            "row": 1,
-            "slot": 1,
-            "width": 8,
-            "label": "⑂ {ws.branchShort}{git.ahead}",
-            "sensors": {"ws": "workspace", "git": "git"}
-          }
-        ]
-      },
-      "readings": {"workspace": {"branchShort": "dev"}, "git": {"ahead": null}},
-      "now": 0,
-      "expectRows": ["        "]
-    },
-    {
-      "name": "zero-prints",
-      "note": "0 is a value, only null/empty drop",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 3, "label": "+{churn.added}", "sensor": "churn"}]
-      },
-      "readings": {"churn": {"added": 0}},
-      "now": 0,
-      "expectRows": ["+0 "]
-    },
-    {
-      "name": "placeholder-frame-0",
-      "note": "absent sensor shows the placeholder",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 3, "label": "{ci.pass}", "sensor": "ci"}]
-      },
+      "name": "label-only",
+      "note": "a label prints its text, padded to its width; a widget that reads no sensor is never absent",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"ab","width":4}]}]}]},
       "readings": {},
       "now": 0,
-      "expectRows": ["◐  "]
+      "expectRows": ["ab  "]
     },
     {
-      "name": "placeholder-frame-1",
-      "note": "frame = floor(now/1000) mod 4",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 3, "label": "{ci.pass}", "sensor": "ci"}]
-      },
-      "readings": {},
-      "now": 1500,
-      "expectRows": ["◓  "]
-    },
-    {
-      "name": "placeholder-frame-wraps",
-      "note": null,
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 3, "label": "{ci.pass}", "sensor": "ci"}]
-      },
-      "readings": {},
-      "now": 4000,
-      "expectRows": ["◐  "]
-    },
-    {
-      "name": "unknown-sensor",
-      "note": "unknown sensor = absent; the rest of the row is intact",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 2, "label": "{nope.x}", "sensor": "nope"},
-          {"id": "b", "row": 1, "slot": 2, "width": 1, "label": "b"}
-        ]
-      },
-      "readings": {},
+      "name": "value-with-ornament",
+      "note": "the catalog's ornament counts toward the width",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"context.percent","width":4}]}]}]},
+      "readings": {"context":{"percent":42}},
       "now": 0,
-      "expectRows": ["◐  b"]
+      "expectRows": ["42% "]
     },
     {
-      "name": "hidden-manifest",
-      "note": "hidden = width blank cells; separators on both sides still print",
-      "manifest": {
-        "version": 2,
-        "hideAbsent": true,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 1, "label": "a"},
-          {"id": "h", "row": 1, "slot": 2, "width": 3, "label": "{ci.pass}", "sensor": "ci"},
-          {"id": "b", "row": 1, "slot": 3, "width": 1, "label": "b"}
-        ]
-      },
-      "readings": {},
+      "name": "value-cut",
+      "note": "too long: width - 1 cells and an ellipsis",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"cost.usd","width":4}]}]}]},
+      "readings": {"cost":{"usd":"$3.42"}},
       "now": 0,
-      "expectRows": ["a     b"]
+      "expectRows": ["$3.…"]
     },
     {
-      "name": "hidden-widget",
-      "note": null,
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {
-            "id": "h",
-            "row": 1,
-            "slot": 1,
-            "width": 3,
-            "label": "{ci.pass}",
-            "sensor": "ci",
-            "hideAbsent": true
-          }
-        ]
-      },
+      "name": "ornament-cut-by-width",
+      "note": "100% in 3 cells: the ornament is what gets cut",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"context.percent","width":3}]}]}]},
+      "readings": {"context":{"percent":100}},
+      "now": 0,
+      "expectRows": ["10…"]
+    },
+    {
+      "name": "empty-reading-blank",
+      "note": "an empty reading blanks its own atom; the label still prints",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"behind","width":6},{"value":"git.behind","width":4}]}]}]},
+      "readings": {"git":{"ahead":2,"behind":null}},
+      "now": 0,
+      "expectRows": ["behind    "]
+    },
+    {
+      "name": "ornament-blank-when-empty",
+      "note": "the ornament goes with the empty reading",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"c","width":1},{"value":"context.percent","width":4}]}]}]},
+      "readings": {"context":{"percent":null,"used":1}},
+      "now": 0,
+      "expectRows": ["c    "]
+    },
+    {
+      "name": "partly-absent-blanks-one-atom",
+      "note": "tokens has no readings, cost does: only the tokens atom blanks, no placeholder",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"cost.usd","width":6},{"value":"tokens.total","width":6}]}]}]},
+      "readings": {"cost":{"usd":"$1.00"}},
+      "now": 0,
+      "expectRows": ["$1.00       "]
+    },
+    {
+      "name": "absent-placeholder",
+      "note": "every sensor absent: the frame across the whole widget width",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"x ","width":2},{"value":"cost.usd","width":5}]}]}]},
       "readings": {},
       "now": 0,
-      "expectRows": ["   "]
+      "expectRows": ["◐      "]
     },
     {
-      "name": "widget-cannot-unhide",
-      "note": "manifest true OR widget true",
-      "manifest": {
-        "version": 2,
-        "hideAbsent": true,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "h", "row": 1, "slot": 1, "width": 3, "label": "{ci.pass}", "sensor": "ci"}]
-      },
+      "name": "absent-placeholder-next-frame",
+      "note": "one second later, the next frame",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"x ","width":2},{"value":"cost.usd","width":5}]}]}]},
+      "readings": {},
+      "now": 1000,
+      "expectRows": ["◓      "]
+    },
+    {
+      "name": "absent-hidden",
+      "note": "hideAbsent on the manifest: blank, full width",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"x ","width":2},{"value":"cost.usd","width":5}]}]}],"hideAbsent":true},
       "readings": {},
       "now": 0,
-      "expectRows": ["   "]
+      "expectRows": ["       "]
     },
     {
-      "name": "all-fragments-drop",
-      "note": "present sensor, every unit dropped: blank, not placeholder",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 3, "label": "↑{git.ahead}", "sensor": "git"}]
-      },
-      "readings": {"git": {"ahead": null}},
-      "now": 0,
-      "expectRows": ["   "]
-    },
-    {
-      "name": "partial-absence",
-      "note": "only some sensors absent: their parts drop",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {
-            "id": "a",
-            "row": 1,
-            "slot": 1,
-            "width": 6,
-            "label": [{"text": "{ws.basename}"}, {"text": " ↑{git.ahead}"}],
-            "sensors": {"ws": "workspace", "git": "git"}
-          }
-        ]
-      },
-      "readings": {"workspace": {"basename": "repo"}},
-      "now": 0,
-      "expectRows": ["repo  "]
-    },
-    {
-      "name": "glyph-default-label",
-      "note": "label defaults to {glyph}",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 3, "glyph": "🔥"}]
-      },
+      "name": "absent-hidden-by-widget",
+      "note": "hideAbsent on the widget alone hides it too",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"x ","width":2},{"value":"cost.usd","width":5}],"hideAbsent":true}]}]},
       "readings": {},
       "now": 0,
-      "expectRows": ["🔥 "]
+      "expectRows": ["       "]
     },
     {
-      "name": "unknown-sep-uses-row-default",
-      "note": null,
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 1, "label": "a"},
-          {"id": "b", "row": 1, "slot": 2, "width": 1, "label": "b", "sep": "nope"}
-        ]
-      },
+      "name": "glyph-catalog-set",
+      "note": "a catalog set id",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"glyph":"medal","width":2}]}]}]},
+      "readings": {"identity":{"model":{"tier":"opus"}}},
+      "now": 0,
+      "expectRows": ["🥇"]
+    },
+    {
+      "name": "glyph-catalog-catch-all",
+      "note": "the catch-all stop (a VS16 glyph is 2 cells)",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"glyph":"medal","width":2}]}]}]},
+      "readings": {"identity":{"model":{"tier":"mystery"}}},
+      "now": 0,
+      "expectRows": ["🎖️"]
+    },
+    {
+      "name": "glyph-inline-set",
+      "note": "an inline set: a mark that shows with its reading",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"glyph":{"on":"git.ahead","stops":[{"present":true,"glyph":"↑"},{"glyph":""}]},"width":3},{"value":"git.ahead","width":2}]}]}]},
+      "readings": {"git":{"ahead":2}},
+      "now": 0,
+      "expectRows": ["↑  2 "]
+    },
+    {
+      "name": "glyph-inline-set-vanishes",
+      "note": "...and vanishes with it: both atoms blank",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"glyph":{"on":"git.ahead","stops":[{"present":true,"glyph":"↑"},{"glyph":""}]},"width":3},{"value":"git.ahead","width":2}]}]}]},
+      "readings": {"git":{"ahead":null}},
+      "now": 0,
+      "expectRows": ["     "]
+    },
+    {
+      "name": "glyph-no-match-blank",
+      "note": "no stop matches: blank at its width",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"a","width":1},{"glyph":"warn","width":2},{"label":"b","width":1}]}]}]},
+      "readings": {"context":{"trap":false}},
+      "now": 0,
+      "expectRows": ["a  b"]
+    },
+    {
+      "name": "unknown-glyph-set",
+      "note": "an unknown set id prints blank at its width and nothing throws",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"a","width":1},{"glyph":"no-such-set","width":2},{"label":"b","width":1}]}]}]},
       "readings": {},
       "now": 0,
-      "expectRows": ["a b"]
+      "expectRows": ["a  b"]
     },
     {
-      "name": "static-never-absent",
-      "note": "no sensors = static, never the placeholder",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 2, "label": "hi"}]
-      },
+      "name": "unknown-reading",
+      "note": "a reading the sensor does not have: blank at its width",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"a","width":1},{"value":"cost.nope","width":3},{"label":"b","width":1}]}]}]},
+      "readings": {"cost":{"usd":"$1.00"}},
+      "now": 0,
+      "expectRows": ["a   b"]
+    },
+    {
+      "name": "unknown-reading-prototype-name",
+      "note": "a name like an Object method reads nothing",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"a","width":1},{"value":"cost.toString","width":3},{"label":"b","width":1}]}]}]},
+      "readings": {"cost":{"usd":"$1.00"}},
+      "now": 0,
+      "expectRows": ["a   b"]
+    },
+    {
+      "name": "brackets-are-labels",
+      "note": "D21: brackets are ordinary atoms; exactly their widths, nothing added",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"[","width":1},{"glyph":"medal","width":2},{"label":"]","width":1}]}]}]},
+      "readings": {"identity":{"model":{"tier":"opus"}}},
+      "now": 0,
+      "expectRows": ["[🥇]"]
+    },
+    {
+      "name": "color-from-set",
+      "note": "a color that is a catalog set: the matched stop's color",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"context.percent","width":4,"color":"context-heat"}]}]}]},
+      "readings": {"context":{"percent":42,"usable":95}},
+      "now": 0,
+      "expectRows": ["42% "],
+      "expectSegments": [["42%","red"]]
+    },
+    {
+      "name": "color-from-set-catch-all",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"context.percent","width":4,"color":"context-heat"}]}]}]},
+      "readings": {"context":{"percent":42,"usable":10}},
+      "now": 0,
+      "expectRows": ["42% "],
+      "expectSegments": [["42%","green"]]
+    },
+    {
+      "name": "color-from-inline-set",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"cost.usd","width":5,"color":{"on":"cost.rate","stops":[{"atLeast":6,"color":"red"},{"color":"dim"}]}}]}]}]},
+      "readings": {"cost":{"usd":"$3.42","rate":2}},
+      "now": 0,
+      "expectRows": ["$3.42"],
+      "expectSegments": [["$3.42","dim"]]
+    },
+    {
+      "name": "color-name",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"ab","width":3,"color":"red"}]}]}]},
       "readings": {},
       "now": 0,
-      "expectRows": ["hi"]
+      "expectRows": ["ab "],
+      "expectSegments": [["ab","red"]]
     },
     {
-      "name": "ramp-glyph",
-      "note": "August 5.4: stops tried in order, first match is the needle; a bare \"@id\" glyph means {@id}",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "dry", "row": 1, "slot": 1, "width": 2, "sensor": "burn", "glyph": "@tank",
-           "ramps": {"tank": {"on": "dryBeforeReset", "stops": [{"is": true, "glyph": "🪫"}, {"glyph": "🔋"}]}}},
-          {"id": "wet", "row": 1, "slot": 2, "width": 2, "sensor": "other", "glyph": "@tank",
-           "ramps": {"tank": {"on": "dryBeforeReset", "stops": [{"is": true, "glyph": "🪫"}, {"glyph": "🔋"}]}}}
-        ]
-      },
-      "readings": {"burn": {"dryBeforeReset": true}, "other": {"dryBeforeReset": false}},
+      "name": "color-template",
+      "note": "a color string may template a reading",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"session.name","width":6,"color":"256:{session.hue}"}]}]}]},
+      "readings": {"session":{"name":"abc","hue":143}},
       "now": 0,
-      "expectRows": ["🪫 🔋"]
+      "expectRows": ["abc   "],
+      "expectSegments": [["abc","256:143"]]
     },
     {
-      "name": "ramp-stop-on",
-      "note": "a stop may read its own reading (the burn heat ramp); same ramp, three readings",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 3, "sensors": {"b": "one"}, "label": "{@heat.label}",
-           "ramps": {"heat": {"on": "b.rate", "stops": [{"on": "b.dry", "is": true, "label": "DRY"}, {"atLeast": 15, "label": "hot"}, {"label": "ok"}]}}},
-          {"id": "b", "row": 1, "slot": 2, "width": 3, "sensors": {"b": "two"}, "label": "{@heat.label}",
-           "ramps": {"heat": {"on": "b.rate", "stops": [{"on": "b.dry", "is": true, "label": "DRY"}, {"atLeast": 15, "label": "hot"}, {"label": "ok"}]}}},
-          {"id": "c", "row": 1, "slot": 3, "width": 3, "sensors": {"b": "three"}, "label": "{@heat.label}",
-           "ramps": {"heat": {"on": "b.rate", "stops": [{"on": "b.dry", "is": true, "label": "DRY"}, {"atLeast": 15, "label": "hot"}, {"label": "ok"}]}}}
-        ]
-      },
-      "readings": {"one": {"rate": 3, "dry": true}, "two": {"rate": 20, "dry": false}, "three": {"rate": 3, "dry": false}},
+      "name": "color-unresolved-is-none",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"value":"session.name","width":6,"color":"256:{session.hue}"}]}]}]},
+      "readings": {"session":{"name":"abc"}},
       "now": 0,
-      "expectRows": ["DRY hot ok "]
+      "expectRows": ["abc   "],
+      "expectSegments": [["abc",""]]
     },
     {
-      "name": "ramp-matchers",
-      "note": "isNot, present, below, atMost, above; each widget's first stop fails on the boundary, its second matches; a wrong match prints x",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [
-          {"id": "a", "row": 1, "slot": 1, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "mode", "stops": [{"isNot": "on", "glyph": "x"}, {"isNot": "off", "glyph": "1"}, {"glyph": "x"}]}}},
-          {"id": "b", "row": 1, "slot": 2, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "mode", "stops": [{"present": false, "glyph": "x"}, {"present": true, "glyph": "2"}, {"glyph": "x"}]}}},
-          {"id": "c", "row": 1, "slot": 3, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "gone", "stops": [{"present": true, "glyph": "x"}, {"present": false, "glyph": "3"}, {"glyph": "x"}]}}},
-          {"id": "d", "row": 1, "slot": 4, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "n", "stops": [{"below": 5, "glyph": "x"}, {"below": 6, "glyph": "4"}, {"glyph": "x"}]}}},
-          {"id": "e", "row": 1, "slot": 5, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "n", "stops": [{"atMost": 4, "glyph": "x"}, {"atMost": 5, "glyph": "5"}, {"glyph": "x"}]}}},
-          {"id": "f", "row": 1, "slot": 6, "width": 1, "sensor": "s", "glyph": "@r", "ramps": {"r": {"on": "n", "stops": [{"above": 5, "glyph": "x"}, {"above": 4, "glyph": "6"}, {"glyph": "x"}]}}}
-        ]
-      },
-      "readings": {"s": {"mode": "on", "n": 5}},
+      "name": "interior-padding-uncolored",
+      "note": "padding between atoms is an uncolored segment; one color wraps once",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"a","width":3,"color":"red"},{"label":"b","width":1,"color":"red"}]}]}]},
+      "readings": {},
       "now": 0,
-      "expectRows": ["1 2 3 4 5 6"]
+      "expectRows": ["a  b"],
+      "expectSegments": [["a","red"],["  ",""],["b","red"]]
     },
     {
-      "name": "ramp-no-match-drops",
-      "note": "no stop matches: every reference to the ramp resolves empty, so its unit drops",
-      "manifest": {
-        "version": 2,
-        "rows": [{"row": 1, "separator": "space"}],
-        "widgets": [{"id": "a", "row": 1, "slot": 1, "width": 3, "sensor": "s", "label": ["a", "{@r}"],
-                     "ramps": {"r": {"on": "mode", "stops": [{"is": "x", "glyph": "X"}]}}}]
-      },
-      "readings": {"s": {"mode": "on"}},
+      "name": "tooltip-and-action",
+      "note": "templates read full {sensor.reading} names; a group with an empty reading drops whole",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"hi","width":2}],"tooltip":["tip","{cost.usd}",["gone","{git.behind}"]],"action":"{workspace.pathUrl}"}]}]},
+      "readings": {"cost":{"usd":"$3.42"},"git":{"behind":null},"workspace":{"pathUrl":"claudectl://open/C:/x"}},
       "now": 0,
-      "expectRows": ["a  "]
+      "expectRows": ["hi"],
+      "expectTooltip": "tip+$3.42",
+      "expectAction": "claudectl://open/C:/x",
+      "expectDress": "plain"
     },
-    {"name":"reading-escapes-and-newlines-stripped","note":"readings never carry escape sequences or control characters (review 2026-12-04): stripped before fitting","manifest":{"version":2,"rows":[{"row":1,"separator":"space"}],"widgets":[{"id":"a","row":1,"slot":1,"width":6,"label":"{session.name}","sensor":"session"}]},"readings":{"session":{"name":"\u001b[31mab\ncd\u001b]8;;https://x\u0007"}},"now":0,"expectRows":["abcd  "]},
-    {"name":"reading-only-control-chars-drops","note":"a reading that is nothing but control characters counts as empty, so its fragment drops","manifest":{"version":2,"rows":[{"row":1,"separator":"space"}],"widgets":[{"id":"a","row":1,"slot":1,"width":4,"label":"s:{session.name}","sensor":"session"}]},"readings":{"session":{"name":"\u001b[2J\r"}},"now":0,"expectRows":["    "]}
+    {
+      "name": "tooltip-from-set-say",
+      "note": "{@set.say} expands the matched stop's words",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"glyph":"tank","width":2}],"tooltip":["{@tank.say}"]}]}]},
+      "readings": {"burn":{"dryBeforeReset":true,"resetAt":"14:40"}},
+      "now": 0,
+      "expectRows": ["🪫"],
+      "expectTooltip": "RUNS-DRY-BEFORE-RESET+14:40"
+    },
+    {
+      "name": "dress-link",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"hi","width":2}],"action":"https://x","dress":"link"}]}]},
+      "readings": {},
+      "now": 0,
+      "expectRows": ["hi"],
+      "expectDress": "link"
+    },
+    {
+      "name": "dress-button-is-link",
+      "note": "D21: there is no button dress; it is read as link, with no bracket cells",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"hi","width":2}],"action":"https://x","dress":"button"}]}]},
+      "readings": {},
+      "now": 0,
+      "expectRows": ["hi"],
+      "expectDress": "link"
+    },
+    {
+      "name": "dress-needs-a-link",
+      "note": "no tooltip or action: nothing to link",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"hi","width":2}],"dress":"link"}]}]},
+      "readings": {},
+      "now": 0,
+      "expectRows": ["hi"],
+      "expectDress": "plain"
+    },
+    {
+      "name": "sensors-of",
+      "note": "the sensors a widget needs, first-seen order (checked by the sensorsOf test below)",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"a","width":1},{"value":"cost.usd","width":5},{"glyph":"burn-heat","width":1},{"value":"cost.wall","width":6,"color":"256:{session.hue}"},{"glyph":{"on":"git.ahead","stops":[{"glyph":"x"}]},"width":1}],"tooltip":["{pr.number}","{@tank.say}"],"action":"{workspace.pathUrl}"}]}]},
+      "readings": {},
+      "now": 0,
+      "expectRows": ["◐             "],
+      "expectSensors": ["cost","burn","session","git","pr","workspace"],
+      "expectWidth": 14
+    }
   ]
 }
