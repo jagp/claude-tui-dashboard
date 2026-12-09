@@ -1,11 +1,162 @@
 {
-  "$comment": "A small v2 manifest for run-tests.js: two static widgets on one row, one with tooltip + action (tip/do URI), one tooltip-only, joined by a pipe.",
+  "$comment": "An atom-shape manifest for run-tests.js and engine.tests.js: every sensor the harness checks has a widget here, so the checks do not depend on the shipped default. Row 1 is two static widgets joined by a pipe (the tip/do URI checks); rows 2-4 carry the sensor widgets. Not a showcase: widths are whatever the checks need.",
   "version": 2,
-  "rows": [{ "row": 1, "separator": "space", "budget": 20 }],
-  "widgets": [
-    { "id": "fire", "row": 1, "slot": 1, "width": 2, "label": "🔥",
-      "tooltip": ["cache", "hot", "4:12", "left"], "action": "claudectl://open/C:/Users/jared" },
-    { "id": "chart", "row": 1, "slot": 2, "width": 2, "label": "📈", "sep": "pipe",
-      "tooltip": ["tokens", "today", "81k"] }
+  "hideAbsent": false,
+  "rows": [
+    { "budget": 300, "items": [
+      { "id": "fire", "tooltip": ["cache", "hot", "4:12", "left"], "action": "claudectl://open/C:/Users/jared", "atoms": [
+        { "label": "🚀", "width": 2 } ] },
+      { "sep": "pipe" },
+      { "id": "chart", "tooltip": ["tokens", "today", "81k"], "atoms": [
+        { "label": "📈", "width": 2 } ] }
+    ] },
+    { "budget": 300, "items": [
+      { "id": "badge", "tooltip": ["model", "{identity.model.name}", "effort", "{identity.effort.level}", "v{identity.version}"], "atoms": [
+        { "glyph": "medal", "width": 2 },
+        { "glyph": "effort", "color": "effort", "width": 1 } ] },
+      { "sep": "space" },
+      { "id": "gauge", "tooltip": ["context", "{context.used}%", ["usable", "{context.usablePct}"]], "atoms": [
+        { "glyph": "gauge", "color": "context-heat", "width": 1 },
+        { "label": " ", "color": "context-heat", "width": 1 },
+        { "value": "context.percent", "color": "context-heat", "width": 4 } ] },
+      { "sep": "space" },
+      { "id": "trap", "hideAbsent": true, "tooltip": "warn+1M-context-burns-usage-credits-fast", "atoms": [
+        { "glyph": "warn", "color": "warn", "width": 1 } ] },
+      { "sep": "space" },
+      { "id": "window-5h", "args": { "windows": { "key": "five_hour" } }, "tooltip": ["{windows.short}", "{windows.used}%", "resets", "{windows.resetStamp}"], "atoms": [
+        { "label": "5h ", "width": 3 },
+        { "value": "windows.remaining", "color": "fuel", "width": 4 },
+        { "value": "windows.resetStamp", "color": "dim", "width": 11 } ] },
+      { "sep": "pipe" },
+      { "id": "window-7d", "args": { "windows": { "key": "seven_day" } }, "tooltip": ["{windows.short}", "{windows.used}%", "resets", "{windows.resetStamp}"], "atoms": [
+        { "label": "7d ", "width": 3 },
+        { "value": "windows.remaining", "color": "fuel", "width": 4 } ] },
+      { "sep": "space" },
+      { "id": "usage", "atoms": [
+        { "glyph": { "on": "windows.count", "stops": [ { "is": 0, "glyph": "usage n/a" } ] }, "width": 9 } ] },
+      { "sep": "space" },
+      { "id": "burn", "tooltip": ["burn", "{burn.rateText}%/h", "{@tank.say}", ["empty", "{burn.emptyAt}"]], "atoms": [
+        { "glyph": "tank", "width": 2 },
+        { "label": " ", "width": 1 },
+        { "value": "burn.rateText", "color": "burn-heat", "width": 7 },
+        { "label": " empty ~", "width": 8 },
+        { "value": "burn.emptyAt", "width": 5 } ] },
+      { "sep": "space" },
+      { "id": "tokens", "tooltip": ["in", "{tokens.in}", "out", "{tokens.out}", "cache-r", "{tokens.cacheRead}", "cache-w", "{tokens.cacheWrite}", ["cache-hit", "{tokens.cacheHit}"], "total", "{tokens.total}"], "atoms": [
+        { "label": "Σ ", "width": 2 },
+        { "value": "tokens.total", "width": 9 } ] },
+      { "sep": "space" },
+      { "id": "cost", "tooltip": ["cost", "estimate", "{cost.usd}"], "atoms": [
+        { "label": "~", "width": 1 },
+        { "value": "cost.usd", "width": 8 } ] },
+      { "sep": "space" },
+      { "id": "spend", "atoms": [
+        { "label": "💸 ", "width": 3 },
+        { "value": "cost.rateText", "color": "spend", "width": 9 } ] },
+      { "sep": "space" },
+      { "id": "clock", "tooltip": ["session", "{cost.wall}", "api", "{cost.api}", "api-share", "{cost.apiShare}%"], "atoms": [
+        { "label": "⏱ ", "width": 2 },
+        { "value": "cost.wall", "width": 6 } ] },
+      { "sep": "space" },
+      { "id": "cache", "tooltip": ["cache", "{cache.state}", ["{cache.left}", "left"], "TTL", "{cache.ttl}", ["expired", "{cache.expiredAt}", "next-msg-rewrites-cache"]], "atoms": [
+        { "glyph": "icon", "color": "icon", "width": 2 },
+        { "label": " ", "width": 1 },
+        { "value": "cache.left", "color": "hurry", "width": 4 } ] },
+      { "sep": "space" },
+      { "id": "stale", "tooltip": ["rendered", "{stale.stamp}", ["payload-frozen", "{stale.frozenFor}", "(long-turn?)"]], "atoms": [
+        { "value": "stale.stamp", "color": "mark", "width": 8 },
+        { "glyph": { "on": "stale.frozen", "stops": [ { "is": true, "glyph": "*" } ] }, "color": "mark", "width": 1 } ] }
+    ] },
+    { "budget": 300, "items": [
+      { "id": "session", "action": "claudectl://copy/{session.id}", "tooltip": ["session", "{session.id}", "click", "copies", "id"], "atoms": [
+        { "value": "session.name", "color": "256:{session.hue}", "width": 22 } ] },
+      { "sep": "space" },
+      { "id": "pet", "tooltip": ["buddy", "Lv.{pet.level}", "{@face.label}", "{pet.mood}", "fed", "{pet.fedK}k", "tokens", "alive", "{pet.alive}"], "atoms": [
+        { "glyph": "stage", "width": 2 } ] },
+      { "sep": "space" },
+      { "id": "churn", "tooltip": ["lines", "added", "{churn.added}", "removed", "{churn.removed}", "net={churn.net}"], "atoms": [
+        { "label": "+", "color": "green", "width": 1 },
+        { "value": "churn.added", "color": "green", "width": 5 },
+        { "label": "-", "color": "red", "width": 1 },
+        { "value": "churn.removed", "color": "red", "width": 5 } ] },
+      { "sep": "space" },
+      { "id": "account", "tooltip": ["account", "{account.email}", "{account.org}"], "atoms": [
+        { "glyph": { "on": "account.email", "stops": [ { "present": true, "glyph": "👤" } ] }, "width": 2 } ] },
+      { "sep": "space" },
+      { "id": "vim", "tooltip": ["vim", "{modes.vim}"], "atoms": [
+        { "value": "modes.vim", "color": "vimc", "width": 6 } ] },
+      { "sep": "space" },
+      { "id": "thinking", "tooltip": ["thinking", "enabled"], "atoms": [
+        { "glyph": "thinking-on", "width": 2 } ] },
+      { "sep": "space" },
+      { "id": "fast", "tooltip": ["fast-mode", "on"], "atoms": [
+        { "glyph": "fast-on", "width": 2 } ] },
+      { "sep": "space" },
+      { "id": "agent", "tooltip": ["agent", "{modes.agentName}"], "atoms": [
+        { "glyph": { "on": "modes.agentShort", "stops": [ { "present": true, "glyph": "🤖" } ] }, "width": 3 },
+        { "value": "modes.agentShort", "width": 12 } ] },
+      { "sep": "space" },
+      { "id": "style", "tooltip": ["output-style", "{modes.style}"], "atoms": [
+        { "glyph": { "on": "modes.style", "stops": [ { "present": true, "glyph": "🎨" } ] }, "width": 3 },
+        { "value": "modes.style", "width": 11 } ] },
+      { "sep": "space" },
+      { "id": "dirs", "tooltip": ["added-dirs", "{modes.addedList}"], "atoms": [
+        { "glyph": { "on": "modes.addedCount", "stops": [ { "present": true, "glyph": "📂+" } ] }, "width": 3 },
+        { "value": "modes.addedCount", "width": 3 } ] }
+    ] },
+    { "budget": 300, "items": [
+      { "id": "where", "dress": "link", "action": "{workspace.pathUrl}", "atoms": [
+        { "glyph": { "on": "workspace.branchShort", "stops": [ { "present": true, "glyph": "⑂" } ] }, "width": 2 },
+        { "value": "workspace.branchShort", "width": 30 } ] },
+      { "sep": "space" },
+      { "id": "folder", "dress": "link", "action": "{workspace.pathUrl}", "atoms": [
+        { "glyph": { "on": "workspace.folder", "stops": [ { "present": true, "glyph": "📂" } ] }, "width": 3 },
+        { "value": "workspace.folder", "width": 20 } ] },
+      { "sep": "space" },
+      { "id": "git", "tooltip": ["git", ["ahead", "{git.ahead}"], ["behind", "{git.behind}"], ["staged", "{git.staged}"], ["modified", "{git.modified}"], ["untracked", "{git.untracked}"], ["conflicts", "{git.conflicts}"], ["stash", "{git.stash}"], "{git.op}"], "atoms": [
+        { "value": "git.op", "color": "red", "width": 11 },
+        { "glyph": "state", "color": "state", "width": 1 },
+        { "glyph": { "on": "git.ahead", "stops": [ { "present": true, "glyph": "↑" } ] }, "color": "green", "width": 1 },
+        { "value": "git.ahead", "color": "green", "width": 3 },
+        { "glyph": { "on": "git.behind", "stops": [ { "present": true, "glyph": "↓" } ] }, "color": "yellow", "width": 1 },
+        { "value": "git.behind", "color": "yellow", "width": 3 },
+        { "glyph": { "on": "git.staged", "stops": [ { "present": true, "glyph": "●" } ] }, "color": "green", "width": 1 },
+        { "value": "git.staged", "color": "green", "width": 3 },
+        { "glyph": { "on": "git.modified", "stops": [ { "present": true, "glyph": "✚" } ] }, "color": "yellow", "width": 1 },
+        { "value": "git.modified", "color": "yellow", "width": 3 },
+        { "glyph": { "on": "git.untracked", "stops": [ { "present": true, "glyph": "…" } ] }, "color": "dim", "width": 1 },
+        { "value": "git.untracked", "color": "dim", "width": 3 },
+        { "glyph": { "on": "git.conflicts", "stops": [ { "present": true, "glyph": "✖" } ] }, "color": "red", "width": 1 },
+        { "value": "git.conflicts", "color": "red", "width": 3 } ] },
+      { "sep": "space" },
+      { "id": "pr", "dress": "link", "action": "{pr.url}", "atoms": [
+        { "label": "🔗 PR #", "color": "review", "width": 7 },
+        { "value": "pr.number", "color": "review", "width": 6 } ] },
+      { "sep": "space" },
+      { "id": "ci", "action": "{ci.checksUrl}", "atoms": [
+        { "label": "🚦 ", "width": 3 },
+        { "value": "ci.pass", "color": "ci", "width": 1 },
+        { "label": "/", "color": "ci", "width": 1 },
+        { "value": "ci.total", "color": "ci", "width": 3 } ] },
+      { "sep": "space" },
+      { "id": "cwd", "dress": "link", "action": "{workspace.pathUrl}", "atoms": [
+        { "glyph": { "on": "workspace.path", "stops": [ { "present": true, "glyph": "📁 cwd" } ] }, "width": 6 } ] },
+      { "sep": "space" },
+      { "id": "logs", "dress": "link", "action": "{transcript.logsUrl}", "atoms": [
+        { "glyph": { "on": "transcript.logsUrl", "stops": [ { "present": true, "glyph": "[📒]" } ] }, "width": 4 } ] },
+      { "sep": "space" },
+      { "id": "transcript", "dress": "link", "action": "{transcript.pathUrl}", "atoms": [
+        { "glyph": { "on": "transcript.path", "stops": [ { "present": true, "glyph": "[📜]" } ] }, "width": 4 } ] },
+      { "sep": "space" },
+      { "id": "base", "dress": "link", "action": "{workspace.baseTarget}", "atoms": [
+        { "glyph": { "on": "workspace.baseTarget", "stops": [ { "present": true, "glyph": "[🌳]" } ] }, "width": 4 } ] },
+      { "sep": "space" },
+      { "id": "repo", "dress": "link", "action": "{workspace.repoUrl}", "atoms": [
+        { "glyph": { "on": "workspace.repoUrl", "stops": [ { "present": true, "glyph": "🌐" } ] }, "width": 3 },
+        { "value": "workspace.repoName", "width": 20 } ] },
+      { "sep": "space" },
+      { "id": "issues", "dress": "link", "action": "{workspace.repoUrl}/issues", "atoms": [
+        { "glyph": { "on": "workspace.repoUrl", "stops": [ { "present": true, "glyph": "🐛 issues" } ] }, "width": 10 } ] }
+    ] }
   ]
 }
