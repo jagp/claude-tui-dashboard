@@ -489,6 +489,10 @@ check("a sensor named only by a tooltip or an action still runs", () => {
 check("a sensor that throws is absent; the bar still prints", () =>
   withSensor("test-boom", () => { throw new Error("boom"); }, () =>
     assert.deepStrictEqual(plainBar(oneRow([{ id: "a", atoms: [{ value: "test-boom.x", width: 1 }] }])), ["◐"])));
+check("a throwing sensor blanks only its own atom (isolated per sensor, not by the widget's catch)", () =>
+  withSensor("test-boom2", () => { throw new Error("boom"); }, () =>
+    withSensor("test-fine", () => ({ v: "OK" }), () =>
+      assert.deepStrictEqual(plainBar(oneRow([{ id: "a", atoms: [{ value: "test-boom2.x", width: 2 }, { value: "test-fine.v", width: 2 }] }])), ["  OK"]))));
 check("several rows, in rows order", () =>
   assert.deepStrictEqual(plainBar({ version: 2, rows: [
     { budget: 9, items: [labelWidget("b", "b")] }, { budget: 9, items: [labelWidget("a", "a")] }] }), ["b", "a"]));
