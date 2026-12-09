@@ -53,7 +53,7 @@ output.
 | D18 | **One functionality catalog** lists what can be placed. *Claude's call (2026-12-05):* it is the `CATALOG` constant in `statusline-contract.js`, because that file already reaches both the engine (deployed beside it) and the webapp (a `<script>` tag that works from `file://`); a separate JSON file would reach neither. `CATALOG` holds the glyph sets, each reading's ornament and suggested width, the click actions, and the separator types; the sensors, their readings and a sample of each stay in `contract/sensors.sample.json`. The webapp builds its atom buttons from both. Neither lists bars, labels or widths of a bar. |
 | D19 | **The shipped default is a showcase** (user, 2026-12-04): the bar in the plugin's screenshots and demos, two rows within 150 cells, grouped by theme. Its layout choices are choices for that showcase, not limits on what users can build. Tests that pin its faces are tests of the showcase, not of the contract. |
 | D20 | **The engine reproduces the webapp exactly** (user, 2026-12-05). The webapp's preview is the reference; the engine's output for the same manifest must match it cell for cell. *Claude's call:* one function in the shared contract walks the rows and resolves every item; the engine only adds colors and links to its result, and a test checks that the engine's output with escapes stripped equals the preview. The engine makes no layout decisions of its own: no inserted separators, no inferred widths, no reflow. Anything the user sees in the preview, including extra spacing they added for readability, comes from the manifest. |
-| D21 | **Brackets are ordinary characters** (user, 2026-12-05). There is no `button` dress. A bracket is text like any other (a `label` atom, or a separator type's text) and counts toward the declared width, so what the webapp previews is exactly what the engine prints. `dress` keeps one value, `link`, which styles a widget as a link and takes no cells. |
+| D21 | **Brackets are ordinary characters** (user, 2026-12-05). There is no `button` dress. A bracket is text like any other (part of a glyph's face, a `label` atom, or a separator type's text); bracketing a link is an entirely optional convention, not a mechanism (user, 2026-12-09). It counts toward the declared width, so what the webapp previews is exactly what the engine prints. `dress` keeps one value, `link`, which styles a widget as a link and takes no cells. |
 
 ## 3. Manifest
 
@@ -108,7 +108,7 @@ NORMAL 💭 ⚡ 🤖 reviewer  🎨 explanatory │ ⑂ f/dashboard-possibility-
 ```
 
 
-`[📒]` and `[📜]` are three atoms each: label `[`, glyph, label `]` (D21).
+`[📒]` and `[📜]` are one glyph atom each: the showcase writes an inline glyph set whose stop carries the whole face, brackets included, so they vanish with the glyph (D21; user, 2026-12-09). The catalog's own sets stay bare.
 
 Declared widths, in order. Row 1: badge 3, gauge 6, trap 1, 5h window 12, 7d window 7, burn 18, tokens 9, cost 7, spend 9, clock 9, cache 7, session 22, pet 2, churn 9. Row 2: vim 6, thinking 2, fast 2, agent 12, style 14, branch 32, git 12, PR 9, CI 7, cwd 2, logs 4, transcript 4, stale 5. Dropped from today's four rows: `account`, `repo`, `issues`, `base`, `dirs`, `usage-na`. They stay buildable from the catalog.
 
