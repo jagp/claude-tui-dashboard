@@ -19,6 +19,8 @@
      toManifest / fromManifest  the editor's model <-> the file
      CATALOG / readingOf / formatValue / suggestedWidth / glyphSetOf
                                lean D14, D15, D18 (atoms)
+     insertWidget / removeItem / moveItem / newAtom
+                               lean D15, D17 (the webapp's editor operations)
 
    A classic script, not an ES module: module scripts refuse to
    load from file://, and the webapp can be opened from disk.
@@ -722,6 +724,79 @@ function toManifest(state) {
   return manifest;
 }
 
+/* ---------- editor operations (lean D15, D17) ----------
+   What the webapp does to a row's items. Only the webapp calls these; they
+   live here so they are pure and tested without a browser
+   (tests/webapp/contract.tests.js). Each one:
+     1. deep-copies the manifest (the caller's copy is never changed)
+     2. finds rows[rowIndex].items; a row or position that doesn't exist
+        returns the copy unchanged (never throws)
+     3. changes that one array and returns the copy */
+const isSeparatorItem = item => !!item && typeof item.sep === "string";   /* the same test layoutBar uses */
+const isWidgetItem = item => !!item && typeof item === "object" && !isSeparatorItem(item);
+
+/* the items array of one row of `manifest`, or null when there is no such row */
+function rowItems(manifest, rowIndex) {
+  const rowDef = manifest && Array.isArray(manifest.rows) ? manifest.rows[rowIndex] : null;
+  return rowDef && Array.isArray(rowDef.items) ? rowDef.items : null;
+}
+
+/* insertWidget(manifest, rowIndex, position, widget) -> new manifest
+   1. put the widget at `position` (clamped to the row: past the end = the end)
+   2. D17: where the item now on its right is a widget, put the manifest's
+      default separator between them; then the same on its left. Right first,
+      so the widget's own index doesn't move under us.
+   Nothing is added at a row edge or beside an existing separator. This is
+   the only place a separator is ever added for the user. */
+function insertWidget(manifest, rowIndex, position, widget) {
+  const next = deepCopy(manifest);
+  const items = rowItems(next, rowIndex);
+  if (!items) return next;
+  const at = Math.min(Math.max(0, Number.isInteger(position) ? position : items.length), items.length);
+  const separator = () => ({ sep: typeof next.separator === "string" && next.separator ? next.separator : "space" });
+  items.splice(at, 0, deepCopy(widget));
+  if (isWidgetItem(items[at + 1])) items.splice(at + 1, 0, separator());
+  if (isWidgetItem(items[at - 1])) items.splice(at, 0, separator());
+  return next;
+}
+
+/* removeItem(manifest, rowIndex, position) -> new manifest without that one
+   item. Separators beside a removed widget stay (D17: only the user removes
+   them); removing a separator lets its neighbours abut. */
+function removeItem(manifest, rowIndex, position) {
+  const next = deepCopy(manifest);
+  const items = rowItems(next, rowIndex);
+  if (items && Number.isInteger(position) && position >= 0 && position < items.length) items.splice(position, 1);
+  return next;
+}
+
+/* moveItem(manifest, fromRow, fromPos, toRow, toPos) -> new manifest
+   1. take the item out of its row
+   2. put it back at `toPos` of the target row: the index it has afterwards
+      (clamped; past the end = the end)
+   Nothing else moves, appears or goes: no separator follows a widget. */
+function moveItem(manifest, fromRow, fromPos, toRow, toPos) {
+  const next = deepCopy(manifest);
+  const source = rowItems(next, fromRow), target = rowItems(next, toRow);
+  if (!source || !target || !Number.isInteger(fromPos) || fromPos < 0 || fromPos >= source.length) return next;
+  const [item] = source.splice(fromPos, 1);
+  target.splice(Math.min(Math.max(0, Number.isInteger(toPos) ? toPos : target.length), target.length), 0, item);
+  return next;
+}
+
+/* newAtom(kind, ref, sample) -> an atom with the width the catalog suggests
+   (D15: a proposal; the user may type any other width into the manifest)
+     "label"  ref = the text            { label: ref, width }
+     "value"  ref = "<sensor>.<reading>" { value: ref, width }
+     "glyph"  ref = a catalog set id, or an inline set   { glyph: ref, width }
+   any other kind -> null */
+function newAtom(kind, ref, sample) {
+  if (kind !== "label" && kind !== "value" && kind !== "glyph") return null;
+  const atom = { [kind]: kind === "glyph" && ref && typeof ref === "object" ? deepCopy(ref) : String(ref) };
+  atom.width = suggestedWidth(atom, sample);
+  return atom;
+}
+
 /* Node (the engine and its tests) gets the functions as a module; in the
    browser this guard is skipped and the declarations above are globals
    the webapp's own script uses directly. */
@@ -729,8 +804,9 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     EAST_ASIAN_WIDE, CATALOG, readingOf, formatValue, suggestedWidth, glyphSetOf,
     DEFAULT_PLACEHOLDER,
-    stripAnsi, cellWidth, fitText, validateManifest, sensorsOf, widgetWidth,
+    stripAnsi, graphemes, cellWidth, fitText, validateManifest, sensorsOf, widgetWidth,
     resolveWidget, resolveTooltip, composeUri, layoutBar, previewRows,
-    defaultManifest, toManifest, fromManifest
+    defaultManifest, toManifest, fromManifest,
+    insertWidget, removeItem, moveItem, newAtom
   };
 }
