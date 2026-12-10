@@ -59,6 +59,7 @@
     "checksUrl": "https://github.com/you/my-repo/pull/12/checks"
   },
   "ci": {
+    "tally": "5/5",
     "pass": 5,
     "fail": 0,
     "pending": 0,

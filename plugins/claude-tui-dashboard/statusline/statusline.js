@@ -871,7 +871,8 @@ function prSensor(d, args, tick) {
 
 // --- ci sensor --------------------------------------------------------------------
 //
-// The check rollup from the prStatus cache. Readings: pass, total, fail and
+// The check rollup from the prStatus cache. Readings: tally ("5/5", pass over
+// total as one text), pass, total, fail and
 // pending (null at zero), checksUrl (the PR's checks page; null without a
 // PR url). Absent with no PR number, no cached checks, total 0, or a merged
 // or closed PR.
@@ -885,6 +886,7 @@ function ciSensor(d, args, tick) {
     fail: checks.fail || null,
     pending: checks.pending || null,
     total: checks.total,
+    tally: `${checks.pass || 0}/${checks.total}`,   // "5/5": one reading, so a wider atom leaves no gap inside it
     checksUrl: checksUrlOf(d.pr.url),
   };
 }

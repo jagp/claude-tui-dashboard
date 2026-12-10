@@ -57,11 +57,11 @@
                     ["cache-hit", "{tokens.cacheHit}"], "total", "{tokens.total}"],
         "atoms": [
           { "label": "Σ ", "width": 2 },
-          { "value": "tokens.total", "width": 7 } ] },
+          { "value": "tokens.total", "width": 9 } ] },
       { "sep": "space" },
       { "id": "cost",
         "tooltip": ["estimated", "{cost.usd}", "wall", "{cost.wall}", "api", "{cost.api}"],
-        "atoms": [ { "value": "cost.usd", "width": 7 } ] },
+        "atoms": [ { "value": "cost.usd", "width": 8 } ] },
       { "sep": "space" },
       { "id": "spend",
         "tooltip": ["spend-rate", "{cost.rateText}", "session", "{cost.wall}", "spent", "{cost.usd}", "(estimate)"],
@@ -79,7 +79,7 @@
         "atoms": [
           { "glyph": "icon", "color": "icon", "width": 2 },
           { "label": " ", "width": 1 },
-          { "value": "cache.left", "color": "hurry", "width": 4 } ] },
+          { "value": "cache.left", "color": "hurry", "width": 5 } ] },
       { "sep": "pipe" },
       { "id": "session", "action": "claudectl://copy/{session.id}",
         "tooltip": ["session", "{session.id}", "click", "copies", "id"],
@@ -95,9 +95,9 @@
         "tooltip": ["lines", "added", "{churn.added}", "removed", "{churn.removed}", "net={churn.net}"],
         "atoms": [
           { "label": "+", "color": "green", "width": 1 },
-          { "value": "churn.added", "color": "green", "width": 3 },
+          { "value": "churn.added", "color": "green", "width": 5 },
           { "label": "-", "color": "red", "width": 1 },
-          { "value": "churn.removed", "color": "red", "width": 4 } ] }
+          { "value": "churn.removed", "color": "red", "width": 6 } ] }
     ] },
     { "budget": 150, "items": [
       { "id": "vim",
@@ -116,7 +116,7 @@
         "tooltip": ["agent", "{modes.agentName}"],
         "atoms": [
           { "glyph": { "on": "modes.agentShort", "stops": [ { "present": true, "glyph": "🤖" }, { "glyph": "" } ] }, "width": 3 },
-          { "value": "modes.agentShort", "width": 9 } ] },
+          { "value": "modes.agentShort", "width": 12 } ] },
       { "sep": "space" },
       { "id": "style",
         "tooltip": ["output-style", "{modes.style}"],
@@ -133,22 +133,21 @@
                     ["modified", "{git.modified}"], ["untracked", "{git.untracked}"], ["conflicts", "{git.conflicts}"],
                     ["stash", "{git.stash}"], ["{git.op}", "in-progress"], "{@state.label}"],
         "atoms": [
+          { "glyph": "state", "color": "state", "width": 1 },
           { "glyph": { "on": "git.ahead", "stops": [ { "present": true, "glyph": "↑" }, { "glyph": "" } ] }, "color": "green", "width": 1 },
-          { "value": "git.ahead", "color": "green", "width": 2 },
+          { "value": "git.ahead", "color": "green", "width": 3 },
           { "glyph": { "on": "git.staged", "stops": [ { "present": true, "glyph": "●" }, { "glyph": "" } ] }, "color": "green", "width": 1 },
-          { "value": "git.staged", "color": "green", "width": 2 },
+          { "value": "git.staged", "color": "green", "width": 3 },
           { "glyph": { "on": "git.modified", "stops": [ { "present": true, "glyph": "✚" }, { "glyph": "" } ] }, "color": "yellow", "width": 1 },
           { "value": "git.modified", "color": "yellow", "width": 5 } ] },
       { "sep": "pipe" },
       { "id": "pr", "dress": "link", "action": "{pr.url}", "atoms": [
         { "label": "🔗 PR #", "color": "review", "width": 7 },
-        { "value": "pr.number", "color": "review", "width": 2 } ] },
+        { "value": "pr.number", "color": "review", "width": 6 } ] },
       { "sep": "space" },
       { "id": "ci", "action": "{ci.checksUrl}", "atoms": [
         { "label": "🚦 ", "width": 3 },
-        { "value": "ci.pass", "color": "ci", "width": 1 },
-        { "label": "/", "color": "ci", "width": 1 },
-        { "value": "ci.total", "color": "ci", "width": 2 } ] },
+        { "value": "ci.tally", "color": "ci", "width": 6 } ] },
       { "sep": "pipe" },
       { "id": "cwd", "dress": "link", "action": "{workspace.pathUrl}", "atoms": [
         { "glyph": { "on": "workspace.path", "stops": [ { "present": true, "glyph": "📁" } ] }, "width": 2 } ] },

@@ -971,7 +971,7 @@ check("pr and ci readings; merged or closed counts as absent", () => withHome((h
   assert.strictEqual(sense("ci", FULL), null, "no cache yet");
   const cache = path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json");
   writeJson(cache, { at: Date.now(), state: "OPEN", checks: { pass: 2, fail: 1, pending: 0, total: 3 } });
-  assert.deepStrictEqual(sense("ci", FULL), { pass: 2, fail: 1, pending: null, total: 3, checksUrl: FULL.pr.url + "/checks" });
+  assert.deepStrictEqual(sense("ci", FULL), { pass: 2, fail: 1, pending: null, total: 3, tally: "2/3", checksUrl: FULL.pr.url + "/checks" });
   for (const done of ["MERGED", "CLOSED"]) {
     writeJson(cache, { at: Date.now(), state: done, checks: { pass: 3, fail: 0, pending: 0, total: 3 } });
     assert.strictEqual(sense("pr", FULL), null, done);
@@ -1186,8 +1186,8 @@ check("suggested width of a percent reading holds 100%", () => {
        changes them on purpose. Every expected string is spec §3.1, rendered
        from sensors.sample.json (trailing pad cells are trimmed). */
 const SHOWCASE_ROWS = [
-  "🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310   $3.42   $2.28/h   ⏱ 1h30m   🔥 4:12 │ dashboard-possibility  🐣 +120-30",
-  "NORMAL 💭 ⚡ 🤖 reviewer  🎨 explanatory │ ⑂ f/dashboard-possibility-space  ↑2 ●3 ✚1     │ 🔗 PR #12 🚦 5/5  │ 📁 [📒] [📜] 12:05"
+  "🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐣 +120  -30",
+  "NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory │ ⑂ f/dashboard-possibility-space   ↑2  ●3  ✚1     │ 🔗 PR #12     🚦 5/5    │ 📁 [📒] [📜] 12:05"
 ];
 /* the face of the items from widget `first` to widget `last` (inclusive, separators between kept) */
 function showcaseFace(first, last, readings) {
@@ -1218,15 +1218,15 @@ check("showcase face: the usage windows", () =>
 check("showcase face: the burn", () =>
   assert.strictEqual(showcaseFace("burn", "burn", SAMPLE), "🔋 4.2%/h → 18:40"));
 check("showcase face: tokens, cost, spend, clock, cache", () =>
-  assert.strictEqual(showcaseFace("tokens", "cache", SAMPLE), "Σ 96310   $3.42   $2.28/h   ⏱ 1h30m   🔥 4:12"));
+  assert.strictEqual(showcaseFace("tokens", "cache", SAMPLE), "Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12"));
 check("showcase face: the session, the pet, the churn", () =>
-  assert.strictEqual(showcaseFace("session", "churn", SAMPLE), "dashboard-possibility  🐣 +120-30"));
+  assert.strictEqual(showcaseFace("session", "churn", SAMPLE), "dashboard-possibility  🐣 +120  -30"));
 check("showcase face: the modes", () =>
-  assert.strictEqual(showcaseFace("vim", "style", SAMPLE), "NORMAL 💭 ⚡ 🤖 reviewer  🎨 explanatory"));
+  assert.strictEqual(showcaseFace("vim", "style", SAMPLE), "NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory"));
 check("showcase face: the branch and the git counts", () =>
-  assert.strictEqual(showcaseFace("branch", "git", SAMPLE), "⑂ f/dashboard-possibility-space  ↑2 ●3 ✚1"));
+  assert.strictEqual(showcaseFace("branch", "git", SAMPLE), "⑂ f/dashboard-possibility-space   ↑2  ●3  ✚1"));
 check("showcase face: the pull request and CI", () =>
-  assert.strictEqual(showcaseFace("pr", "ci", SAMPLE), "🔗 PR #12 🚦 5/5"));
+  assert.strictEqual(showcaseFace("pr", "ci", SAMPLE), "🔗 PR #12     🚦 5/5"));
 check("showcase face: the links and the stale stamp", () =>
   assert.strictEqual(showcaseFace("cwd", "stale", SAMPLE), "📁 [📒] [📜] 12:05"));
 check("showcase stale stamp fits a live reading: hours and minutes, never cut", () => {
@@ -1242,7 +1242,7 @@ check("showcase with no readings shows placeholders, not blank rows", () => {
 });
 check("showcase on a clean repo shows no stray marks", () => {
   for (const id of ["git", "agent"])
-    assert.strictEqual(showcaseFace(id, id, CLEAN_REPO), "", id + " must print only blanks");
+    assert.strictEqual(showcaseFace(id, id, CLEAN_REPO), id === "git" ? "✔" : "", id + ": the clean mark alone for git, only blanks otherwise");
   const row = E.previewRows(DEFAULT_MANIFEST, CLEAN_REPO, 0)[1];
   for (const mark of ["↑", "●", "✚", "🤖"]) assert.ok(!row.includes(mark), mark);
   /* and the blank widgets carry no link: the engine prints no OSC 8 envelope for them */
@@ -1250,7 +1250,32 @@ check("showcase on a clean repo shows no stray marks", () => {
     const item = DEFAULT_MANIFEST.rows.flatMap(r => r.items).find(i => i.id === id);
     return E.renderBar(oneRow([item], { separators: DEFAULT_MANIFEST.separators }), {}, "", 0);
   });
-  for (const id of ["git", "agent"]) assert.ok(!painted(id).includes("\x1b]8;"), id + " must carry no link");
+  assert.ok(!painted("agent").includes("\x1b]8;"), "agent must carry no link");
+  /* the clean mark keeps the git tooltip reachable on a clean repo (user, 2026-12-10) */
+  assert.ok(painted("git").includes("\x1b]8;;claudectl://tip/git") && painted("git").includes("clean"), "git on a clean repo carries its tooltip");
+});
+/* Declared widths, widget by widget (spec 3.1). The face checks above trim the
+   row's end, so without this a row-final width could change unnoticed. */
+check("showcase: every widget's declared width is the one in spec 3.1", () => {
+  const declared = DEFAULT_MANIFEST.rows.map(row => row.items.filter(item => item.id).map(item => item.id + " " + E.widgetWidth(item)).join(", "));
+  assert.deepStrictEqual(declared, [
+    "badge 3, gauge 6, trap 1, window-5h 12, window-7d 7, burn 18, tokens 11, cost 8, spend 9, clock 9, cache 8, session 22, pet 2, churn 13",
+    "vim 6, thinking 2, fast 2, agent 15, style 14, branch 32, git 15, pr 13, ci 9, cwd 2, logs 4, transcript 4, stale 5"
+  ]);
+});
+/* The widths were widened so ordinary large values print whole (user, 2026-12-10):
+   no ellipsis anywhere on the bar for these readings. */
+check("showcase: realistic large values print uncut", () => {
+  const large = JSON.parse(JSON.stringify(SAMPLE));
+  Object.assign(large.git, { ahead: 105, staged: 123, modified: 14 });
+  large.pr.number = 1234; large.ci.tally = "99/100";
+  large.churn = { added: 1000, removed: 10000 }; large.cache.left = "59:59";
+  large.modes.agentShort = "code-reviewe"; large.tokens.total = 12345678; large.cost.usd = "$1234.56";
+  const rows = E.previewRows(DEFAULT_MANIFEST, large, 0);
+  for (const row of rows) assert.ok(!row.includes("…"), JSON.stringify(row));
+  for (const text of ["Σ 12345678", "$1234.56", "🔥 59:59", "+1000 -10000", "🤖 code-reviewe", "↑105●123✚14", "PR #1234", "🚦 99/100"])
+    assert.ok(rows.join("\n").includes(text), text);
+  for (const row of rows) assert.ok(E.cellWidth(row) <= 150, "within the 150 budget");
 });
 check("showcase: every widget id is unique", () => {
   const ids = widgetIds(DEFAULT_MANIFEST);

@@ -101,18 +101,20 @@ output.
 The shipped `dashboard.default.json` (user, 2026-12-05). Two rows, each `budget: 150`, grouped by theme, shown here rendered from `contract/sensors.sample.json` and padded to their declared widths (`│` = a `pipe` separator; one space between widgets = a `space` separator). A showcase, not a limit (D19): tests that pin these faces test the showcase.
 
 ```
-row 1 (142 cells), the model, its spend, the session:
-🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310   $3.42   $2.28/h   ⏱ 1h30m   🔥 4:12 │ dashboard-possibility  🐣 +120-30
-row 2 (129 cells), modes, the repo, links:
-NORMAL 💭 ⚡ 🤖 reviewer  🎨 explanatory │ ⑂ f/dashboard-possibility-space  ↑2 ●3 ✚1     │ 🔗 PR #12 🚦 5/5  │ 📁 [📒] [📜] 12:05
+row 1 (150 cells), the model, its spend, the session:
+🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐣 +120  -30
+row 2 (141 cells), modes, the repo, links:
+NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory │ ⑂ f/dashboard-possibility-space   ↑2  ●3  ✚1     │ 🔗 PR #12     🚦 5/5    │ 📁 [📒] [📜] 12:05
 ```
 
+
+Widths were widened on 2026-12-10 (user: "widen all eight") so realistic live values print uncut: a PR number to 6 digits, CI to `99/100` (one `ci.tally` reading, so no gap opens inside it), churn to `+99999-999999`, cache to `59:59`, a 12-character agent, git counts to 3 digits, tokens to 9 digits, cost to `$9999.99`. The git widget leads with a green `✔` when the repo is clean (user, 2026-12-10), so it is never blank inside a repo.
 
 The stamp closing row 2 is `stale.hm`, hours and minutes (user, 2026-12-09); the sensor's `stamp` keeps its seconds for the tooltip.
 
 `[📒]` and `[📜]` are one glyph atom each: the showcase writes an inline glyph set whose stop carries the whole face, brackets included, so they vanish with the glyph (D21; user, 2026-12-09). The catalog's own sets stay bare.
 
-Declared widths, in order. Row 1: badge 3, gauge 6, trap 1, 5h window 12, 7d window 7, burn 18, tokens 9, cost 7, spend 9, clock 9, cache 7, session 22, pet 2, churn 9. Row 2: vim 6, thinking 2, fast 2, agent 12, style 14, branch 32, git 12, PR 9, CI 7, cwd 2, logs 4, transcript 4, stale 5. Dropped from today's four rows: `account`, `repo`, `issues`, `base`, `dirs`, `usage-na`. They stay buildable from the catalog.
+Declared widths, in order. Row 1: badge 3, gauge 6, trap 1, 5h window 12, 7d window 7, burn 18, tokens 11, cost 8, spend 9, clock 9, cache 8, session 22, pet 2, churn 13. Row 2: vim 6, thinking 2, fast 2, agent 15, style 14, branch 32, git 15, PR 13, CI 9, cwd 2, logs 4, transcript 4, stale 5. Dropped from today's four rows: `account`, `repo`, `issues`, `base`, `dirs`, `usage-na`. They stay buildable from the catalog.
 
 **Marks that vanish with their value:** a mark that means nothing without its reading (`↑ ● ✚` in git, `🤖` before the agent, `🎨` before the style, `⑂` before the branch) is a **glyph atom** whose set has a `present: true` stop carrying the mark and a catch-all stop with `glyph: ""`. It is never a label, because labels always print (§5). Units on numbers stay ornaments.
 
