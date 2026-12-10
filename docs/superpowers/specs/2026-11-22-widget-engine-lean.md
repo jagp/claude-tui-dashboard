@@ -110,6 +110,8 @@ NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory │ ⑂ f/dashboard-possibili
 
 Widths were widened on 2026-12-10 (user: "widen all eight") so realistic live values print uncut: a PR number to 6 digits, CI to `99/100` (one `ci.tally` reading, so no gap opens inside it), churn to `+99999-999999`, cache to `59:59`, a 12-character agent, git counts to 3 digits, tokens to 9 digits, cost to `$9999.99`. The git widget leads with a green `✔` when the repo is clean (user, 2026-12-10), so it is never blank inside a repo.
 
+A showcase widget with no data shows the placeholder (user, 2026-12-10: "make it a setting, but default to spinner circles"). The setting is D5's `hideAbsent`, off in the showcase at both levels; turning it on for the bar or for one widget blanks those cells instead. The showcase sets it on no widget.
+
 The stamp closing row 2 is `stale.hm`, hours and minutes (user, 2026-12-09); the sensor's `stamp` keeps its seconds for the tooltip.
 
 `[📒]` and `[📜]` are one glyph atom each: the showcase writes an inline glyph set whose stop carries the whole face, brackets included, so they vanish with the glyph (D21; user, 2026-12-09). The catalog's own sets stay bare.
