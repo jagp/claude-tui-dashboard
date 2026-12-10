@@ -917,6 +917,38 @@ check("a tooltip word made only of non-ASCII drops whole (no trailing +)", () =>
   assert.strictEqual(E.resolveTooltip(["agent", "{s.name}", "x"], { s: { name: "审查" } }), "agent+x");
   assert.strictEqual(E.resolveTooltip(["agent", "{s.name}"], { s: { name: "ab审" } }), "agent+ab", "a word with some ASCII keeps its ASCII");
 });
+/* the handler splits the tip part on its last "/do/" and runs what follows as an action, so tooltip text (a
+   literal word or a reading) must never leave "/do/" in the tip: only the "/" that begins it is encoded (%2F) */
+const DO = /\/do\//gi;
+const doCount = uri => (uri.match(DO) || []).length;
+check("tooltip text can not make a hover-only link an action: the '/' that begins /do/ is encoded", () => {
+  const attack = "x/do/claudectl://copy/y";
+  const tipOnly = render({ atoms: [atom("label", "hi", 4)], tooltip: ["agent", "{s.name}"] }, { s: { name: attack } });
+  assert.strictEqual(tipOnly, link("claudectl://tip/agent+x%2Fdo/claudectl://copy/y", "hi") + "  ");
+  assert.strictEqual(doCount(tipOnly), 0);
+  assert.strictEqual(E.composeUri(E.resolveTooltip(["agent", "{s.name}"], { s: { name: attack } }), ""), "claudectl://tip/agent+x%2Fdo/claudectl://copy/y");
+  const withAction = render({ atoms: [atom("label", "hi", 4)], tooltip: ["agent", "{s.name}"], action: "claudectl://copy/real" }, { s: { name: attack } });
+  assert.strictEqual(withAction, link("claudectl://tip/agent+x%2Fdo/claudectl://copy/y/do/" + encodeURIComponent("claudectl://copy/real"), "hi") + "  ");
+  assert.strictEqual(doCount(withAction), 1, "the real action stays the only /do/");
+});
+check("tooltip /do/ guard: any case, literal words, adjacent and joined words, a trailing /do, the clip", () => {
+  const tip = (words, readings) => E.resolveTooltip(words, readings || {});
+  assert.strictEqual(tip(["a/DO/b", "c/Do/d"]), "a%2FDO/b+c%2FDo/d");
+  assert.strictEqual(tip(["/do/do/x"]), "%2Fdo%2Fdo/x", "every beginning is encoded, overlapping ones too");
+  assert.strictEqual(tip(["x/do", "/y"]), "x/do+/y", "a word ending /do: the join + keeps it from the next word's /");
+  assert.strictEqual(tip(["x", "a/do"]), "x+a%2Fdo", "a /do at the very end would meet the appended /do/");
+  assert.strictEqual(tip(["x/", "do/y"]), "x/+do/y", "a split across two words is not the sequence");
+  assert.strictEqual(tip(["x/ do/y"]), "x/+do/y");
+  assert.strictEqual(tip(["x/{s.a}"], { s: { a: "do/y" } }), "x%2Fdo/y", "text made by a reading filling a word");
+  const trailing = E.composeUri(tip(["see", "x/do"]), "claudectl://copy/z");
+  assert.strictEqual(doCount(trailing), 1, trailing);
+  /* legitimate slashes are untouched */
+  assert.strictEqual(tip(["C:/a/b", "5/5", "o/n", "dir/done/x", "/d/o/"]), "C:/a/b+5/5+o/n+dir/done/x+/d/o/");
+  /* a clip through an escape drops the stub instead of leaving a broken %2 */
+  const clipped = tip(["x".repeat(998) + "/do/y"]);
+  assert.strictEqual(clipped, "x".repeat(998));
+  assert.strictEqual(tip(["x".repeat(999) + "%"]), "x".repeat(999));
+});
 check("without statusline-contract.js, even unparseable stdin prints the named fix", () => {
   const lonely = fs.mkdtempSync(path.join(os.tmpdir(), "statusline-alone-"));
   try {

@@ -435,11 +435,18 @@ function sanitizeWord(text) {
    made only of non-ASCII drops whole instead of leaving a stray "+"; then
    joined and clipped to 1000. */
 function resolveTooltip(tooltip, readings) {
-  return tooltipWords(tooltip, { data: readings || {} })
+  const joined = tooltipWords(tooltip, { data: readings || {} })
     .map(sanitizeWord)
     .filter(Boolean)
-    .join("+")
-    .slice(0, TOOLTIP_MAX);
+    .join("+");
+  /* claudectl-handler.ps1 splits the tip part on its LAST "/do/" and runs what follows as an action, so no word,
+     literal or read, may leave that sequence in the tip: the "/" that begins "/do/" (or a closing "/do", which the
+     appended "/do/<action>" would extend) becomes its percent-encoding %2F, as "%" already is in a tip (%25). The
+     check runs on the joined text, so a sequence made across two words or at the join is caught too. */
+  return joined
+    .replace(/\/(?=do(?:\/|$))/gi, "%2F")
+    .slice(0, TOOLTIP_MAX)
+    .replace(/%[0-9A-Fa-f]?$/, "");          /* the clip cut an escape in half: drop the stub */
 }
 
 /* uri / action text with every C0 and C1 control character (ESC, BEL, CR, LF, tab, DEL, 0x80-0x9f) removed. A
