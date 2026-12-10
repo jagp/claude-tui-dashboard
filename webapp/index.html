@@ -466,6 +466,8 @@ a { color: var(--link); }
   <p class="masthead__hint">build a statusline from atoms. a widget is a string of atoms (a label, a value or a glyph), each with its own width in cells; a row is widgets and separators in the order you place them. export the JSON when the preview looks right.</p>
 </header>
 
+<div class="bar-section notice" id="save-warning" role="alert" hidden>this bar could not be saved in this browser (its storage is full or blocked), so it will be gone when the page is reloaded. to keep it, use export below: copy the JSON or download dashboard.json.</div>
+
 <section class="bar-section" aria-label="Preview of the statusline">
   <div class="bar-section__head">
     <h2 class="bar-section__title">preview &mdash; what the terminal prints, from sample readings</h2>
@@ -977,9 +979,11 @@ class StateStore {
     try { return JSON.parse(text); }
     catch (error) { return null; }
   }
+  /* -> true when the state was stored; false when storage is full or
+     blocked. The page keeps working either way; the App says so (showSaved). */
   save(state) {
-    try { localStorage.setItem(this.key, JSON.stringify(state)); }
-    catch (error) { /* storage full or blocked: keep working, just unsaved */ }
+    try { localStorage.setItem(this.key, JSON.stringify(state)); return true; }
+    catch (error) { return false; }
   }
   clear() {
     try { localStorage.removeItem(this.key); } catch (error) {}
@@ -1135,9 +1139,7 @@ class EditorView {
     const def = found.widget, manifest = app.manifest;
     const field = (label, control) => '<label class="field"><span class="field__label">' + label + "</span>" + control + "</label>";
     const rowPairs = manifest.rows.map((rowDef, row) => [String(row), "row " + (row + 1)]);
-    const actionPairs = [["", "(no action)"]].concat(CATALOG.actions.map(action => [action.template, action.name]));
     const actionNow = typeof def.action === "string" ? def.action : "";
-    const actionListed = actionPairs.some(pair => pair[0] === actionNow);
     this.el.innerHTML =
       '<div class="editor__head">' +
       '<div class="editor__id">' + field("id (unique)", '<input type="text" class="field__input" data-change="widget-id" data-k="widget-id" value="' + esc(def.id) + '">') + "</div>" +
@@ -1153,7 +1155,7 @@ class EditorView {
         '<textarea class="field__input" data-input="widget-tooltip" data-k="widget-tooltip" rows="3">' + esc(tooltipToText(def.tooltip)) + "</textarea>") +
       '<div class="field"><span class="field__label" id="action-label">action: what a click does</span><div class="editor__action">' +
       '<select class="field__input" data-change="widget-action-pick" data-k="widget-action-pick" aria-labelledby="action-label">' +
-      optionsHtml(actionListed ? actionPairs : actionPairs.concat([[CUSTOM, "typed by hand"]]), actionListed ? actionNow : CUSTOM) + "</select>" +
+      this.actionOptions(def) + "</select>" +
       '<input type="text" class="field__input" data-input="widget-action" data-k="widget-action" aria-label="action template" placeholder="a template, e.g. {pr.url}" value="' + esc(actionNow) + '"></div></div>' +
       '<label class="check"><input type="checkbox" data-change="widget-link" data-k="widget-link"' + (def.dress === "link" ? " checked" : "") + '> style as a link <span class="field__hint">(underlined; takes no cells; needs a tooltip or an action)</span></label>' +
       '<label class="check"><input type="checkbox" data-change="widget-hide" data-k="widget-hide"' + (def.hideAbsent === true ? " checked" : "") + '> hide when there is no data <span class="field__hint">(blank cells instead of the placeholder)</span></label>' +
@@ -1162,6 +1164,16 @@ class EditorView {
       '<h3 class="editor__subtitle">the link address the terminal gets</h3>' +
       '<div class="editor__uri" id="editor-uri"></div>';
     this.updateDerived();
+  }
+  /* The action menu's entries for a widget: the catalog's actions, plus
+     "typed by hand" (selected) when its action is a template the catalog
+     doesn't list. Drawn by render() and again by updateDerived(), so the
+     menu follows the template field while it is being typed in. */
+  actionOptions(def) {
+    const pairs = [["", "(no action)"]].concat(CATALOG.actions.map(action => [action.template, action.name]));
+    const now = typeof def.action === "string" ? def.action : "";
+    const listed = pairs.some(pair => pair[0] === now);
+    return optionsHtml(listed ? pairs : pairs.concat([[CUSTOM, "typed by hand"]]), listed ? now : CUSTOM);
   }
   /* one atom's row: its kind, what it shows, its width, its color, its place */
   atomHtml(atom, index, count) {
@@ -1214,6 +1226,8 @@ class EditorView {
     const whole = resolveWidget(def, manifest, SAMPLE_READINGS, now);
     $("#editor-preview").innerHTML = cellsHtml(whole.text);
     const faces = atomTexts(def, whole.text);
+    const pick = this.el.querySelector('[data-change="widget-action-pick"]');
+    if (pick && document.activeElement !== pick) pick.innerHTML = this.actionOptions(def);
     const sensors = sensorsOf(def);
     const missing = sensors.filter(id => !Object.keys(SAMPLE_READINGS).includes(id));
     $("#editor-meta").textContent = plural(widgetWidth(def), "cell") + " · item " + (found.position + 1) + " of row " + (found.row + 1) +
@@ -1372,10 +1386,14 @@ class App {
      (a list: the first one that exists and is enabled wins). */
   mutate(change, options) {
     change(this.state);
-    this.store.save(this.state);
+    this.showSaved(this.store.save(this.state));
     if (options && options.live) this.renderLive();
     else this.scheduleRender(options && options.focus);
   }
+  /* The autosave failed (storage full or blocked): say so in a notice that
+     stays until a later save succeeds. Without it a bar too big to store
+     would be gone on reload with no word; export is the way to keep it. */
+  showSaved(saved) { $("#save-warning").hidden = saved; }
   renderAll() { this.views.forEach(view => view.render()); }
   /* draw everything except the view holding the keyboard, which only gets
      its read-outs patched, so the field being typed in is never replaced */
@@ -1510,8 +1528,9 @@ class App {
     const fallback = () => {
       const area = $("#export-json");
       area.focus(); area.select();
-      try { document.execCommand("copy"); done(); }
-      catch (error) { this.toast("copy failed: select the JSON and copy it by hand", "err"); }
+      let copied = false;
+      try { copied = document.execCommand("copy") === true; } catch (error) { /* stays false */ }
+      if (copied) done(); else this.toast("copy failed: select the JSON and copy it by hand", "err");
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done, fallback);
@@ -1685,6 +1704,7 @@ class App {
       "row-budget":     el => wholeCells(el, cells => { this.manifest.rows[Number(el.dataset.row)].budget = cells; }),
       "ph-frames":      el => {
         const frames = el.value.split(/\s+/).filter(Boolean);
+        el.setAttribute("aria-invalid", String(frames.length === 0));   /* no frames: refused like a bad width, put back on leaving */
         if (frames.length) live(state => { state.manifest.placeholder.frames = frames; });
       },
       /* a type's width is always measured from its text (the manifest rule) */
@@ -1793,6 +1813,10 @@ window.actionmoji = new App();
   if (!sel) return;
   var saved = "moodline";
   try { saved = localStorage.getItem("moodline.theme") || "moodline"; } catch (e) {}
+  /* a stored value that names no skin (an old name, a hand edit) would leave
+     the menu blank and the page unskinned: fall back to the default skin */
+  var known = Array.prototype.map.call(sel.options, function (option) { return option.value; });
+  if (known.indexOf(saved) === -1) saved = "moodline";
   document.documentElement.setAttribute("data-theme", saved);
   sel.value = saved;
   sel.addEventListener("change", function () {
