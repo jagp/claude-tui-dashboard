@@ -1208,9 +1208,46 @@ check("every catalog width and ornament names a reading the sample has", () => {
   for (const ref of [...Object.keys(E.CATALOG.widths), ...Object.keys(E.CATALOG.ornaments)])
     assert.ok(E.readingOf(ref, SAMPLE) !== undefined, ref + " is not in the sample");
 });
-check("suggested width of a percent reading holds 100%", () => {
-  for (const ref of ["context.used", "context.remaining", "windows.used", "burn.sevenDayUsed", "cost.apiShare"])
-    assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) >= 4, ref);
+check("suggested width of a percent reading holds 100%, and the unrounded ones 100.0%", () => {
+  for (const ref of ["context.used", "context.remaining", "windows.used", "burn.sevenDayUsed", "context.usablePct", "tokens.cacheHit"])
+    assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) >= E.cellWidth("100.0%"), ref);
+  for (const ref of ["context.percent", "windows.remaining", "cost.apiShare"])      /* whole numbers */
+    assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) >= E.cellWidth("100%"), ref);
+});
+/* every reading the sample holds, as a dotted id (objects descend; a list is one reading) */
+const sampleReadingIds = (object, prefix) => Object.entries(object).flatMap(([key, value]) =>
+  key === "$comment" ? [] : value && typeof value === "object" && !Array.isArray(value)
+    ? sampleReadingIds(value, prefix + key + ".") : [prefix + key]);
+check("every sample reading, printed as a value atom, fits its suggested width with no ellipsis", () => {
+  const ids = sampleReadingIds(SAMPLE, "");
+  assert.ok(ids.length > 100, "the sample is walked: " + ids.length);
+  for (const ref of ids) {
+    const text = E.formatValue(ref, SAMPLE);
+    const width = E.suggestedWidth({ value: ref }, SAMPLE);
+    assert.ok(E.cellWidth(text) <= width, ref + " prints " + JSON.stringify(text) + " in " + width);
+    assert.strictEqual(E.fitText(text, width).trimEnd(), text, ref);
+  }
+});
+check("a reading that is null in the sample still gets a usable suggested width", () => {
+  for (const ref of sampleReadingIds(SAMPLE, "").filter(id => E.readingOf(id, SAMPLE) === null))
+    assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) > 1, ref + " proposes 1 cell");
+  assert.ok(E.suggestedWidth({ value: "git.op" }, SAMPLE) >= E.cellWidth("CHERRY-PICK"));
+});
+/* the shipped default is the showcase: where a value atom reads a reading the catalog sizes, the two agree.
+   Deliberate exceptions, each with its reason. */
+const DEFAULT_WIDTH_EXCEPTIONS = {
+  "windows.resetStamp": "the default's 5h widget shows only the H:MM stamp (5 cells); the catalog width holds the 7-day M/D H:MM stamp too"
+};
+check("the shipped default's value atoms have the catalog's suggested width (listed exceptions aside)", () => {
+  let compared = 0;
+  for (const item of DEFAULT_MANIFEST.rows.flatMap(row => row.items))
+    for (const atom of item.atoms || []) {
+      if (typeof atom.value !== "string" || !Object.prototype.hasOwnProperty.call(E.CATALOG.widths, atom.value)) continue;
+      if (DEFAULT_WIDTH_EXCEPTIONS[atom.value]) { assert.ok(atom.width <= E.CATALOG.widths[atom.value], atom.value); continue; }
+      assert.strictEqual(E.CATALOG.widths[atom.value], atom.width, item.id + " " + atom.value);
+      compared++;
+    }
+  assert.ok(compared >= 15, "compared " + compared);
 });
 
 /* 13. the showcase default (plan Task 4; lean §3.1, D19)

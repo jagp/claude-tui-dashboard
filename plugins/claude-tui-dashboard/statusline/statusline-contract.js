@@ -40,7 +40,8 @@ const EAST_ASIAN_WIDE = [[4352,4447],[11904,12350],[12353,13311],[13312,19903],[
      ornaments   "<sensor>.<reading>" -> { before?, after? }: the mark a value
                  atom prints around its reading (never on text that has it).
      widths      "<sensor>.<reading>" -> suggested cells, ornament included,
-                 only where the sample's own width would be too narrow.
+                 where the sample's own width would be too narrow for a live
+                 value (a reading that is null in the sample too).
      actions     the click templates, named for the webapp's button.
      separators  the row separator types. */
 const CATALOG = {
@@ -102,19 +103,70 @@ const CATALOG = {
     "cost.apiShare": { after: "%" }
   },
   widths: {
-    "context.percent": 4,        /* 100% */
-    "context.used": 4,
-    "context.remaining": 4,
-    "windows.used": 4,
-    "burn.sevenDayUsed": 4,
-    "cost.apiShare": 4,
-    "windows.remaining": 4,      /* 100% */
+    /* percent readings: the sensor passes the payload's own figure through, so one decimal and 100 ("100.0%") */
+    "context.percent": 4,        /* rounded: 100% */
+    "context.used": 6,
+    "context.remaining": 6,
+    "context.usablePct": 6,      /* toFixed(1) text: 100.0% */
+    "windows.used": 6,
+    "windows.remaining": 4,      /* whole percent: 100% */
+    "burn.sevenDayUsed": 6,
+    "cost.apiShare": 4,          /* rounded api/wall: 100% */
+    "tokens.cacheHit": 6,        /* 95.6% or 100.0% */
+    /* the windows' reset stamp is H:MM for the 5h window and M/D H:MM for any other (the 7-day one: 12/31 23:59);
+       one reading, so the wider; a widget bound to the 5h window alone may take 5 (the shipped default does) */
+    "windows.resetStamp": 11,
     "burn.rateText": 7,          /* 10.0%/h or 9999%/h */
+    /* money, time, counts */
     "cost.usd": 8,               /* $9999.99 */
-    "cost.wall": 6,              /* 99h59m */
+    "cost.rateText": 9,          /* $9.99/h, $1234/h */
+    "cost.wall": 7,              /* 100h59m */
+    "cost.api": 7,
     "tokens.total": 9,           /* under a billion */
-    "session.name": 21,
-    "windows.resetStamp": 11     /* 12/31 23:59 */
+    "tokens.in": 9,
+    "tokens.out": 9,
+    "tokens.cacheRead": 9,
+    "tokens.cacheWrite": 9,
+    "context.size": 7,
+    "context.usedTok": 7,
+    "context.usableSize": 7,
+    "churn.added": 5,
+    "churn.removed": 6,
+    "churn.net": 7,              /* -123456 */
+    "cache.left": 5,             /* 59:59, 1h tier too */
+    "cache.expiredAt": 5,        /* 15:20: null while warm, so the sample can not size it */
+    "pet.score": 7,
+    "pet.alive": 7,
+    "pet.lines": 6,
+    "pet.fedK": 5,
+    "stale.frozenFor": 7,        /* null unless frozen */
+    /* git: counts null at zero, so the sample can not size them */
+    "git.ahead": 3,
+    "git.behind": 3,
+    "git.staged": 3,
+    "git.modified": 5,
+    "git.untracked": 5,
+    "git.conflicts": 3,
+    "git.stash": 3,
+    "git.op": 11,                /* CHERRY-PICK */
+    "pr.number": 6,
+    "ci.tally": 6,               /* 99/100 */
+    "ci.pass": 3,
+    "ci.fail": 3,                /* null at zero, so the sample can not size it */
+    "ci.pending": 3,
+    "ci.total": 3,
+    /* names: sized for a usual one, not a limit (a longer one is cut with an ellipsis, D7) */
+    "session.name": 22,
+    "modes.agentShort": 12,      /* the sensor's own cut */
+    "modes.style": 11,
+    "modes.addedCount": 3,
+    "modes.addedList": 20,
+    "modes.addedDirs": 20,
+    "workspace.basename": 20,
+    "workspace.folder": 20,
+    "workspace.repoOwner": 16,
+    "workspace.repoName": 20,
+    "workspace.baseBranch": 20
   },
   actions: [
     { id: "copy-session-id", name: "Copy session id", template: "claudectl://copy/{session.id}" },
