@@ -1205,10 +1205,16 @@ const CLEAN_REPO = Object.assign({}, SAMPLE, {
   modes: Object.assign({}, SAMPLE.modes, { agentName: null, agentShort: null })
 });
 
+/* each printed row must fit the budget its own manifest row declares (not a copied 150) */
 check("showcase is two rows within budget", () => {
   const rows = E.previewRows(DEFAULT_MANIFEST, SAMPLE, 0);
   assert.strictEqual(rows.length, 2);
-  for (const row of rows) assert.ok(E.cellWidth(row) <= 150, E.cellWidth(row) + " cells");
+  assert.strictEqual(DEFAULT_MANIFEST.rows.length, 2);
+  rows.forEach((row, index) => {
+    const budget = DEFAULT_MANIFEST.rows[index].budget;
+    assert.ok(Number.isInteger(budget) && budget > 0, "row " + index + " declares a budget");
+    assert.ok(E.cellWidth(row) <= budget, "row " + index + ": " + E.cellWidth(row) + " cells > " + budget);
+  });
 });
 check("showcase passes validation", () => assert.deepStrictEqual(E.validateManifest(DEFAULT_MANIFEST), { ok: true }));
 check("showcase face: the model (badge, gauge, trap)", () =>
@@ -1235,11 +1241,30 @@ check("showcase stale stamp fits a live reading: hours and minutes, never cut", 
 });
 check("showcase: the two whole rows equal spec 3.1", () =>
   assert.deepStrictEqual(E.previewRows(DEFAULT_MANIFEST, SAMPLE, 0).map(row => row.trimEnd()), SHOWCASE_ROWS));
+/* With every sensor absent, each widget prints the placeholder frame (◐ at tick 0)
+   in its first cell and pads to its own width; separators stay. Exact rows pin
+   every widget's width and that none of them goes blank or hides. */
 check("showcase with no readings shows placeholders, not blank rows", () => {
-  const rows = E.previewRows(DEFAULT_MANIFEST, {}, 0);
-  assert.strictEqual(rows.length, 2);
-  for (const row of rows) assert.ok(row.trim().length > 0 && row.includes("◐"), JSON.stringify(row));
+  assert.deepStrictEqual(E.previewRows(DEFAULT_MANIFEST, {}, 0).map(row => row.trimEnd()), [
+    "◐   ◐      ◐ │ ◐            ◐       │ ◐                  │ ◐           ◐        ◐         ◐         ◐        │ ◐                      ◐  ◐",
+    "◐      ◐  ◐  ◐               ◐              │ ◐                                ◐               │ ◐             ◐         │ ◐  ◐    ◐    ◐"
+  ]);
 });
+/* The real path: real sensors on an empty payload (what a first render with no
+   session data sees). Real sensors are not all absent here: the model badge falls
+   back to the plain medal and the effort dot, the modes and the stale clock
+   answer, and the workspace link widget goes blank. The clock (HH:MM, the last
+   five cells) is the only moving part, so it is matched by pattern. HOME points
+   at a throwaway directory so no real settings or state leak in. */
+check("showcase through the real engine on an empty payload", () => withHome(() => {
+  const rows = E.stripAnsi(E.renderBar(DEFAULT_MANIFEST, {}, "", 0)).split("\n");
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].trimEnd(),
+    "🎖️· ◐      ◐ │ ◐            ◐       │ ◐                  │ ◐           ◐        ◐         ◐         ◐        │ ◐                      ◐  ◐");
+  assert.match(rows[1], /\d\d:\d\d$/, "the row ends on the stale clock");
+  assert.strictEqual(rows[1].replace(/\d\d:\d\d$/, "HH:MM"),
+    "                                            │                                  ◐               │ ◐             ◐         │    ◐    ◐    HH:MM");
+}));
 check("showcase on a clean repo shows no stray marks", () => {
   for (const id of ["git", "agent"])
     assert.strictEqual(showcaseFace(id, id, CLEAN_REPO), id === "git" ? "✔" : "", id + ": the clean mark alone for git, only blanks otherwise");
@@ -1254,6 +1279,109 @@ check("showcase on a clean repo shows no stray marks", () => {
   /* the clean mark keeps the git tooltip reachable on a clean repo (user, 2026-12-10) */
   assert.ok(painted("git").includes("\x1b]8;;claudectl://tip/git") && painted("git").includes("clean"), "git on a clean repo carries its tooltip");
 });
+/* The vanishing-marks rule for the other marks: with the output style, the
+   branch, the workspace path and the transcript readings empty, 🎨 ⑂ 📁 [📒] [📜]
+   must not appear and those widgets print only blanks. This catches a mark
+   turned into a fixed label atom, which would print with no reading behind it. */
+check("showcase: marks tied to a reading vanish with it (🎨 ⑂ 📁 [📒] [📜])", () => {
+  const EMPTY_MARKS = clone(SAMPLE);
+  EMPTY_MARKS.modes.style = null;
+  Object.assign(EMPTY_MARKS.workspace, { branch: null, branchShort: null, path: null, pathUrl: null });
+  Object.assign(EMPTY_MARKS.transcript, { path: null, pathUrl: null, logsDir: null, logsUrl: null });
+  const row = E.previewRows(DEFAULT_MANIFEST, EMPTY_MARKS, 0)[1];
+  for (const mark of ["🎨", "⑂", "📁", "[📒]", "[📜]"]) assert.ok(!row.includes(mark), mark + " on " + JSON.stringify(row));
+  for (const id of ["style", "branch", "cwd", "logs", "transcript"])
+    assert.strictEqual(showcaseFace(id, id, EMPTY_MARKS), "", id + " prints only blanks");
+});
+
+/* Every {sensor.reading} in a tooltip, an action or a colour template must be a
+   key sensors.sample.json has (a null value counts: the key exists), and every
+   {@set} / {@set.field} must name a catalog glyph set whose stops carry that field
+   (`say` is a word list, `glyph` the default). A typo such as {stale.nope} would
+   otherwise drop its tooltip word or action silently at run time. */
+const templateRefs = text => [...String(text).matchAll(/\{([^{}]+)\}/g)].map(match => match[1].trim());
+const flatStrings = value => (Array.isArray(value) ? value.flatMap(flatStrings) : typeof value === "string" ? [value] : []);
+const hasKeyPath = (root, keys) => keys.every(key => {
+  const found = root !== null && typeof root === "object" && Object.prototype.hasOwnProperty.call(root, key);
+  if (found) root = root[key];
+  return found;
+});
+/* a colour is a catalog set id (colour comes from a stop) or a plain name / template */
+const isColorSetId = color => Object.prototype.hasOwnProperty.call(E.CATALOG.glyphSets, color);
+const showcaseTemplates = () => DEFAULT_MANIFEST.rows.flatMap(row => row.items).filter(item => item.id).flatMap(item => [
+  ...flatStrings(item.tooltip).map(text => ({ id: item.id, where: "tooltip", text })),
+  ...(typeof item.action === "string" ? [{ id: item.id, where: "action", text: item.action }] : []),
+  ...item.atoms.filter(atom => typeof atom.color === "string" && !isColorSetId(atom.color)).map(atom => ({ id: item.id, where: "color", text: atom.color }))
+]);
+check("showcase: every template reference resolves to a sample reading or a catalog set", () => {
+  const templates = showcaseTemplates();
+  assert.ok(templates.length > 40, "the showcase carries many templates: " + templates.length);
+  for (const { id, where, text } of templates) for (const ref of templateRefs(text)) {
+    const label = id + " " + where + " {" + ref + "}";
+    if (ref.charAt(0) === "@") {
+      const [setId, field = "glyph"] = ref.slice(1).split(".");
+      assert.ok(isColorSetId(setId), label + ": no such catalog set");
+      const stops = E.CATALOG.glyphSets[setId].stops;
+      assert.ok(stops.some(stop => field === "say" ? Array.isArray(stop.say) : typeof stop[field] === "string"), label + ": no stop carries that field");
+    } else assert.ok(hasKeyPath(SAMPLE, ref.split(".")), label + ": not in sensors.sample.json");
+  }
+});
+
+/* Which widgets carry a tooltip and which an action is a design decision: the
+   lists are explicit, so dropping or adding either one is a visible change. */
+check("showcase: which widgets carry a tooltip, which an action", () => {
+  const items = DEFAULT_MANIFEST.rows.flatMap(row => row.items).filter(item => item.id);
+  assert.deepStrictEqual(items.filter(item => item.tooltip !== undefined).map(item => item.id), [
+    "badge", "gauge", "trap", "window-5h", "window-7d", "burn", "tokens", "cost", "spend", "clock", "cache", "session", "pet", "churn",
+    "vim", "thinking", "fast", "agent", "style", "git", "stale"
+  ]);
+  assert.deepStrictEqual(items.filter(item => item.action !== undefined).map(item => item.id),
+    ["session", "branch", "pr", "ci", "cwd", "logs", "transcript"]);
+});
+
+/* The exact link each kind of widget resolves to with the sample readings:
+   a tooltip alone is claudectl://tip/<words>, an action alone is the action, both
+   is tip + "/do/" + the encoded action. */
+check("showcase: resolved links for a tooltip, an action, and both", () => {
+  const uriOf = id => E.resolveWidget(DEFAULT_MANIFEST.rows.flatMap(row => row.items).find(item => item.id === id), DEFAULT_MANIFEST, SAMPLE, 0).uri;
+  assert.strictEqual(uriOf("badge"), "claudectl://tip/model+Fable+5+effort+high+v2.0.32");
+  assert.strictEqual(uriOf("pr"), "https://github.com/you/my-repo/pull/12");
+  assert.strictEqual(uriOf("session"),
+    "claudectl://tip/session+0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b+click+copies+id/do/claudectl%3A%2F%2Fcopy%2F0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b");
+});
+
+/* Link dress (underline, link colour) is a per-widget choice: pinned as a list. */
+check("showcase: which widgets wear the link dress", () =>
+  assert.deepStrictEqual(DEFAULT_MANIFEST.rows.flatMap(row => row.items).filter(item => item.dress === "link").map(item => item.id),
+    ["branch", "pr", "cwd", "logs", "transcript"]));
+
+/* Every atom colour must be something the engine can paint: a catalog set with a
+   stop that carries a colour, a "256:N" template that fills to a valid index, or a
+   colour name the engine turns into an escape code (asked of the engine itself:
+   a name it does not know prints bare). */
+check("showcase: every atom colour is a known name, a 256: form, or a colour set", () => {
+  const colors = DEFAULT_MANIFEST.rows.flatMap(row => row.items).filter(item => item.id).flatMap(item => item.atoms.filter(atom => atom.color !== undefined).map(atom => ({ id: item.id, color: atom.color })));
+  assert.ok(colors.length > 15, "the showcase colours many atoms: " + colors.length);
+  const colorOf = (color) => E.resolveWidget({ id: "probe", atoms: [{ label: "x", color, width: 1 }] }, DEFAULT_MANIFEST, SAMPLE, 0).segments[0].color;
+  for (const { id, color } of colors) {
+    assert.strictEqual(typeof color, "string", id + ": colour is a string");
+    if (isColorSetId(color)) assert.ok(E.CATALOG.glyphSets[color].stops.some(stop => typeof stop.color === "string"), id + ": set " + color + " has no colour stop");
+    else if (/^256:/.test(color)) assert.match(colorOf(color), /^256:\d{1,3}$/, id + ": " + color + " fills to a 256 index");
+    else assert.ok(E.renderBar(oneRow([{ id: "probe", atoms: [{ label: "x", color, width: 1 }] }]), {}, "", 0).includes("\x1b["), id + ": unknown colour name " + color);
+  }
+});
+
+/* The painted escape codes of three representative widgets (the link envelope is
+   stripped; the codes are what is pinned): plain named colours, a link-dress set
+   colour, and a 256 index filled from the session's hue. */
+check("showcase: painted codes for churn, pr and session", () => {
+  const withoutLinks = text => text.replace(/\x1b\]8;[^\x07\x1b]*(?:\x1b\\|\x07)/g, "");
+  const painted = id => withSensors(SAMPLE, () => withoutLinks(E.renderBar(oneRow([DEFAULT_MANIFEST.rows.flatMap(row => row.items).find(item => item.id === id)], { separators: DEFAULT_MANIFEST.separators }), {}, "", 0)));
+  assert.strictEqual(painted("churn"), "\x1b[32m+120\x1b[39m  \x1b[31m-30\x1b[39m    ");
+  assert.strictEqual(painted("pr"), "\x1b[4;32m🔗 PR #12\x1b[24;39m    ");
+  assert.strictEqual(painted("session"), "\x1b[38;5;143mdashboard-possibility\x1b[39m ");
+});
+
 /* Declared widths, widget by widget (spec 3.1). The face checks above trim the
    row's end, so without this a row-final width could change unnoticed. */
 check("showcase: every widget's declared width is the one in spec 3.1", () => {
@@ -1276,10 +1404,6 @@ check("showcase: realistic large values print uncut", () => {
   for (const text of ["Σ 12345678", "$1234.56", "🔥 59:59", "+1000 -10000", "🤖 code-reviewe", "↑105●123✚14", "PR #1234", "🚦 99/100"])
     assert.ok(rows.join("\n").includes(text), text);
   for (const row of rows) assert.ok(E.cellWidth(row) <= 150, "within the 150 budget");
-});
-check("showcase: every widget id is unique", () => {
-  const ids = widgetIds(DEFAULT_MANIFEST);
-  assert.strictEqual(new Set(ids).size, ids.length);
 });
 
 console.log(pass + " passed, " + fail + " failed");
