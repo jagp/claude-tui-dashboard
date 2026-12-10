@@ -185,9 +185,10 @@ function identitySensor(d) {
 
 // --- SGR color helpers -------------------------------------------------------
 
-// Color codes for the engine's dress table (renderWidget, near the end of
-// this file). Threshold coloring lives in the catalog's color sets, so color
-// is never decorative: every hue is a reading.
+// The named colors an atom's `color` may be (sgrPair, in the paint section
+// near the end of this file; "dim" and "256:N" are handled there). Threshold
+// coloring lives in the contract's catalog color sets, so color is never
+// decorative: every hue is a reading.
 const C = { red: "31", green: "32", yellow: "33", magenta: "35", cyan: "36" };
 
 // --- clickable links (OSC 8) ------------------------------------------------
@@ -248,7 +249,7 @@ const mdhm = (dt) => `${dt.getMonth() + 1}/${dt.getDate()} ${hm(dt)}`;   // 7/11
 //   5-hour window, 7/11 4:37 otherwise; null without a reset time), count.
 //   Absent when that window is missing or has no used_percentage.
 // Without a key, the aggregate: { count } = how many windows report a usage
-// figure. Never absent, so "usage n/a" can show when count is 0.
+// figure. Never absent, so a manifest can show "usage n/a" when count is 0.
 const WINDOW_SHORT = { five_hour: "5h", seven_day: "7d" };
 
 function windowsSensor(d, args) {
@@ -294,14 +295,15 @@ function tokensSensor(d) {
 
 // --- context sensor (context gauge + 1M-context trap) ---------------------------
 //
-// used = the payload's own % (matches CC's /context); percent = it rounded,
-// for the face. usable = used tokens over (window − 33k autocompact reserve),
+// used = the payload's own % (matches CC's /context); percent = it rounded
+// (the whole number a value atom prints). usable = used tokens over (window − 33k autocompact reserve),
 // one decimal, so a color ramp can go yellow/red before autocompact looms;
 // usablePct = the same as text ("50.7%"). size/usedTok/usableSize/remaining
 // feed the hover. trap = a [1m] model or a session past 200k tokens, which
 // burns usage credits far faster than the standard window.
 // Absent only when there is neither a usage figure nor a trap; with a trap
-// but no figure, the usage readings are null (their fragments drop).
+// but no figure, the usage readings are null (a value atom over one prints
+// blank, and a tooltip word filled from one drops).
 const AUTOCOMPACT_RESERVE = 33000;
 
 function contextSensor(d) {
@@ -343,7 +345,7 @@ function fmtDur(ms) {
 
 // --- cost sensor (cost estimate, spend rate, session clock) ---------------------
 //
-// usd = "$3.42" (an estimate; the widget adds the ~), null at zero.
+// usd = "$3.42" (an estimate; already text, so the catalog adds no ornament), null at zero.
 // wallMs / wall = session wall time ("1h30m"); apiMs / api = time inside
 // the API; apiShare = api over wall, a whole percent (the "thinking ratio").
 // rate = dollars per hour projected linearly (2 decimals); rateText =
@@ -445,7 +447,7 @@ function sessionSensor(d) {
 // --- churn badge (±lines) ----------------------------------------------------
 
 // Lines added/removed this session. Readings: added, removed, net (signed
-// text, "+90" / "-5"; the widget writes it as one "net=+90" tooltip word, as
+// text, "+90" / "-5"; a tooltip writes it as one "net={churn.net}" word, as
 // a bare "+90" would collide with the tooltip's own + separators).
 // Absent when both are zero, so a read-only session stays quiet.
 function churnSensor(d) {
@@ -553,14 +555,16 @@ function petSensor(d) {
 
 // --- staleness clock ---------------------------------------------------------
 
-// "When is this data from?" (#77484) — a dim hh:mm:ss render stamp at the end
-// of the bar. Doubles as a stall detector: the payload hash is remembered per
-// session, and once the same payload has been re-rendering for >2.5 minutes
-// (a long turn — CC freezes the payload mid-turn) the stamp turns yellow with
-// a * and the hover says how long it has been frozen.
-// Readings: stamp ("12:05:09"), hm ("12:05", the stamp without its seconds:
-// what the showcase prints), frozen (bool), frozenFor ("3m20s", null
-// unless frozen). Never absent. Reads the raw payload from tick.raw.
+// "When is this data from?" (#77484) — the render time, which the shipped
+// default prints dim as hh:mm at the end of the bar (stale.hm). Doubles as a
+// stall detector: the payload hash is remembered per session, and once the
+// same payload has been re-rendering for >2.5 minutes (a long turn — CC
+// freezes the payload mid-turn) `frozen` turns true: the catalog's `mark`
+// color set paints the stamp yellow on it, and the tooltip says for how long.
+// Readings: stamp ("12:05:09", with seconds, for the tooltip), hm ("12:05",
+// the stamp without its seconds: what the showcase prints), frozen (bool),
+// frozenFor ("3m20s", null unless frozen). Never absent. Reads the raw
+// payload from tick.raw.
 function staleSensor(d, args, tick) {
   const rawJson = tick && tick.raw;
   try {
@@ -763,9 +767,10 @@ function gitIntel(cwd) {
 // --- git sensor ------------------------------------------------------------------
 //
 // Readings: ahead, behind, staged, modified, untracked, conflicts, stash
-// (each null at zero, so its fragment drops), op ("MERGE" · "REBASE" ·
-// "CHERRY-PICK" · "BISECT" · null), clean (nothing to report at all; the
-// widget shows a lone green ✔ so "nothing to report" is itself a report).
+// (each null at zero, so a value atom over it prints blank and a tooltip word
+// filled from it drops), op ("MERGE" · "REBASE" · "CHERRY-PICK" · "BISECT" ·
+// null), clean (nothing to report at all; the catalog's `state` set shows a
+// green ✔ on it, so "nothing to report" is itself a report).
 // Read in the session's current dir (else the worktree). Absent when that
 // is not a repo, or `git status` failed with nothing cached (gitIntel).
 function gitSensor(d) {
@@ -957,14 +962,17 @@ function shortBranch(b) {
 //   branch / branchShort  the worktree branch (f/first-three-words), only
 //                    with a path to open
 //   basename         the path's last folder
-//   folder           the basename when there is no branch (the widget then
-//                    shows 📂 folder instead of ⑂ branch: exactly one shows)
+//   folder           the basename when there is no branch (a bar can show it
+//                    where the branch is absent: exactly one of the two is set)
 //   wtName / wtChip  the worktree's name; wtChip = it is named differently
-//                    from its branch, so it deserves its own 📂 chip
+//                    from its branch (the catalog's `chip` set is gone; a
+//                    manifest reads wtChip with its own inline set)
 //   repoOwner / repoName / repoUrl  from workspace.repo (github.com unless
 //                    a host is given)
-//   baseBranch / baseTarget  the branch this worktree came from, and where
-//                    🌳 opens it: its GitHub tree, else the trunk folder
+//   baseBranch / baseTarget  the branch this worktree came from, and the
+//                    link to it (the catalog's open-base action opens it, the
+//                    `workspace-open` set marks it): its GitHub tree
+//                    (<repoUrl>/tree/<branch>), else the trunk folder
 function workspaceSensor(d) {
   const ws = d?.workspace;
   const wt = d?.worktree;
@@ -1003,9 +1011,10 @@ function workspaceSensor(d) {
 
 // --- transcript sensor ---------------------------------------------------------
 //
-// Readings: path / pathUrl (the transcript file: [📜] opens it in the OS
-// default app), logsDir / logsUrl (its folder: [📒] opens it; null when the
-// path has no folder part, rather than duplicating the transcript link).
+// Readings: path / pathUrl (the transcript file: the default's [📜] link opens
+// it in the OS default app), logsDir / logsUrl (its folder: its [📒] link opens
+// it; null when the path has no folder part, rather than duplicating the
+// transcript link).
 // Absent without a transcript_path.
 function transcriptSensor(d) {
   const tp = d?.transcript_path;
