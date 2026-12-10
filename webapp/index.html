@@ -243,7 +243,15 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 
 /* -- atom palette -- */
 .palette__target { font-family: var(--mono); font-size: var(--fs-s); color: var(--accent); margin: var(--gap-s) 0; }
-.palette__group { border: var(--border-w) solid var(--border); border-left: 4px solid var(--kind); border-radius: var(--radius-s); background: var(--card-bg); margin-top: var(--gap-s); padding: var(--gap-s); }
+/* a kind's box is tinted and edged in its color all round; the mark and the
+   word inside it are what name the kind (see .kind above) */
+.palette__group, .atom {
+  background: var(--card-bg); border: var(--border-w) solid var(--border);   /* where color-mix is unknown */
+  background: color-mix(in srgb, var(--kind) 7%, var(--card-bg));
+  border-color: color-mix(in srgb, var(--kind) 40%, var(--border));
+  border-radius: var(--radius-s);
+}
+.palette__group { margin-top: var(--gap-s); padding: var(--gap-s); }
 .palette__label { display: flex; gap: var(--gap-s); align-items: end; }
 .palette__label .field { flex: 1; margin-top: 0; }
 .palette__sensor { margin-top: var(--gap-s); }
@@ -253,6 +261,7 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .palette__atom {
   background: var(--panel-bg); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-s);
   padding: 0.15rem 0.45rem; font-family: var(--mono); font-size: var(--fs-s); text-align: left;
+  max-width: 100%; overflow-wrap: anywhere;   /* a long sample wraps inside the panel instead of widening the page */
 }
 .palette__atom:hover { border-color: var(--kind); color: var(--kind); }
 .palette__sample { color: var(--fg-muted); }
@@ -282,8 +291,7 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .atoms { list-style: none; margin: var(--gap-s) 0 0; padding: 0; display: grid; gap: var(--gap-s); }
 .atom {
   display: grid; grid-template-columns: 4.6rem minmax(7rem, 1fr) auto auto auto; gap: var(--gap-s); align-items: end;
-  padding: var(--gap-s); background: var(--card-bg);
-  border: var(--border-w) solid var(--border); border-left: 4px solid var(--kind); border-radius: var(--radius-s);
+  padding: var(--gap-s);   /* its tint and edge: .palette__group, .atom above */
 }
 .atom .field { margin-top: 0; }
 .atom > .kind { align-self: center; }
@@ -1069,7 +1077,7 @@ class RowsView {
       });
       return '<div class="strip__row" data-over="' + over + '">' +
         '<div class="strip__head"><span class="strip__name">' + place + "</span>" +
-        '<label class="rows__field">budget <input type="number" min="1" step="1" class="field__input" data-input="row-budget" data-row="' + row + '"' + key("row-budget", 0) + ' value="' + esc(rowDef.budget) + '"> cells</label>' +
+        '<label class="rows__field">budget <input type="number" min="1" step="1" class="field__input" data-input="row-budget" data-row="' + row + '"' + key("row-budget", 0) + ' aria-label="budget of ' + place + ', in cells" value="' + esc(rowDef.budget) + '"> cells</label>' +
         '<span class="bar__meter" data-row="' + row + '" data-over="' + over + '">' + esc(this.meterText(layout[row])) + "</span>" +
         '<span class="strip__spacer"></span>' +
         '<button class="btn btn--mini" data-act="widget-new" data-row="' + row + '"' + key("widget-new", 0) + ' aria-pressed="' + (newHere === row) + '" title="the next atom you pick starts a new widget at the end of this row">+ new widget</button>' +
@@ -1268,7 +1276,7 @@ class SettingsView {
       names.map(name => {
         const type = manifest.separators[name];
         return '<div class="rows__item"><span class="rows__name">' + esc(name) + "</span>" +
-          '<label class="rows__field">text <input type="text" class="field__input" data-input="sep-text" data-sep="' + esc(name) + '" data-k="sep-text:' + esc(name) + '" value="' + esc(type.text) + '"></label>' +
+          '<label class="rows__field">text <input type="text" class="field__input" data-input="sep-text" data-sep="' + esc(name) + '" data-k="sep-text:' + esc(name) + '" aria-label="text of separator type ' + esc(name) + '" value="' + esc(type.text) + '"></label>' +
           '<span class="rows__width" data-sep-width="' + esc(name) + '">' + esc(plural(type.width, "cell")) + "</span>" +
           '<button class="btn btn--ghost btn--mini" data-act="sep-type-remove" data-sep="' + esc(name) + '" data-k="sep-type-remove:' + esc(name) + '"' + (inUse.has(name) ? ' disabled title="in use"' : ' title="remove this type"') + ' aria-label="remove separator type ' + esc(name) + '">&#10005;</button></div>';
       }).join("") +
