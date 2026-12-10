@@ -1161,6 +1161,7 @@ check("suggested width holds 100%", () => {
 check("suggested widths for label and glyph", () => {
   assert.strictEqual(E.suggestedWidth({ label: "Σ " }, SAMPLE), 2);
   assert.strictEqual(E.suggestedWidth({ glyph: "medal" }, SAMPLE), 2);
+  assert.strictEqual(E.suggestedWidth({ glyph: "no-such-set" }, SAMPLE), 1, "an unknown set prints blank: one cell, not the length of its name");
 });
 
 check("glyphSetOf resolves ids and inline sets, else null", () => {

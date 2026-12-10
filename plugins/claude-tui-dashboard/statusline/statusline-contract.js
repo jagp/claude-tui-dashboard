@@ -320,7 +320,7 @@ function suggestedWidth(atom, sample) {
     const set = glyphSetOf(atom.glyph);
     cells = set
       ? Math.max(0, ...set.stops.map(stop => (stop && typeof stop.glyph === "string" ? cellWidth(stop.glyph) : 0)))
-      : cellWidth(atom.glyph);                                       /* a literal glyph */
+      : 0;                                       /* an unknown set prints blank (lean §5): 1 cell, below */
   } else if (typeof atom.value === "string") {
     cells = hasOwn(CATALOG.widths, atom.value) ? CATALOG.widths[atom.value] : cellWidth(formatValue(atom.value, sample));
   }
