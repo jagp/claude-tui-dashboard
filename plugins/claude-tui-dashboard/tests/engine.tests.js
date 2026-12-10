@@ -790,6 +790,7 @@ check("cache readings from the transcript tail", () => withHome(home => {
 check("stale readings: render stamp, frozen payload", () => withHome((home, state) => {
   const fresh = sense("stale", FULL);
   assert.match(fresh.stamp, /^\d\d:\d\d:\d\d$/);
+  assert.strictEqual(fresh.hm, fresh.stamp.slice(0, 5), "hm is the stamp without its seconds");
   assert.deepStrictEqual([fresh.frozen, fresh.frozenFor], [false, null]);
   writeJson(path.join(state, "meta-" + FULL.session_id + ".json"), { h: djb2(""), first: Date.now() - 200000 });
   const frozen = sense("stale", FULL);
@@ -1228,6 +1229,10 @@ check("showcase face: the pull request and CI", () =>
   assert.strictEqual(showcaseFace("pr", "ci", SAMPLE), "🔗 PR #12 🚦 5/5"));
 check("showcase face: the links and the stale stamp", () =>
   assert.strictEqual(showcaseFace("cwd", "stale", SAMPLE), "📁 [📒] [📜] 12:05"));
+check("showcase stale stamp fits a live reading: hours and minutes, never cut", () => {
+  const live = Object.assign({}, SAMPLE, { stale: { stamp: "23:59:59", hm: "23:59", frozen: false, frozenFor: null } });
+  assert.strictEqual(showcaseFace("stale", "stale", live), "23:59");
+});
 check("showcase: the two whole rows equal spec 3.1", () =>
   assert.deepStrictEqual(E.previewRows(DEFAULT_MANIFEST, SAMPLE, 0).map(row => row.trimEnd()), SHOWCASE_ROWS));
 check("showcase with no readings shows placeholders, not blank rows", () => {

@@ -108,6 +108,8 @@ NORMAL 💭 ⚡ 🤖 reviewer  🎨 explanatory │ ⑂ f/dashboard-possibility-
 ```
 
 
+The stamp closing row 2 is `stale.hm`, hours and minutes (user, 2026-12-09); the sensor's `stamp` keeps its seconds for the tooltip.
+
 `[📒]` and `[📜]` are one glyph atom each: the showcase writes an inline glyph set whose stop carries the whole face, brackets included, so they vanish with the glyph (D21; user, 2026-12-09). The catalog's own sets stay bare.
 
 Declared widths, in order. Row 1: badge 3, gauge 6, trap 1, 5h window 12, 7d window 7, burn 18, tokens 9, cost 7, spend 9, clock 9, cache 7, session 22, pet 2, churn 9. Row 2: vim 6, thinking 2, fast 2, agent 12, style 14, branch 32, git 12, PR 9, CI 7, cwd 2, logs 4, transcript 4, stale 5. Dropped from today's four rows: `account`, `repo`, `issues`, `base`, `dirs`, `usage-na`. They stay buildable from the catalog.

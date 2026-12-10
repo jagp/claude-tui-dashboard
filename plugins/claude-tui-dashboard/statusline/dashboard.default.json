@@ -161,7 +161,7 @@
       { "sep": "space" },
       { "id": "stale",
         "tooltip": ["rendered", "{stale.stamp}", ["payload-frozen", "{stale.frozenFor}", "(long-turn?)"]],
-        "atoms": [ { "value": "stale.stamp", "color": "mark", "width": 5 } ] }
+        "atoms": [ { "value": "stale.hm", "color": "mark", "width": 5 } ] }
     ] }
   ]
 }

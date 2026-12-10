@@ -25,7 +25,7 @@
   "modes": {"vim": "NORMAL", "thinking": true, "fast": true, "agentName": "reviewer", "agentShort": "reviewer", "style": "explanatory", "addedDirs": [], "addedCount": null, "addedList": null},
   "account": {"email": "dev@example.com", "org": "Example Org"},
   "pet": {"score": 150, "level": 2, "mood": "busy", "fedK": 96, "alive": "1h30m", "lines": 150},
-  "stale": {"stamp": "12:05", "frozen": false, "frozenFor": null},
+  "stale": {"stamp": "12:05:09", "hm": "12:05", "frozen": false, "frozenFor": null},
   "workspace": {
     "branch": "feature/dashboard-possibility-space",
     "branchShort": "f/dashboard-possibility-space",
