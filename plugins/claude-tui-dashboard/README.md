@@ -7,74 +7,127 @@ vital signs read off self-ordering glyphs and threshold colors — no legend
 needed.
 
 ```
-🏆● ▅ 42%  ⚠ ⌛ 77% [10:40]  │ 📅 39% [8/5 19:20]    ◒                       Σ 96310     ~$3.42
-💸 $2.28/h ⏱ 1h30m   ◒        dashboard-possibility    🐉 14:32:07  +120-30      NORMAL  💭 ⚡ 🤖 reviewer     🎨 explanatory
-⑂ f/dashboard-possibility-space  ●3 ✚1                    🔗 PR #12                 📂 dashboard-possibility-space
-📁 cwd [📒] [📜] [🌳]
+🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐣 +120  -30
+NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory │ ⑂ f/dashboard-possibility-space   ↑2  ●3  ✚1     │ 🔗 PR #12     🚦 5/5    │ 📁 [📒] [📜] 12:05
 ```
 
-Every row is a **manifest** (`statusline/dashboard.default.json`, or your own
-`~/.claude/dashboard.json`): widgets with fixed widths, so nothing shifts
-from render to render. A widget waiting for data shows a dim spinning ◐; one
-with nothing to say stays blank at its width. See [The manifest](#the-manifest).
+That is the shipped bar, drawn from sample readings. It is a showcase of what
+the manifest can do, not a limit on it. The bar comes from a **manifest**
+(`statusline/dashboard.default.json`, or your own `~/.claude/dashboard.json`):
+each widget is a string of atoms (fixed text, a sensor reading, or a glyph),
+and every atom has a width in cells, so nothing shifts from render to render.
+A widget waiting for data shows a dim spinning ◐ at its width. See
+[The manifest](#the-manifest).
 
 ## What each piece means
 
-**Rows 1–2 — vitals** (green/yellow/red = each meter's own thresholds)
+**Row 1: vitals** (green/yellow/red = each meter's own thresholds)
 
 | Piece | Meaning |
 |-------|---------|
-| 🥉 🥈 🥇 🏆 | Model as a medal ladder: haiku → sonnet → opus → fable (🎖️ = unknown model) |
-| ○ ◐ ● ◉ ★ | Reasoning effort: low → medium → high → xhigh (ultracode) → max (yellow star) |
-| ▁▃▅▇█ `42%` | Context-window fill. Colored by the honest **autocompact-aware usable %** (window − 33k reserve — hover for the math), so it warns *before* autocompact looms |
-| ⚠ | 1M-context / usage-credit trap: a `[1m]` model or >200k session burns credits fast |
-| ⌛ `77% [15:20]` | 5-hour rate-limit window: **remaining** % (colored) and the reset time |
-| 📅 `39% [8/5 19:20]` | 7-day window, same format (`usage n/a` when the payload reports no windows) |
-| 🔋/🪫 `4.2%/h empty ~18:40` | Burn rate + depletion ETA, projected from render-to-render history. 🪫 red = you run dry **before** the reset |
-| Σ `96310` | Exact session token count — raw digits, never abbreviated (hover: per-stream breakdown + cache hit rate) |
-| ~$`3.42` | Estimated session cost (hover: wall vs API time) |
-| 💸 `$2.28/h` | Spend rate, projected linearly (shown after 10 min) |
-| ⏱ `1h30m` | Session wall clock (hover: API share — the "thinking ratio") |
-| 🔥 `4:12` / 🧊 | Prompt-cache warmth: countdown to TTL expiry, sensed from the transcript tail; 🧊 = cold, next message re-pays the cache write |
-| `my-session` | Session chip, hue hashed from the session id (stable across panes); click copies the id |
-| `+120-30` | Lines added/removed this session (hidden at zero) |
-| `NORMAL` 💭 ⚡ 🤖 🎨 📂+n | Mode chips, blank when off: vim mode (INSERT green / VISUAL magenta), thinking, fast mode, agent, output style, added workspace dirs |
-| 👤 | Account chip — hover shows which account this terminal burns quota on |
-| 🥚🐣🐥🦕🐉 | Session buddy: grows with lines + minutes + tokens; hover shows its level, kaomoji mood (reads real context/quota pressure), and vitals. `CLAUDE_TUI_DASHBOARD_NO_PET=1` hides it |
-| `14:32:07` | Staleness clock: when this render happened; turns yellow with a `*` when the payload has been frozen >2.5 min (long turn) |
+| 🥉 🥈 🥇 🏆 | Model as a medal ladder: haiku, sonnet, opus, fable (🎖️ = unknown model) |
+| ○ ◐ ● ◉ ★ | Reasoning effort: low, medium, high, xhigh (ultracode), max (yellow star) |
+| ▁▃▅▇█ `42%` | Context-window fill, colored by the autocompact-aware usable % (window minus the 33k reserve; hover for the math), so it warns before autocompact looms |
+| ⚠ | 1M-context trap: a `[1m]` model or a session over 200k burns usage credits fast |
+| `5h 77% 14:40` | 5-hour rate-limit window: **remaining** % (colored) and the reset time |
+| `7d 77%` | 7-day window, remaining % (hover for the reset stamp) |
+| 🔋/🪫 `4.2%/h → 18:40` | Burn rate and the time the 5-hour window runs empty, projected from render-to-render history. 🪫 means you run dry before the reset |
+| Σ `96310` | Exact session token count, raw digits (hover: per-stream breakdown and cache hit rate) |
+| `$3.42` | Estimated session cost (hover: wall vs API time) |
+| `$2.28/h` | Spend rate, projected linearly |
+| ⏱ `1h30m` | Session wall clock (hover: API share, the "thinking ratio") |
+| 🔥 `4:12` / 🧊 | Prompt-cache warmth: countdown to the cache TTL, read from the transcript tail. 🧊 = cold, so the next message re-pays the cache write |
+| `my-session` | Session name, hue hashed from the session id so it is stable across panes; click copies the id |
+| 🥚🐣🐥🦕🐉 | Session buddy: grows with lines, minutes and tokens (hover for its level and mood). `CLAUDE_TUI_DASHBOARD_NO_PET=1` hides it |
+| `+120 -30` | Lines added and removed this session |
 
-**Rows 3–4 — navigation (every item is an OSC 8 hyperlink; Ctrl/Alt+click)**
+**Row 2: modes and navigation** (a link is an OSC 8 hyperlink; Ctrl/Alt+click)
 
-| Link | Opens |
-|------|-------|
-| ⑂ `f/branch-name` / 📂 `folder` | The branch/worktree folder in your file manager (branch names compact to `f/first-three-words`; 📂 and the folder name when there is no branch) |
-| 📂 `worktree-name` | The worktree, when it is named differently from its branch |
-| ↑2 ↓1 ●3 ✚1 …1 ✖1 ⚑2 | Git intel: ahead/behind, staged, modified, untracked, conflicts, stash — plus a red `MERGE`/`REBASE`/`CHERRY-PICK`/`BISECT` flag when an operation is in progress; a lone green ✔ = clean |
-| 🔗 `PR #12` | The pull request on GitHub, colored by review state (green approved · red changes requested · yellow pending · dim draft); hidden along with 🚦 once `gh` reports it merged or closed |
-| 🚦 `2/3` | CI check rollup (via `gh`, refreshed in a detached child — renders never block); click opens the checks page |
-| 🌐 / 🐛 / 📁 | The repo and its issues on GitHub (when the payload names a repo), and the current folder |
-| [📒] | The Claude Code logs folder for this session |
-| [📜] | The session transcript file |
-| [🌳] | The base branch on GitHub (or the trunk folder locally) |
+| Piece | Meaning |
+|-------|---------|
+| `NORMAL` 💭 ⚡ 🤖 `name` 🎨 `style` | Mode marks, blank when off: vim mode (INSERT green, VISUAL magenta), thinking, fast mode, agent, output style |
+| ⑂ `f/branch-name` | Link: opens the branch folder in your file manager (long branch names are shortened to `f/first-three-words`) |
+| ↑2 ●3 ✚1 | Git counts: ahead, staged, modified. Each mark vanishes with its count |
+| 🔗 `PR #12` | Link: the pull request on GitHub, colored by review state (green approved, red changes requested, yellow pending, dim draft) |
+| 🚦 `5/5` | CI checks passed over total (via `gh`, refreshed in a detached child so renders never block); click opens the checks page |
+| 📁 | Link: the current folder |
+| [📒] | Link: the Claude Code logs folder for this session |
+| [📜] | Link: the session transcript file |
+| `12:05` | When this render happened (hover: how long the payload has been frozen during a long turn) |
+
+The sensors also read the account (email and organization), the other git
+counts (behind, untracked, conflicts, stash, an operation in progress) and the
+repository's URLs. The shipped bar leaves them out; add them with the
+[webapp](../../webapp/README.md).
 
 ## The manifest
 
 The bar is `~/.claude/dashboard.json` when that file is a valid `version: 2`
-manifest, else the shipped `dashboard.default.json`. (A missing file, bad
-JSON, or an old `version: 1` export all fall back to the default, silently.)
-The webapp in `webapp/` edits and exports the same format; the full rules are
-in `docs/superpowers/specs/2026-11-22-widget-engine-lean.md`.
+manifest, else the shipped `dashboard.default.json`. A missing file, bad JSON,
+an old `version: 1` export, or a file in the earlier version 2 shape (one with
+a top-level `widgets` list) all fall back to the default, silently. If you
+have such a file, rebuild the bar in the [webapp](../../webapp/README.md) or
+rewrite it by hand.
 
-- **`rows`**: in order, each with a default `separator` (`space` or `pipe`)
-  and a `budget` (its width in cells, which the webapp enforces).
-- **`widgets`**: each has an `id`, a `row`, a `slot` (sort order), a
-  `width` in cells, the `sensors` it reads, and a `label` template such as
-  `"Σ {total}"`, plus optional `tooltip`, `action`, `color`, `dress`
-  (`plain` · `link` · `button`), `ramps` (thresholds → glyphs and colors)
-  and `hideAbsent` (blank instead of the ◐ placeholder while it has no data).
-- A widget always takes exactly its `width`: short text is padded, long text
-  ends in `…`. The engine never reflows a row, even when the terminal is
-  narrower than it.
+The webapp edits and exports the same format. The full rules are in
+[`docs/superpowers/specs/2026-11-22-widget-engine-lean.md`](../../docs/superpowers/specs/2026-11-22-widget-engine-lean.md).
+The short version:
+
+```json
+{
+  "version": 2,
+  "separator": "space",
+  "separators": {
+    "space": { "text": " ", "width": 1 },
+    "pipe": { "text": " │ ", "width": 3 }
+  },
+  "rows": [
+    { "budget": 60, "items": [
+      { "id": "badge",
+        "atoms": [ { "glyph": "medal", "width": 2 }, { "glyph": "effort", "width": 1 } ] },
+      { "sep": "space" },
+      { "id": "context",
+        "tooltip": ["ctx", "{context.used}%", "used"],
+        "atoms": [ { "label": "ctx ", "width": 4 },
+                   { "value": "context.percent", "color": "context-heat", "width": 4 } ] },
+      { "sep": "pipe" },
+      { "id": "cost", "atoms": [ { "value": "cost.usd", "width": 8 } ] }
+    ] }
+  ]
+}
+```
+
+- **`rows`**: printed in order. Each has a `budget` (its width in cells, which
+  the webapp enforces) and `items`, printed left to right in the order listed.
+- **An item** is a widget or a separator. A separator is `{ "sep": "space" }`
+  (or `pipe`, or a type you define under `separators`). Separators are items
+  you place; nothing is inserted for you at render time. A row of widgets with
+  no separator items prints them touching.
+- **A widget** has an `id` and a list of `atoms`, plus optional `tooltip`,
+  `action` (what a click does, such as `claudectl://copy/{session.id}`),
+  `dress` (`"link"` gives it the link look; it needs a tooltip or an action), `hideAbsent` and `args` (for a sensor that
+  takes arguments, such as which rate-limit window to read).
+- **An atom** is exactly one of `{ "label": "text" }`, a fixed string;
+  `{ "value": "sensor.reading" }`, a live reading; or `{ "glyph": "medal" }`,
+  one glyph picked by a reading. Each atom needs a `width` in terminal cells
+  and may have a `color`: a name (`dim`, `red`, `green`, `yellow`, `magenta`,
+  `cyan`), `256:N` for a 256-color index, or a set whose stops carry colors,
+  such as `context-heat`.
+- **Units come with the reading.** `context.percent` prints `42%` and
+  `burn.rateText` prints `4.2%/h`. You don't write the unit.
+- **Every atom states its width.** The engine never works one out. Text too
+  long for its width is cut and ends in `…`; shorter text is padded with
+  spaces. A row is never reflowed, even when the terminal is narrower than it,
+  and the webapp preview matches what the terminal prints.
+- **No data.** A widget whose sensors have nothing to report shows the
+  animated placeholder at its full width. Set `hideAbsent` on the bar or on
+  one widget to show blank cells instead. Either way the cells stay reserved.
+  The shipped bar keeps the placeholder.
+- **A mark that vanishes with its reading** (the ↑ before the ahead count, the
+  🤖 before the agent name) is a glyph atom with an inline set. See
+  [`docs/customizing-glyphs.md`](docs/customizing-glyphs.md).
+- **Brackets and other decoration** are plain characters: in a label
+  (`{ "label": "[", "width": 1 }`) or in a glyph's face, as `[📒]` is.
 
 ## Hover tooltips
 
@@ -176,24 +229,26 @@ bundled conpty.dll strips OSC 8 hyperlinks entirely — set it to `false`.
 
 ## Customizing the glyphs
 
-Both badge scales are ramps on the `badge` widget in the manifest
-(`statusline/dashboard.default.json`; copy it to `~/.claude/dashboard.json`
-to change it). `docs/customizing-glyphs.md` catalogs
-ready-made alternative ramps (psychology 😴🙂🤔🧐🤯, caffeine, spiciness,
-creature-size, gemstones, …) plus terminal-rendering caveats (avoid ZWJ
-sequences; text-glyph ramps are the width-safe choice).
+The badges and gauges are glyph sets: named lists of glyphs that a reading
+picks from (`medal`, `effort`, `gauge` and so on). Copy
+`statusline/dashboard.default.json` to `~/.claude/dashboard.json` to change
+which set an atom uses, or to write your own set inline.
+`docs/customizing-glyphs.md` explains both, and catalogs ready-made
+alternative scales (psychology 😴🙂🤔🧐🤯, caffeine, spiciness, creature-size,
+gemstones, …) with terminal-rendering caveats (avoid ZWJ sequences; text-glyph
+scales are the width-safe choice).
 
 ## Files
 
 ```
 statusline/statusline.js           the statusline (deployed to ~/.claude)
-statusline/statusline-contract.js  widget-engine rules, shared with the webapp (deployed beside it)
-statusline/dashboard.default.json  the shipped bar: a v2 manifest (deployed beside it)
+statusline/statusline-contract.js  the manifest rules and glyph catalog, shared with the webapp (deployed beside it)
+statusline/dashboard.default.json  the shipped two-row bar: a v2 manifest (deployed beside it)
 statusline/claudectl-register.ps1  Windows protocol installer (idempotent, HKCU)
 statusline/claudectl-handler.ps1   protocol handler — read-only, Explorer-only
 statusline/claudectl-unregister.ps1  full reversal incl. statusline restore
 statusline/claudectl.vbs           windowless launcher (no console flash)
 skills/activate-dashboard, skills/deactivate-dashboard, skills/diagnose   the /claude-tui-dashboard:* skills
 skills/diagnose                    gate-by-gate link troubleshooting
-docs/customizing-glyphs.md         alternative glyph ramps + caveats
+docs/customizing-glyphs.md         glyph sets, inline sets, alternative scales + caveats
 ```
