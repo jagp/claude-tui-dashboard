@@ -126,6 +126,83 @@ check("the editor operations never change their input and never throw on a bad a
   assert.deepStrictEqual(C.moveItem(m, 0, 9, 0, 0), m);
   assert.deepStrictEqual(C.moveItem(m, 0, 0, 5, 0), m);
 });
+/* the position rule (the editor operations' header in the shared file):
+   an item is PUT at an integer clamped into the row, anything else = the end;
+   an item is TAKEN only from an integer position inside the row */
+check("a negative or non-integer position: put positions clamp, take positions take nothing", () => {
+  const m = oneRow([W("a"), { sep: "pipe" }, W("b")]);
+  assert.deepStrictEqual(kinds(C.insertWidget(m, 0, -1, W("n"))), ["n", "space", "a", "pipe", "b"]);     /* negative: the start */
+  assert.deepStrictEqual(kinds(C.insertWidget(m, 0, -99, W("n"))), ["n", "space", "a", "pipe", "b"]);
+  [1.5, NaN, undefined, null, "1", Infinity].forEach(position =>
+    assert.deepStrictEqual(kinds(C.insertWidget(m, 0, position, W("n"))), ["a", "pipe", "b", "space", "n"], "insert at " + String(position)));
+  [-1, -99, 3, 1.5, NaN, undefined, null, "1", Infinity].forEach(position => {
+    assert.deepStrictEqual(C.removeItem(m, 0, position), m, "remove at " + String(position));
+    assert.deepStrictEqual(C.moveItem(m, 0, position, 0, 0), m, "move from " + String(position));
+  });
+  assert.deepStrictEqual(kinds(C.moveItem(m, 0, 2, 0, -1)), ["b", "a", "pipe"]);                         /* to: negative = the start */
+  assert.deepStrictEqual(kinds(C.moveItem(m, 0, 0, 0, 1.5)), ["pipe", "b", "a"]);                        /* to: not an integer = the end */
+  [-1, 1.5, "0", NaN].forEach(row => {
+    assert.deepStrictEqual(C.insertWidget(m, row, 0, W("n")), m, "insert into row " + String(row));
+    assert.deepStrictEqual(C.removeItem(m, row, 0), m, "remove from row " + String(row));
+  });
+});
+check("insertWidget places a copy of the widget, not the caller's object", () => {
+  const widget = W("n");
+  const out = C.insertWidget(oneRow([]), 0, 0, widget);
+  assert.notStrictEqual(out.rows[0].items[0], widget);
+  assert.notStrictEqual(out.rows[0].items[0].atoms, widget.atoms);
+  widget.atoms[0].label = "changed later";
+  widget.id = "renamed";
+  assert.deepStrictEqual(out.rows[0].items[0], W("n"));
+});
+check("the editor operations never throw: a manifest that is not an object gives the default manifest", () => {
+  const cyclic = { version: 2, rows: [] }; cyclic.self = cyclic;
+  [undefined, null, 7, "text", [], [oneRow([])], cyclic, { rows: 1n }].forEach(garbage => {
+    assert.deepStrictEqual(C.insertWidget(garbage, 0, 0, W("n")), C.defaultManifest());
+    assert.deepStrictEqual(C.removeItem(garbage, 0, 0), C.defaultManifest());
+    assert.deepStrictEqual(C.moveItem(garbage, 0, 0, 0, 0), C.defaultManifest());
+  });
+  /* an object without usable rows is copied and left alone, as before */
+  [{}, { rows: "x" }, { rows: [null] }, { rows: [{ budget: 5 }] }].forEach(odd => {
+    assert.deepStrictEqual(C.insertWidget(odd, 0, 0, W("n")), odd);
+    assert.deepStrictEqual(C.removeItem(odd, 0, 0), odd);
+    assert.deepStrictEqual(C.moveItem(odd, 0, 0, 0, 0), odd);
+  });
+});
+check("insertWidget inserts nothing when the widget is not an object", () => {
+  const m = oneRow([W("a")]);
+  const cyclic = { id: "loop" }; cyclic.self = cyclic;
+  [null, undefined, 7, "widget", [W("n")], cyclic].forEach(notWidget =>
+    assert.deepStrictEqual(C.insertWidget(m, 0, 1, notWidget), m, String(notWidget)));
+});
+check("newAtom returns null for an unknown kind and for a glyph object that is no inline set", () => {
+  ["sep", "", undefined, null, "Label", 7].forEach(kind => assert.strictEqual(C.newAtom(kind, "x", SAMPLE), null, String(kind)));
+  [{ on: "a.b" }, { on: "a.b", stops: "none" }, {}, []].forEach(notSet => assert.strictEqual(C.newAtom("glyph", notSet, SAMPLE), null, JSON.stringify(notSet)));
+  assert.doesNotThrow(() => C.newAtom("label", { toString() { throw new Error("no text"); } }, SAMPLE));
+  assert.doesNotThrow(() => C.newAtom("value", "cost.usd", undefined));
+});
+check("newAtom copies an inline glyph set and proposes its widest glyph", () => {
+  const set = { on: "git.clean", stops: [{ is: true, glyph: "ok" }, { glyph: "dirty" }] };
+  const atom = C.newAtom("glyph", set, SAMPLE);
+  assert.deepStrictEqual(atom, { glyph: set, width: 5 });
+  assert.notStrictEqual(atom.glyph, set);
+  assert.notStrictEqual(atom.glyph.stops, set.stops);
+  set.stops[0].glyph = "changed later";
+  assert.strictEqual(atom.glyph.stops[0].glyph, "ok");
+});
+check("newAtom proposes one cell for a glyph set the catalog doesn't have", () => {
+  assert.deepStrictEqual(C.newAtom("glyph", "nosuch", SAMPLE), { glyph: "nosuch", width: 1 });
+  assert.deepStrictEqual(C.newAtom("glyph", "a-much-longer-unknown-set-name", SAMPLE).width, 1);
+});
+check("everything newAtom returns is an atom validateManifest accepts", () => {
+  const refs = [["label", ""], ["label", "x"], ["value", "no.such"], ["glyph", "nosuch"], ["glyph", "medal"],
+    ["glyph", { on: "a.b", stops: [] }], ["glyph", { on: "a.b" }], ["glyph", null], ["glyph", 7], ["other", "x"]];
+  refs.forEach(([kind, ref], index) => {
+    const atom = C.newAtom(kind, ref, SAMPLE);
+    if (atom === null) return;
+    assert.deepStrictEqual(C.validateManifest(C.insertWidget(C.defaultManifest(), 0, 0, { id: "w" + index, atoms: [atom] })), { ok: true }, kind + " " + JSON.stringify(ref));
+  });
+});
 check("newAtom proposes the suggested width", () => {
   assert.strictEqual(C.newAtom("value", "context.percent", SAMPLE).width, C.suggestedWidth({ value: "context.percent" }, SAMPLE));
   assert.deepStrictEqual(C.newAtom("label", "ctx ", SAMPLE), { label: "ctx ", width: 4 });

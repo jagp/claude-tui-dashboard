@@ -729,32 +729,63 @@ function toManifest(state) {
    live here so they are pure and tested without a browser
    (tests/webapp/contract.tests.js). Each one:
      1. deep-copies the manifest (the caller's copy is never changed)
-     2. finds rows[rowIndex].items; a row or position that doesn't exist
-        returns the copy unchanged (never throws)
-     3. changes that one array and returns the copy */
+     2. finds rows[rowIndex].items; a row that doesn't exist (rowIndex must
+        be an integer naming a row with an items list) returns the copy
+        unchanged
+     3. changes that one array and returns the copy
+   None of them throws, whatever it is given:
+     a manifest that is not a JSON object (undefined, a string, an array,
+     something JSON can't copy)    -> defaultManifest(), as fromManifest and
+                                      toManifest answer the same garbage
+     a widget that is not an object -> the copy unchanged (nothing inserted)
+   One rule for positions, used by all three:
+     where an item is TAKEN from (removeItem, moveItem's fromPos), the position
+       must be an integer inside the row; anything else (negative, past the
+       end, 1.5, NaN, a string) takes nothing: the copy comes back unchanged
+     where an item is PUT (insertWidget, moveItem's toPos), an integer is
+       clamped into the row (negative = the start, past the end = the end);
+       anything that is not an integer means the end */
 const isSeparatorItem = item => !!item && typeof item.sep === "string";   /* the same test layoutBar uses */
 const isWidgetItem = item => !!item && typeof item === "object" && !isSeparatorItem(item);
+const isPlainObject = value => !!value && typeof value === "object" && !Array.isArray(value);
+
+/* a deep copy of a plain object, or null when it is not one or can't be
+   copied (a cycle, a BigInt): the editor operations' "never throws" */
+function copyOrNull(value) {
+  if (!isPlainObject(value)) return null;
+  try { return deepCopy(value); } catch (error) { return null; }
+}
 
 /* the items array of one row of `manifest`, or null when there is no such row */
 function rowItems(manifest, rowIndex) {
-  const rowDef = manifest && Array.isArray(manifest.rows) ? manifest.rows[rowIndex] : null;
+  const rowDef = manifest && Array.isArray(manifest.rows) && Number.isInteger(rowIndex) ? manifest.rows[rowIndex] : null;
   return rowDef && Array.isArray(rowDef.items) ? rowDef.items : null;
 }
 
+/* where an item is put in `items` (the position rule above) */
+function putPosition(position, items) {
+  return Math.min(Math.max(0, Number.isInteger(position) ? position : items.length), items.length);
+}
+/* whether an item can be taken from `items` at `position` (the position rule above) */
+function canTake(position, items) {
+  return Number.isInteger(position) && position >= 0 && position < items.length;
+}
+
 /* insertWidget(manifest, rowIndex, position, widget) -> new manifest
-   1. put the widget at `position` (clamped to the row: past the end = the end)
+   1. put a copy of the widget at `position` (the position rule above)
    2. D17: where the item now on its right is a widget, put the manifest's
       default separator between them; then the same on its left. Right first,
       so the widget's own index doesn't move under us.
    Nothing is added at a row edge or beside an existing separator. This is
    the only place a separator is ever added for the user. */
 function insertWidget(manifest, rowIndex, position, widget) {
-  const next = deepCopy(manifest);
-  const items = rowItems(next, rowIndex);
-  if (!items) return next;
-  const at = Math.min(Math.max(0, Number.isInteger(position) ? position : items.length), items.length);
+  const next = copyOrNull(manifest);
+  if (!next) return defaultManifest();
+  const items = rowItems(next, rowIndex), placed = copyOrNull(widget);
+  if (!items || !placed) return next;
+  const at = putPosition(position, items);
   const separator = () => ({ sep: typeof next.separator === "string" && next.separator ? next.separator : "space" });
-  items.splice(at, 0, deepCopy(widget));
+  items.splice(at, 0, placed);
   if (isWidgetItem(items[at + 1])) items.splice(at + 1, 0, separator());
   if (isWidgetItem(items[at - 1])) items.splice(at, 0, separator());
   return next;
@@ -764,23 +795,25 @@ function insertWidget(manifest, rowIndex, position, widget) {
    item. Separators beside a removed widget stay (D17: only the user removes
    them); removing a separator lets its neighbours abut. */
 function removeItem(manifest, rowIndex, position) {
-  const next = deepCopy(manifest);
+  const next = copyOrNull(manifest);
+  if (!next) return defaultManifest();
   const items = rowItems(next, rowIndex);
-  if (items && Number.isInteger(position) && position >= 0 && position < items.length) items.splice(position, 1);
+  if (items && canTake(position, items)) items.splice(position, 1);
   return next;
 }
 
 /* moveItem(manifest, fromRow, fromPos, toRow, toPos) -> new manifest
    1. take the item out of its row
    2. put it back at `toPos` of the target row: the index it has afterwards
-      (clamped; past the end = the end)
+      (the position rule above)
    Nothing else moves, appears or goes: no separator follows a widget. */
 function moveItem(manifest, fromRow, fromPos, toRow, toPos) {
-  const next = deepCopy(manifest);
+  const next = copyOrNull(manifest);
+  if (!next) return defaultManifest();
   const source = rowItems(next, fromRow), target = rowItems(next, toRow);
-  if (!source || !target || !Number.isInteger(fromPos) || fromPos < 0 || fromPos >= source.length) return next;
+  if (!source || !target || !canTake(fromPos, source)) return next;
   const [item] = source.splice(fromPos, 1);
-  target.splice(Math.min(Math.max(0, Number.isInteger(toPos) ? toPos : target.length), target.length), 0, item);
+  target.splice(putPosition(toPos, target), 0, item);
   return next;
 }
 
@@ -788,13 +821,21 @@ function moveItem(manifest, fromRow, fromPos, toRow, toPos) {
    (D15: a proposal; the user may type any other width into the manifest)
      "label"  ref = the text            { label: ref, width }
      "value"  ref = "<sensor>.<reading>" { value: ref, width }
-     "glyph"  ref = a catalog set id, or an inline set   { glyph: ref, width }
-   any other kind -> null */
+     "glyph"  ref = a catalog set id     { glyph: ref, width }; an id the
+                    catalog doesn't have prints blank, so it proposes 1 cell
+              ref = an inline set        { glyph: a copy of it, width }
+   Returns null, and never throws, for anything that would not be a valid
+   atom (isAtom): another kind, or a glyph ref that is an object but not a
+   usable inline set (no stops list). */
 function newAtom(kind, ref, sample) {
-  if (kind !== "label" && kind !== "value" && kind !== "glyph") return null;
-  const atom = { [kind]: kind === "glyph" && ref && typeof ref === "object" ? deepCopy(ref) : String(ref) };
-  atom.width = suggestedWidth(atom, sample);
-  return atom;
+  try {
+    if (kind !== "label" && kind !== "value" && kind !== "glyph") return null;
+    const inline = kind === "glyph" && ref !== null && typeof ref === "object";
+    if (inline && !glyphSetOf(ref)) return null;
+    const atom = { [kind]: inline ? deepCopy(ref) : String(ref) };
+    atom.width = kind === "glyph" && !glyphSetOf(atom.glyph) ? 1 : suggestedWidth(atom, sample);
+    return atom;
+  } catch (error) { return null; }
 }
 
 /* Node (the engine and its tests) gets the functions as a module; in the
