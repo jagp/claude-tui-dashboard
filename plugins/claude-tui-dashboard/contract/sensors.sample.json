@@ -3,7 +3,8 @@
     "PURPOSE: sample readings for every sensor, so the webapp preview has data to show.",
     "Used by: the webapp (embedded as SAMPLE_READINGS; a webapp test checks the copy matches this file) and the engine's sensor test.",
     "One entry per sensor id in the August draft section 7, with exactly that sensor's reading keys.",
-    "Values are what plugins/claude-tui-dashboard/tests/fixtures/full.json should produce."
+    "Values are modelled on plugins/claude-tui-dashboard/tests/fixtures/full.json (the same model, cost, context, tokens, session, modes), not produced from it: workspace, pr, ci and transcript use placeholder names (you/my-repo) and paths, burn, cache, stale and account come from state files and the clock, and the pet readings are what the pet sensor computes from this sample's own churn, wall time and tokens (150 lines + 90 min + 96.31 ktok = 336.31, level 5).",
+    "A reading that is null here is one the sensor leaves null at zero or when it does not apply (ci.fail, ci.pending, git.behind, ...); CATALOG.widths sizes those."
   ],
   "identity": {"model": {"tier": "fable", "name": "Fable 5"}, "effort": {"level": "high"}, "version": "2.0.32"},
   "context": {"used": 42.3, "percent": 42, "size": 200000, "usedTok": 84600, "usableSize": 167000, "usable": 50.7, "usablePct": "50.7%", "remaining": 57.7, "trap": true},
@@ -24,7 +25,7 @@
   "churn": {"added": 120, "removed": 30, "net": "+90"},
   "modes": {"vim": "NORMAL", "thinking": true, "fast": true, "agentName": "reviewer", "agentShort": "reviewer", "style": "explanatory", "addedDirs": [], "addedCount": null, "addedList": null},
   "account": {"email": "dev@example.com", "org": "Example Org"},
-  "pet": {"score": 150, "level": 2, "mood": "busy", "fedK": 96, "alive": "1h30m", "lines": 150},
+  "pet": {"score": 336.31, "level": 5, "mood": "busy", "fedK": 96, "alive": "1h30m", "lines": 150},
   "stale": {"stamp": "12:05:09", "hm": "12:05", "frozen": false, "frozenFor": null},
   "workspace": {
     "branch": "feature/dashboard-possibility-space",
@@ -34,12 +35,12 @@
     "basename": "my-repo",
     "folder": null,
     "wtName": "dashboard-possibility-space",
-    "wtChip": false,
+    "wtChip": true,
     "repoOwner": "you",
     "repoName": "my-repo",
     "repoUrl": "https://github.com/you/my-repo",
     "baseBranch": "develop",
-    "baseTarget": "develop"
+    "baseTarget": "https://github.com/you/my-repo/tree/develop"
   },
   "git": {
     "ahead": 2,
@@ -61,8 +62,8 @@
   "ci": {
     "tally": "5/5",
     "pass": 5,
-    "fail": 0,
-    "pending": 0,
+    "fail": null,
+    "pending": null,
     "total": 5,
     "checksUrl": "https://github.com/you/my-repo/pull/12/checks"
   },

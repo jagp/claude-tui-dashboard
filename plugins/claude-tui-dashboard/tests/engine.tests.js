@@ -1219,7 +1219,7 @@ check("suggested width of a percent reading holds 100%", () => {
        changes them on purpose. Every expected string is spec §3.1, rendered
        from sensors.sample.json (trailing pad cells are trimmed). */
 const SHOWCASE_ROWS = [
-  "🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐣 +120  -30",
+  "🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐉 +120  -30",
   "NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory │ ⑂ f/dashboard-possibility-space   ↑2  ●3  ✚1     │ 🔗 PR #12     🚦 5/5    │ 📁 [📒] [📜] 12:05"
 ];
 /* the face of the items from widget `first` to widget `last` (inclusive, separators between kept) */
@@ -1259,7 +1259,7 @@ check("showcase face: the burn", () =>
 check("showcase face: tokens, cost, spend, clock, cache", () =>
   assert.strictEqual(showcaseFace("tokens", "cache", SAMPLE), "Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12"));
 check("showcase face: the session, the pet, the churn", () =>
-  assert.strictEqual(showcaseFace("session", "churn", SAMPLE), "dashboard-possibility  🐣 +120  -30"));
+  assert.strictEqual(showcaseFace("session", "churn", SAMPLE), "dashboard-possibility  🐉 +120  -30"));
 check("showcase face: the modes", () =>
   assert.strictEqual(showcaseFace("vim", "style", SAMPLE), "NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory"));
 check("showcase face: the branch and the git counts", () =>
