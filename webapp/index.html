@@ -741,6 +741,11 @@ const SAMPLE_READINGS = {
      a new atom       newAtom(kind, ref, sample): suggested width  (lean D15)
      a new widget     insertWidget: the default separator          (lean D17)
    It makes no layout or rendering decision of its own.
+
+   Laid out so node can run it without a browser
+   (tests/webapp/contract.tests.js loads this script in a vm with a stub
+   document): the section "pure logic" below touches no DOM at all, and
+   nothing reads the DOM before `new App()` at the very end.
    ============================================================ */
 
 /* ---------------- data ---------------- */
@@ -829,6 +834,126 @@ function optionsHtml(pairs, current, unlistedText) {
   return all.map(pair => '<option value="' + esc(pair[0]) + '"' + (pair[0] === current ? " selected" : "") + ">" + esc(pair[1]) + "</option>").join("");
 }
 
+/* ---------------- pure logic: no DOM, no storage ----------------
+   Everything the page works out from a manifest, as plain functions of
+   their arguments, so tests/webapp/contract.tests.js can call them in node.
+   The views and the App below only put these results on the page. */
+
+/* `base`, or base-2, base-3 ... : the first name not in `taken` */
+function uniqueName(base, taken) {
+  let name = base, count = 2;
+  while (taken.includes(name)) name = base + "-" + count++;
+  return name;
+}
+/* every widget id of a manifest, in row order */
+const widgetIdsOf = manifest => manifest.rows.flatMap(rowDef => rowDef.items.filter(item => !isSep(item)).map(item => item.id));
+/* every separator type its rows place, in row order (repeats included) */
+const separatorTypesPlaced = manifest => manifest.rows.flatMap(rowDef => rowDef.items.filter(isSep).map(item => item.sep));
+
+/* The preview's lines: previewRows and nothing else (lean D20). */
+function previewLines(manifest, now) {
+  return previewRows(manifest, SAMPLE_READINGS, now);
+}
+
+/* The export: the editor's state as the manifest file's text (toManifest). */
+function exportText(state) {
+  return JSON.stringify(toManifest(state), null, 2);
+}
+
+/* atomTexts(def, text) -> what each atom of the widget prints, as a list
+   in atom order. `text` is the contract's resolution of the WHOLE widget
+   (resolveWidget(def, ...).text), cut here at the atoms' declared widths, so
+   a read-out can never show something the preview does not:
+     1. walk the text one grapheme at a time, counting cells (the contract's
+        graphemes and cellWidth)
+     2. a grapheme belongs to the atom its first cell falls in; once an atom's
+        cells are used up the next grapheme starts the next atom
+   The pieces joined are always exactly `text`. A placeholder frame two
+   cells wide that straddles two one-cell atoms stays whole, in the first. */
+function atomTexts(def, text) {
+  const widths = def.atoms.map(atom => (isWholeCells(atom.width) ? atom.width : 0));   /* as the contract counts them */
+  const texts = widths.map(() => "");
+  let index = 0, end = widths[0], at = 0;
+  graphemes(text).forEach(grapheme => {
+    const cells = cellWidth(grapheme);
+    while (cells > 0 && at >= end && index < widths.length - 1) end += widths[++index];
+    if (texts.length) texts[index] += grapheme;
+    at += cells;
+  });
+  return texts;
+}
+
+/* what a separator type prints in a manifest: asked of the contract's own
+   row walk (its own types, else the catalog's, else one space) */
+function separatorPrint(manifest, type) {
+  return layoutBar({ separators: manifest.separators, rows: [{ items: [{ sep: type }] }] }, () => ({}), 0)[0].items[0].text;
+}
+
+/* addRowsBelow(bar, incoming) -> { manifest, renamed }
+   Import, "add its rows below mine". The rule: afterwards the bar's own rows
+   print exactly as they did, and the imported rows print exactly as they did
+   in their own file. Neither argument is changed.
+     1. separator types, each name the file defines or its rows place:
+          the bar neither has nor places that name -> the type comes along
+          both print the same text                  -> the bar's is reused
+          they print differently (a clash)          -> the file's type comes
+            along under a fresh name (pipe-2) and the imported rows' {sep}
+            items point at it; a clashing type no imported row places is
+            left behind
+     2. widget ids: one the bar already uses gets a numbered one (a, a-2)
+     3. the rows go below the bar's own
+   renamed = [{ from, to }]: the separator types of step 1 that changed name. */
+function addRowsBelow(bar, incoming) {
+  const manifest = copyOf(bar), rows = copyOf(incoming.rows);
+  const defines = (owner, name) => Object.keys(owner.separators).includes(name);
+  const barPlaces = separatorTypesPlaced(bar).concat([bar.separator]), rowsPlace = separatorTypesPlaced(incoming);
+  const takenTypes = Object.keys(bar.separators).concat(Object.keys(incoming.separators), barPlaces, rowsPlace);
+  const freshName = new Map(), renamed = [];
+  Object.keys(incoming.separators).concat(rowsPlace).filter((name, index, all) => all.indexOf(name) === index).forEach(name => {
+    const printed = separatorPrint(incoming, name);
+    const definition = () => (defines(incoming, name) ? copyOf(incoming.separators[name]) : { text: printed, width: cellWidth(printed) });
+    if (!defines(bar, name) && !barPlaces.includes(name)) {
+      if (defines(incoming, name)) manifest.separators[name] = definition();   /* else both sides read the catalog */
+      return;
+    }
+    if (separatorPrint(bar, name) === printed || !rowsPlace.includes(name)) return;
+    const fresh = uniqueName(name, takenTypes);
+    takenTypes.push(fresh);
+    manifest.separators[fresh] = definition();
+    freshName.set(name, fresh);
+    renamed.push({ from: name, to: fresh });
+  });
+  const takenIds = widgetIdsOf(manifest);
+  rows.forEach(rowDef => {
+    rowDef.items.forEach(item => {
+      if (isSep(item)) { if (freshName.has(item.sep)) item.sep = freshName.get(item.sep); return; }
+      item.id = uniqueName(item.id, takenIds);
+      takenIds.push(item.id);
+    });
+    manifest.rows.push(rowDef);
+  });
+  return { manifest, renamed };
+}
+
+/* importManifest(bar, text, replace) -> the whole import, as data:
+     { ok: false, message }                       nothing changes
+     { ok: true, manifest, summary, renamed }     the bar to show next
+   1. parse the text
+   2. validate the whole manifest (one reason, the same as the engine's)
+   3. replace: the file becomes the bar | add: addRowsBelow */
+function importManifest(bar, text, replace) {
+  if (!String(text).trim()) return { ok: false, message: "nothing to import: paste a dashboard.json first." };
+  let doc;
+  try { doc = JSON.parse(text); }
+  catch (error) { return { ok: false, message: "import rejected:\n  ! not JSON: " + error.message }; }
+  const check = validateManifest(doc);
+  if (!check.ok) return { ok: false, message: "import rejected:\n  ! " + check.reason };
+  const incoming = fromManifest(doc).manifest;
+  const merged = replace ? { manifest: incoming, renamed: [] } : addRowsBelow(bar, incoming);
+  return { ok: true, manifest: merged.manifest, renamed: merged.renamed,
+    summary: plural(widgetIdsOf(incoming).length, "widget") + " in " + plural(incoming.rows.length, "row") };
+}
+
 /* ---------------- StateStore: ALL persistence goes through here ----------------
    localStorage today; a remote backend tomorrow. Swap the internals,
    keep load()/save()/clear() and the app never notices. */
@@ -882,7 +1007,7 @@ function defaultState() {
 class PreviewView {
   constructor(app) { this.app = app; this.el = $("#bar"); this.shown = null; }
   render() {
-    const lines = previewRows(this.app.manifest, SAMPLE_READINGS, Date.now());
+    const lines = previewLines(this.app.manifest, Date.now());
     $("#bar-empty").hidden = lines.length > 0;
     const text = lines.join("\n");
     if (text === this.shown) return;                /* the once-a-second tick usually changes nothing */
@@ -1152,7 +1277,7 @@ class ExportView {
   constructor(app) { this.app = app; this.el = $("#export"); this.blobUrl = null; }
   render() {
     const blockers = this.app.exportBlockers();
-    const json = blockers.length ? "" : this.app.exportJson();
+    const json = blockers.length ? "" : exportText(this.app.state);
     $("#export-json").value = json;
     const warning = $("#export-warning");
     warning.hidden = blockers.length === 0;
@@ -1309,19 +1434,9 @@ class App {
   targetRow() {
     return Math.min(Math.max(0, this.state.targetRow), Math.max(0, this.manifest.rows.length - 1));
   }
-  widgetIds(manifest) {
-    return manifest.rows.flatMap(rowDef => rowDef.items.filter(item => !isSep(item)).map(item => item.id));
-  }
-  /* `base`, or base-2, base-3 ... : the first id not in `taken` */
-  uniqueId(base, taken) {
-    let id = base, count = 2;
-    while (taken.includes(id)) id = base + "-" + count++;
-    return id;
-  }
+  /* the types that can't be removed: the default one and every one placed */
   separatorsInUse() {
-    const used = new Set([this.manifest.separator]);
-    this.manifest.rows.forEach(rowDef => rowDef.items.forEach(item => { if (isSep(item)) used.add(item.sep); }));
-    return used;
+    return new Set([this.manifest.separator].concat(separatorTypesPlaced(this.manifest)));
   }
   /* Why there is no export, as sentences; empty when there is one.
      Budgets come from layoutBar's own numbers; validity from validateManifest. */
@@ -1356,7 +1471,7 @@ class App {
       if (found) { found.widget.atoms.push(atom); return; }
       const row = this.targetRow();
       const base = kind === "label" ? "label" : kind === "value" ? ref.split(".").pop() : ref;
-      const id = this.uniqueId(base, this.widgetIds(state.manifest));
+      const id = uniqueName(base, widgetIdsOf(state.manifest));
       state.manifest = insertWidget(state.manifest, row, state.manifest.rows[row].items.length, { id, atoms: [atom] });
       state.selectedId = id;
       this.note("added widget " + id + " to row " + (row + 1));
@@ -1372,10 +1487,10 @@ class App {
     return untouched;
   }
 
-  /* -------- export -------- */
-  exportJson() {
-    return JSON.stringify(toManifest(this.state), null, 2);
-  }
+  /* -------- export: copy --------
+     the clipboard API first; where it is missing or refuses (file:// in some
+     browsers), the old select-and-copy command. "copied" is said only when
+     one of them reports success. */
   copyExport() {
     const text = $("#export-json").value;
     const done = () => this.toast("copied. save it as ~/.claude/dashboard.json", "ok");
@@ -1391,43 +1506,24 @@ class App {
   }
 
   /* -------- import --------
-     1. parse
-     2. validate the whole manifest (one reason, same as the engine's)
-     3. replace the bar with it, or add to the bar: its rows go below the
-        existing ones as they are, separator types the bar lacks come along,
-        and a widget id the bar already uses gets a numbered one */
+     importManifest (pure logic, above) parses, validates and merges; this
+     only reads the two controls, stores the result and reports it. A
+     separator type that had to come in under a new name is named in the
+     message and in the history. */
   importApply() {
     const out = $("#import-errors");
     out.className = "import__errors";
-    const text = $("#import-input").value.trim();
-    if (!text) { out.textContent = "nothing to import: paste a dashboard.json first."; return; }
-    let doc;
-    try { doc = JSON.parse(text); }
-    catch (error) { out.textContent = "import rejected:\n  ! not JSON: " + error.message; return; }
-    const check = validateManifest(doc);
-    if (!check.ok) { out.textContent = "import rejected:\n  ! " + check.reason; return; }
     const replace = (document.querySelector('input[name="import-mode"]:checked') || {}).value === "replace";
-    const incoming = fromManifest(doc).manifest;
-    const summary = plural(this.widgetIds(incoming).length, "widget") + " in " + plural(incoming.rows.length, "row");
+    const result = importManifest(this.manifest, $("#import-input").value, replace);
+    if (!result.ok) { out.textContent = result.message; return; }
+    const renames = result.renamed.map(pair => "its separator type \"" + pair.from + "\" was added as \"" + pair.to + "\", because this bar's \"" + pair.from + "\" prints differently.").join(" ");
     this.mutate(state => {
-      if (replace) { state.manifest = incoming; state.selectedId = null; state.targetRow = 0; }
-      else this.addManifest(state.manifest, incoming);
-      this.note("imported " + summary + (replace ? " (replaced the bar)" : " (added below)"));
+      state.manifest = result.manifest;
+      if (replace) { state.selectedId = null; state.targetRow = 0; }
+      this.note("imported " + result.summary + (replace ? " (replaced the bar)" : " (added below)") + (renames ? ". " + renames : ""));
     });
     out.className = "import__errors import__ok";
-    out.textContent = "imported " + summary + (replace ? ", replacing the bar." : ", added below the existing rows.");
-  }
-  addManifest(target, incoming) {
-    Object.keys(incoming.separators).forEach(name => { if (!Object.keys(target.separators).includes(name)) target.separators[name] = incoming.separators[name]; });
-    const taken = this.widgetIds(target);
-    incoming.rows.forEach(rowDef => {
-      rowDef.items.forEach(item => {
-        if (isSep(item)) return;
-        item.id = this.uniqueId(item.id, taken);
-        taken.push(item.id);
-      });
-      target.rows.push(rowDef);
-    });
+    out.textContent = "imported " + result.summary + (replace ? ", replacing the bar." : ", added below the existing rows.") + (renames ? " " + renames : "");
   }
 
   /* -------- events --------
@@ -1606,7 +1702,7 @@ class App {
       "widget-id":      el => {
         const found = this.selected(), id = el.value.trim();
         if (!found || id === found.widget.id) { this.scheduleRender(); return; }
-        if (!id || this.widgetIds(this.manifest).includes(id)) {
+        if (!id || widgetIdsOf(this.manifest).includes(id)) {
           this.toast(id ? "another widget is already called \"" + id + "\"" : "a widget needs an id", "err");
           this.scheduleRender();
           return;
