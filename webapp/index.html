@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 /* ============================================================
-   Actionmoji — functional/neutral base layer.
+   Moodline — functional/neutral base layer.
    The visual skin is being designed separately (Design mode).
    EVERYTHING here is restylable:
      - custom props in the single :root block below
@@ -133,6 +133,20 @@ textarea, input[type="text"] { font: inherit; color: inherit; }
 }
 .field__input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .field__hint { display: block; font-size: var(--fs-s); color: var(--fg-muted); margin-top: 2px; }
+.btn[disabled], .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+select option, select optgroup { background: var(--panel-bg); color: var(--fg); }
+/* every control shows where the keyboard is */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }   /* hidden wins over a class that sets display (.btn) */
+.check { display: block; font-size: var(--fs-s); margin-top: var(--gap-s); }
+.check input { margin: 0 var(--gap-s) 0 0; vertical-align: middle; }
+.check .field__hint { display: inline; }
+.notice {
+  margin: var(--gap-s) 0; padding: var(--gap-s) var(--gap);
+  background: var(--warn-bg); color: var(--warn);
+  border: var(--border-w) solid var(--warn); border-radius: var(--radius-s);
+  font-size: var(--fs-s); font-family: var(--mono);
+}
 
 /* -- masthead -- */
 .masthead { max-width: var(--maxw); margin: 0 auto var(--gap-l); }
@@ -140,7 +154,7 @@ textarea, input[type="text"] { font: inherit; color: inherit; }
 .masthead__tagline { margin: 0; color: var(--accent); font-family: var(--mono); }
 .masthead__hint { margin: var(--gap-s) 0 0; color: var(--fg-muted); font-size: var(--fs-s); }
 
-/* -- the staging area (the statusline preview) -- */
+/* -- the preview: the rows exactly as previewRows returns them (D20) -- */
 .bar-section { max-width: var(--maxw); margin: 0 auto var(--gap-l); }
 .bar-section__head { display: flex; align-items: baseline; gap: var(--gap); margin-bottom: var(--gap-s); }
 .bar-section__title { font-size: 1rem; font-family: var(--mono); flex: 1; }
@@ -153,65 +167,51 @@ textarea, input[type="text"] { font: inherit; color: inherit; }
   border: var(--border-w) solid var(--border-strong);
   border-radius: var(--radius);
   font-family: var(--mono);
-  /* hovercards hang below; slots position against them */
+  overflow-x: auto;        /* a row wider than the page scrolls; it never wraps */
 }
-/* one row of the bar: a head (row number, budget meter) over the line itself */
-.bar__row { margin: 0.2rem 0 0.5rem; }
-.bar__rowhead { display: flex; gap: var(--gap); font-size: var(--fs-s); color: var(--fg-muted); font-family: var(--mono); }
-.bar__meter { margin-left: auto; }
+.bar__line { font-family: var(--mono); white-space: pre; font-size: 0.85rem; line-height: 1.7; width: max-content; }
+.bar__meter { font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); }
 .bar__meter[data-over="true"] { color: var(--danger); font-weight: 700; }
-.bar__line { font-family: var(--mono); white-space: pre; font-size: 1rem; line-height: 1.7; }
-.bar__vacant { color: var(--fg-muted); font-size: var(--fs-s); }
 /* every grapheme sits in a box exactly its terminal cell width, so columns
    line up the way the terminal prints them (browsers draw emoji at ~1.6ch) */
 .cell { display: inline-block; text-align: center; overflow: visible; }
 .cell[data-w="0"] { width: 0; }
 .cell[data-w="1"] { width: 1ch; }
 .cell[data-w="2"] { width: 2ch; }
-.bar__widget { position: relative; display: inline-block; outline: 1px dotted transparent; }
-.bar__widget:hover { background: var(--accent-soft); color: var(--fg); outline-color: var(--accent); }
-.bar__widget[data-state="placeholder"] { opacity: 0.55; }
-.bar__widget[data-state="hidden"], .bar__widget[data-state="empty"] { outline-color: var(--border-strong); }
-.bar__sep { opacity: 0.6; }
-/* tools float above the widget so showing them never shifts a column */
-.bar__tools {
-  position: absolute; bottom: 100%; left: 0; z-index: 31; white-space: nowrap;
-  display: inline-flex; gap: 1px; visibility: hidden;
-  background: var(--panel-bg); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-s);
-}
-.bar__widget:hover .bar__tools { visibility: visible; }
-.bar__tool {
-  background: transparent; border: none; padding: 0 0.2rem;
-  font-family: var(--mono); font-size: var(--fs-s); color: inherit; opacity: 0.8;
-}
-.bar__tool:hover { opacity: 1; color: var(--accent); }
-.bar__tool--danger:hover { color: var(--danger); }
 .bar-section__empty { color: var(--fg-muted); font-size: var(--fs-s); font-family: var(--mono); margin: var(--gap-s) 0 0; }
 
-/* the hovercard: tooltip prose + the exact composed URI (the product's soul) */
-.hovercard {
-  display: none;
-  position: absolute;
-  top: 100%;
-  left: 0;
-  z-index: 30;
-  min-width: 18rem;
-  max-width: 34rem;
-  background: var(--panel-bg);
-  color: var(--fg);
-  border: var(--border-w) solid var(--border-strong);
-  border-radius: var(--radius);
-  padding: var(--gap-s) var(--gap);
-  font-family: var(--mono);
-  font-size: var(--fs-s);
-  box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+/* -- rows: each row's items in order, separators as placed items (D17) -- */
+.strip { max-width: var(--maxw); margin: 0 auto var(--gap-l); }
+.strip__row { border-top: var(--border-w) solid var(--border); padding: var(--gap-s) 0; }
+.strip__head { display: flex; align-items: center; gap: var(--gap); flex-wrap: wrap; font-family: var(--mono); font-size: var(--fs-s); }
+.strip__name { font-weight: 700; min-width: 3.2rem; }
+.strip__row[data-over="true"] .strip__name { color: var(--danger); }
+.strip__spacer { flex: 1; }
+.strip__items { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: var(--gap-s); }
+.strip__vacant { color: var(--fg-muted); font-family: var(--mono); font-size: var(--fs-s); margin-left: var(--gap-s); }
+/* the gap between two items: a place a separator can go */
+.strip__add {
+  min-width: 1.5rem; height: 1.9rem; padding: 0 0.3rem;
+  background: transparent; color: var(--fg-muted);
+  border: var(--border-w) dashed var(--border-strong); border-radius: var(--radius-s);
+  font-family: var(--mono); font-size: var(--fs-s);
 }
-.bar__widget:hover .hovercard { display: block; }
-.bar__line .hovercard { white-space: normal; }   /* the line is pre; the card's prose and URI must wrap */
-.hovercard__prose { margin-bottom: var(--gap-s); }
-.hovercard__raw { color: var(--fg-muted); word-break: break-all; }
-.hovercard__uri { display: block; margin-top: var(--gap-s); color: var(--accent); word-break: break-all; }
-.hovercard__kb { margin-top: var(--gap-s); color: var(--fg-muted); }
+.strip__add:hover { border-color: var(--accent); color: var(--accent); }
+.chip {
+  display: inline-flex; align-items: center; gap: 1px; height: 1.9rem; padding: 0 2px;
+  background: var(--card-bg); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-s);
+  font-family: var(--mono); font-size: var(--fs-s);
+}
+.chip--sep { border-style: dashed; background: var(--inset-bg); }
+.chip--widget[data-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.chip__name { background: transparent; border: none; padding: 0 0.35rem; font-family: inherit; font-size: inherit; height: 100%; }
+.chip__name:hover { color: var(--accent); }
+.chip__width { color: var(--fg-muted); }
+.chip__tool { background: transparent; border: none; color: var(--fg-muted); min-width: 1.3rem; height: 100%; padding: 0 0.2rem; font-family: var(--mono); font-size: var(--fs-s); }
+.chip__tool:hover { color: var(--accent); }
+.chip__tool--danger:hover { color: var(--danger); }
+.chip__tool[disabled] { opacity: 0.3; cursor: not-allowed; }
+.chip__select { background: transparent; border: none; color: inherit; font-family: inherit; font-size: inherit; max-width: 10rem; height: 100%; cursor: pointer; }
 
 /* -- workbench grid -- */
 .workbench {
@@ -219,112 +219,83 @@ textarea, input[type="text"] { font: inherit; color: inherit; }
   margin: 0 auto;
   display: grid;
   grid-template-columns: 300px minmax(320px, 1fr) 340px;
-  grid-template-areas: "reservoir forge sidecar";
+  grid-template-areas: "palette editor sidecar";
   gap: var(--gap-l);
   align-items: start;
 }
-.reservoir { grid-area: reservoir; }
-.forge { grid-area: forge; }
+.palette { grid-area: palette; }
+.editor { grid-area: editor; }
 .sidecar { grid-area: sidecar; display: grid; gap: var(--gap-l); }
+.sidecar > *, .workbench > * { min-width: 0; }   /* let panels shrink to the column instead of widening the page */
 @media (max-width: 1100px) {
-  .workbench { grid-template-columns: 1fr 1fr; grid-template-areas: "reservoir forge" "sidecar sidecar"; }
+  .workbench { grid-template-columns: 1fr 1fr; grid-template-areas: "palette editor" "sidecar sidecar"; }
 }
 @media (max-width: 760px) {
-  .workbench { grid-template-columns: 1fr; grid-template-areas: "reservoir" "forge" "sidecar"; }
+  .workbench { grid-template-columns: 1fr; grid-template-areas: "palette" "editor" "sidecar"; }
 }
 
-/* -- reservoir -- */
-.reservoir__group { border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--panel-bg); margin-bottom: var(--gap); }
-.reservoir__summary { cursor: pointer; padding: var(--gap-s) var(--gap); font-family: var(--mono); font-size: var(--fs-s); }
-.reservoir__note { padding: 0 var(--gap); margin: 0 0 var(--gap-s); color: var(--fg-muted); font-size: var(--fs-s); }
-.reservoir__items { display: flex; flex-wrap: wrap; gap: var(--gap-s); padding: 0 var(--gap) var(--gap); }
-.reservoir__glyph {
-  background: var(--card-bg); border: var(--border-w) solid var(--border); border-radius: var(--radius-s);
-  padding: 0.2rem 0.4rem; font-size: 1.05rem; font-family: var(--mono);
-}
-.reservoir__glyph:hover { border-color: var(--accent); }
-.reservoir__glyph[data-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.reservoir__ramp {
-  display: flex; align-items: center; gap: var(--gap-s); width: 100%;
-  background: var(--card-bg); border: var(--border-w) solid var(--border); border-radius: var(--radius-s);
-  padding: 0.25rem 0.45rem; text-align: left;
-}
-.reservoir__ramp:hover { border-color: var(--accent); }
-.reservoir__ramp-stops { font-size: 1.05rem; white-space: pre; }
-.reservoir__ramp-name { font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); margin-left: auto; }
+/* -- the three atom kinds: a color, a mark and a word each, never color alone -- */
+[data-kind="label"] { --kind: var(--kind-label); }
+[data-kind="value"] { --kind: var(--kind-value); }
+[data-kind="glyph"] { --kind: var(--kind-glyph); }
+.kind { font-family: var(--mono); font-size: var(--fs-s); color: var(--kind); font-weight: 700; white-space: nowrap; }
+.kind__mark { display: inline-block; min-width: 1.5rem; }
 
-/* -- forge (draft cards) -- */
-.forge__head { display: flex; align-items: baseline; gap: var(--gap); }
-.forge__title { font-size: 1rem; font-family: var(--mono); flex: 1; }
-.forge__warning {
-  margin: var(--gap-s) 0; padding: var(--gap-s) var(--gap);
-  background: var(--warn-bg); color: var(--warn);
-  border: var(--border-w) solid var(--warn); border-radius: var(--radius-s);
-  font-size: var(--fs-s); font-family: var(--mono);
+/* -- atom palette -- */
+.palette__target { font-family: var(--mono); font-size: var(--fs-s); color: var(--accent); margin: var(--gap-s) 0; }
+.palette__group { border: var(--border-w) solid var(--border); border-left: 4px solid var(--kind); border-radius: var(--radius-s); background: var(--card-bg); margin-top: var(--gap-s); padding: var(--gap-s); }
+.palette__label { display: flex; gap: var(--gap-s); align-items: end; }
+.palette__label .field { flex: 1; margin-top: 0; }
+.palette__sensor { margin-top: var(--gap-s); }
+.palette__summary { cursor: pointer; font-family: var(--mono); font-size: var(--fs-s); }
+.palette__count { color: var(--fg-muted); }
+.palette__items { display: flex; flex-wrap: wrap; gap: var(--gap-s); margin-top: var(--gap-s); }
+.palette__atom {
+  background: var(--panel-bg); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-s);
+  padding: 0.15rem 0.45rem; font-family: var(--mono); font-size: var(--fs-s); text-align: left;
 }
-.forge__empty { color: var(--fg-muted); font-size: var(--fs-s); font-family: var(--mono); }
-.forge__card {
-  background: var(--panel-bg); border: var(--border-w) solid var(--border); border-radius: var(--radius);
-  padding: var(--gap); margin-bottom: var(--gap);
+.palette__atom:hover { border-color: var(--kind); color: var(--kind); }
+.palette__sample { color: var(--fg-muted); }
+
+/* -- widget editor -- */
+.editor__hint { color: var(--fg-muted); font-size: var(--fs-s); font-family: var(--mono); }
+.editor__head { display: flex; gap: var(--gap); align-items: end; flex-wrap: wrap; }
+.editor__head .field { margin-top: 0; }
+.editor__id { flex: 1 1 9rem; }
+.editor__preview { margin-top: var(--gap); padding: var(--gap-s) var(--gap); background: var(--terminal-bg); color: var(--terminal-fg); border-radius: var(--radius-s); font-family: var(--mono); overflow-x: auto; }
+.editor__preview-text { white-space: pre; }
+.editor__meta { font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); margin-top: var(--gap-s); }
+.editor__subtitle { font-size: var(--fs-s); font-family: var(--mono); margin-top: var(--gap); }
+.editor__uri { margin-top: var(--gap-s); padding: var(--gap-s); background: var(--inset-bg); border-radius: var(--radius-s); font-size: var(--fs-s); font-family: var(--mono); color: var(--link); word-break: break-all; }
+.editor__action { display: flex; gap: var(--gap-s); }
+.editor__action select { flex: 0 0 11rem; }
+.atoms { list-style: none; margin: var(--gap-s) 0 0; padding: 0; display: grid; gap: var(--gap-s); }
+.atom {
+  display: grid; grid-template-columns: 4.6rem minmax(7rem, 1fr) auto auto auto; gap: var(--gap-s); align-items: end;
+  padding: var(--gap-s); background: var(--card-bg);
+  border: var(--border-w) solid var(--border); border-left: 4px solid var(--kind); border-radius: var(--radius-s);
 }
-.forge__card[data-active="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.forge__card-head { display: flex; align-items: center; gap: var(--gap-s); }
-.forge__select { flex: 1; display: flex; align-items: center; gap: var(--gap-s); background: transparent; border: none; text-align: left; padding: 0; }
-.forge__glyphs { font-size: 1.3rem; white-space: pre; }
-.forge__card-name { font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); }
-.forge__stops { display: flex; gap: var(--gap-s); margin-top: var(--gap-s); }
-.forge__stop { background: var(--card-bg); border: var(--border-w) solid var(--border); border-radius: var(--radius-s); padding: 0.15rem 0.35rem; font-size: 1.05rem; }
-.forge__stop[data-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.forge__meta { display: flex; gap: var(--gap); font-size: var(--fs-s); color: var(--fg-muted); font-family: var(--mono); margin-top: 2px; }
-.forge__count--over { color: var(--danger); }
-.forge__suggest {
-  margin-top: var(--gap-s); padding: var(--gap-s);
-  background: var(--warn-bg); color: var(--warn);
-  border: var(--border-w) dashed var(--warn); border-radius: var(--radius-s);
-  font-size: var(--fs-s);
-}
-.forge__suggest-text { word-break: break-all; }
-.forge__uri { margin-top: var(--gap-s); padding: var(--gap-s); background: var(--inset-bg); border-radius: var(--radius-s); font-size: var(--fs-s); }
-.forge__rule { display: block; color: var(--fg-muted); font-family: var(--mono); margin-bottom: 2px; }
-.forge__uri-text { word-break: break-all; color: var(--accent); }
-.forge__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 0 var(--gap-s); }
-.forge__check { display: flex; align-items: center; gap: var(--gap-s); font-size: var(--fs-s); grid-column: 1 / -1; }
-.forge__sensors { display: flex; flex-wrap: wrap; gap: 2px var(--gap); font-family: var(--mono); font-size: var(--fs-s); }
-.forge__sensor { display: inline-flex; align-items: center; gap: 3px; }
-.forge__preview { margin-top: var(--gap-s); font-size: var(--fs-s); color: var(--fg-muted); }
-.forge__preview-label { display: block; font-family: var(--mono); }
-.forge__preview-text { white-space: pre; font-size: 1rem; color: var(--fg); }
-.forge__blocked { margin-top: var(--gap-s); font-family: var(--mono); font-size: var(--fs-s); color: var(--danger); }
-.btn[disabled] { opacity: 0.45; cursor: not-allowed; }
-/* -- rows panel -- */
+.atom .field { margin-top: 0; }
+.atom > .kind { align-self: center; }
+.atom__inline { margin-top: var(--gap-s); }
+/* the width is the one number every atom must carry (D15): make it loud */
+.atom__width .field__label { color: var(--fg); font-weight: 700; }
+.atom__width .field__input { width: 4.4rem; font-weight: 700; border-color: var(--border-strong); }
+.atom__color .field__input { width: 9.5rem; }
+.field__input[aria-invalid="true"] { border-color: var(--danger); outline-color: var(--danger); }
+.atom__tools { display: inline-flex; gap: 1px; }
+.atom__face { grid-column: 2 / -1; font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); display: flex; gap: var(--gap); align-items: center; flex-wrap: wrap; }
+.atom__face-text { white-space: pre; color: var(--fg); }
+@media (max-width: 760px) { .atom { grid-template-columns: 1fr 1fr; } .atom__face { grid-column: 1 / -1; } }
+
+/* -- settings: separator types -- */
 .rows__item { display: flex; align-items: center; gap: var(--gap-s); margin-top: var(--gap-s); font-family: var(--mono); font-size: var(--fs-s); flex-wrap: wrap; }
-.rows__item[data-over="true"] .rows__name { color: var(--danger); }
 .rows__name { min-width: 3.2rem; }
 .rows__field { display: inline-flex; align-items: center; gap: 4px; }
-.rows__field .field__input { width: 4.5rem; }
+.rows__field .field__input { width: 5rem; }
 .rows__item > .field__input { flex: 1 1 4rem; min-width: 0; }
-.sidecar > * { min-width: 0; }   /* let panels shrink to the column instead of widening the page */
 .rows__width { color: var(--fg-muted); }
 .rows__subtitle { font-size: var(--fs-s); font-family: var(--mono); margin-top: var(--gap); }
-.forge__card-foot { display: flex; justify-content: flex-end; gap: var(--gap-s); margin-top: var(--gap); }
-
-/* -- actions reservoir -- */
-.actions__list { display: grid; gap: var(--gap-s); }
-.actions__item {
-  display: block; width: 100%; text-align: left;
-  background: var(--card-bg); border: var(--border-w) solid var(--border); border-radius: var(--radius-s);
-  padding: 0.3rem 0.5rem;
-}
-.actions__item:hover { border-color: var(--accent); }
-.actions__item[data-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.actions__label { font-size: var(--fs-s); }
-.actions__template { display: block; font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); word-break: break-all; }
-
-/* -- quicklaunch -- */
-.quicklaunch__list { display: grid; gap: var(--gap-s); }
-.quicklaunch__item { display: flex; align-items: center; gap: var(--gap-s); }
-.quicklaunch__install { flex-shrink: 0; }
-.quicklaunch__why { font-size: var(--fs-s); color: var(--fg-muted); }
 
 /* -- history -- */
 .log__list { list-style: none; margin: 0; padding: 0; font-family: var(--mono); font-size: var(--fs-s); max-height: 18rem; overflow-y: auto; }
@@ -365,9 +336,9 @@ textarea, input[type="text"] { font: inherit; color: inherit; }
    Paste the Design-mode skin BELOW this line. Everything above
    is the neutral functional layer. Recommended override order:
      1. redefine the custom props in a new :root { } block
-     2. target BEM classes (.bar, .forge__card, ...) for shape
-     3. use data-* state hooks: [data-active], [data-selected],
-        [data-tone], [data-act] for stateful styling
+     2. target BEM classes (.bar, .chip, .atom, ...) for shape
+     3. use data-* state hooks: [data-selected], [data-kind],
+        [data-over], [data-tone], [data-act] for stateful styling
    Nothing in the JS writes style attributes, so the cascade
    is entirely yours.
    ============================================================ */
@@ -422,14 +393,11 @@ textarea, input[type="text"] { font: inherit; color: inherit; }
   --accent-contrast: #14121c; --link: #67e8f9; --hint: #c4b5fd;
   --radius: 15px; --radius-s: 12px;
 }
+/* the atom kinds take their colors from each palette's own roles */
+:root { --kind-label: var(--fg-muted); --kind-value: var(--link); --kind-glyph: var(--warn); }
 @media (prefers-color-scheme: dark) { :root { } } /* skin owns the palette in both schemes */
 
 body { background: radial-gradient(120% 90% at 50% 0%, var(--bg-glow) 0%, var(--bg) 60%) fixed var(--bg); }
-
-@keyframes stagePulse {
-  0%,100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb),.45); }
-  50%     { box-shadow: 0 0 0 7px rgba(var(--accent-rgb),0); }
-}
 
 /* masthead → brand row */
 .masthead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -458,7 +426,6 @@ body { background: radial-gradient(120% 90% at 50% 0%, var(--bg-glow) 0%, var(--
 .bar-section__history .t { color: var(--terminal-fg); }
 .bar-section__sep { height: 1px; background: var(--terminal-border); margin: 8px 0 10px; }
 .bar { background: transparent; border: none; padding: 0; min-height: 2.6rem; color: var(--terminal-fg); }
-.bar__widget:hover { background: var(--accent-soft); color: var(--fg); }
 
 /* buttons → pills; primary = accent pill (mockup Install) */
 .btn { border-radius: 999px; padding: 0.3rem 0.85rem; }
@@ -466,33 +433,8 @@ body { background: radial-gradient(120% 90% at 50% 0%, var(--bg-glow) 0%, var(--
 .btn:active { transform: scale(.96); }
 
 /* panels/cards */
-.panel, .reservoir__group, .forge__card { border-radius: var(--radius); }
-.hovercard { border-radius: var(--radius); border-color: var(--border-strong); background: var(--panel-bg); }
-.hovercard__uri { color: var(--link); }
-.forge__uri-text { color: var(--link); }
-
-/* reservoir cells: 44px mockup cells */
-.reservoir__glyph {
-  min-width: 44px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: 19px; border-radius: var(--radius-s); background: var(--card-bg); border-color: var(--terminal-border);
-}
-.reservoir__glyph[data-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.reservoir__ramp { background: var(--card-bg); border-color: var(--terminal-border); border-radius: var(--radius-s); }
-.reservoir__ramp-stops { font-size: 18px; }
-
-/* forge: dashed drop-zone + pulsing draft glyph */
-.forge__card { border-style: dashed; border-color: var(--border-strong); background: var(--panel-bg); }
-.forge__card[data-active="true"] { border-style: solid; border-color: var(--accent); box-shadow: none; }
-.forge__card[data-active="true"] .forge__glyphs {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 38px; min-height: 38px; border-radius: var(--radius-s);
-  background: var(--card-bg); border: 1px solid var(--accent);
-  animation: stagePulse 1.6s ease-in-out infinite;
-}
-.forge__empty { color: var(--fg-muted); }
-.forge__warning, .forge__suggest { color: var(--hint); border-color: var(--hint); background: var(--inset-bg); }
-
-.actions__item, .quicklaunch__item { border-radius: var(--radius-s); }
+.panel { border-radius: var(--radius); }
+.notice { color: var(--hint); border-color: var(--hint); background: var(--inset-bg); }
 a { color: var(--link); }
 .log__time { color: var(--accent); }
 </style>
@@ -503,7 +445,7 @@ a { color: var(--link); }
   <svg class="masthead__logo" width="36" height="36" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="var(--accent)"></rect><circle cx="12" cy="13.5" r="2" fill="var(--accent-contrast)"></circle><circle cx="22" cy="13.5" r="2" fill="var(--accent-contrast)"></circle><path d="M11 19.5c1.8 2.5 4 3.6 6 3.6s4.2-1.1 6-3.6" stroke="var(--accent-contrast)" stroke-width="2.4" fill="none" stroke-linecap="round"></path></svg>
   <div class="masthead__brandtext">
     <h1 class="masthead__title">Moodline</h1>
-    <p class="masthead__tagline">statuslines with feelings &mdash; forge &middot; place &middot; export</p>
+    <p class="masthead__tagline">statuslines with feelings &mdash; build &middot; place &middot; export</p>
   </div>
   <label class="masthead__theme">skin
     <select id="theme-select" aria-label="brand skin">
@@ -512,13 +454,13 @@ a { color: var(--link); }
       <option value="mojibar">Mojibar &middot; playful violet</option>
     </select>
   </label>
-  <p class="masthead__hint">a WYSIWYG bench for claudectl:// actionmoji &mdash; forge widgets from the reservoir, place them in the staging area, export the JSON</p>
+  <p class="masthead__hint">build a statusline from atoms. a widget is a string of atoms (a label, a value or a glyph), each with its own width in cells; a row is widgets and separators in the order you place them. export the JSON when the preview looks right.</p>
 </header>
 
-<section class="bar-section" aria-label="Staging area — the statusline preview">
+<section class="bar-section" aria-label="Preview of the statusline">
   <div class="bar-section__head">
-    <h2 class="bar-section__title">staging area &mdash; your statusline <span class="bar-section__count" id="bar-count"></span></h2>
-    <button class="btn btn--danger" data-act="clear-all" title="removes every widget from the staging area and every draft from the forge (asks first)">clear all</button>
+    <h2 class="bar-section__title">preview &mdash; what the terminal prints, from sample readings</h2>
+    <button class="btn btn--danger" data-act="clear-all" title="removes every widget and separator from every row (asks first)">clear all</button>
   </div>
   <div class="bar-section__terminal">
     <div class="bar-section__history" aria-hidden="true">
@@ -529,49 +471,56 @@ a { color: var(--link); }
       <div class="t">&#10035; Thinking&hellip; (esc to interrupt)</div>
     </div>
     <div class="bar-section__sep"></div>
-    <div class="bar" id="bar" aria-label="statusline preview"></div>
+    <div class="bar" id="bar"></div>
   </div>
-  <p class="bar-section__empty" id="bar-empty">the staging area is empty. add a starter from quicklaunch, or click a glyph in the reservoir to forge one. hover a placed widget to see its tooltip + composed URI. each row shows its width budget; every widget occupies exactly its declared width.</p>
+  <p class="bar-section__empty" id="bar-empty">nothing placed yet. pick an atom from the palette to start a widget, or paste a dashboard.json into import.</p>
+</section>
+
+<section class="strip panel" aria-label="Rows">
+  <h2 class="panel__title">rows &mdash; items in order</h2>
+  <p class="panel__hint">each row prints its items left to right, exactly as listed. a separator is an item like any other: <strong>+</strong> adds one at that spot (between items, at an edge, or several in a row), its menu changes the type, <strong>&#10005;</strong> deletes it so the neighbours touch. a new widget gets the default separator between it and a neighbouring widget; nothing else is added or removed for you. the meter is cells used / the row's budget.</p>
+  <div id="rows"></div>
 </section>
 
 <main class="workbench">
 
-  <section class="reservoir" aria-label="Glyph reservoir">
-    <div id="reservoir"></div>
+  <section class="palette panel" id="palette" aria-label="Atom palette">
+    <h2 class="panel__title">atoms</h2>
+    <p class="palette__target" id="palette-target" aria-live="polite"></p>
+
+    <div class="palette__group" data-kind="label">
+      <span class="kind"><span class="kind__mark" aria-hidden="true">Aa</span>label</span>
+      <p class="panel__hint">text you type. it always prints.</p>
+      <div class="palette__label">
+        <label class="field"><span class="field__label">label text</span>
+          <input type="text" class="field__input" id="label-text" placeholder="e.g. ctx  or  [  or  &rarr;"></label>
+        <button class="btn" data-act="atom-add-label">add label</button>
+      </div>
+    </div>
+
+    <div class="palette__group" data-kind="value">
+      <span class="kind"><span class="kind__mark" aria-hidden="true">#</span>value</span>
+      <p class="panel__hint">a sensor reading, printed with its unit (%, %/h). each button shows the sample.</p>
+      <div id="palette-values"></div>
+    </div>
+
+    <div class="palette__group" data-kind="glyph">
+      <span class="kind"><span class="kind__mark" aria-hidden="true">&#9670;</span>glyph</span>
+      <p class="panel__hint">a reading shown as one glyph from a set. each button shows the set's glyphs.</p>
+      <div class="palette__items" id="palette-glyphs"></div>
+    </div>
   </section>
 
-  <section class="forge" aria-label="Forge — draft widgets">
-    <div class="forge__head">
-      <h2 class="forge__title">forge &mdash; drafts</h2>
-    </div>
-    <div class="forge__warning" id="forge-warning" hidden>&#9888; unplaced drafts in the forge &mdash; place them or they won't be in the export.</div>
-    <p class="forge__empty" id="forge-empty">no drafts. click a glyph in the reservoir to start one, ctrl+click to stack several onto one draft, or pick a ramp for a gauge.</p>
-    <div id="forge-cards"></div>
+  <section class="editor panel" aria-label="Widget editor">
+    <h2 class="panel__title">widget</h2>
+    <div id="editor"></div>
   </section>
 
   <aside class="sidecar">
-    <section class="rows panel" aria-label="Rows and separators">
-      <h2 class="panel__title">rows &mdash; budget &amp; separators</h2>
-      <p class="panel__hint">each row has a budget in cells and a default separator printed between widgets (none at the edges). a widget can override the one in front of it with sep.</p>
-      <div class="rows__list" id="rows"></div>
-    </section>
-
     <section class="settings panel" aria-label="Manifest settings">
-      <h2 class="panel__title">manifest &mdash; no-data behaviour</h2>
+      <h2 class="panel__title">settings</h2>
       <p class="panel__hint">a widget with no data shows the placeholder (an animated &quot;collecting data&quot; glyph), or blank cells when hidden. either way it keeps its width.</p>
       <div id="settings"></div>
-    </section>
-
-    <section class="actions panel" aria-label="Actions reservoir">
-      <h2 class="panel__title">actions &mdash; wire ONE per card</h2>
-      <p class="panel__hint">click to assign to the active (highlighted) draft. actions are templates over sensor readings ({sensor.reading}); picking one binds the sensor it reads. they stay templates in the export &mdash; the statusline fills them at render time.</p>
-      <div class="actions__list" id="actions"></div>
-    </section>
-
-    <section class="quicklaunch panel" aria-label="Quicklaunch starters">
-      <h2 class="panel__title">quicklaunch &mdash; add a starter</h2>
-      <p class="panel__hint">prebuilt widgets, sensors + width + tooltip + action prewired. lands straight on the last row (if it fits the budget).</p>
-      <div class="quicklaunch__list" id="quicklaunch"></div>
     </section>
 
     <section class="log panel" aria-label="History">
@@ -585,37 +534,38 @@ a { color: var(--link); }
 
 <section class="transfer">
 
-  <section class="export panel" aria-label="Export">
+  <section class="export panel" id="export" aria-label="Export">
     <h2 class="panel__title">export &mdash; dashboard.json</h2>
-    <p class="panel__hint">a version 2 manifest, saved as ~/.claude/dashboard.json. the statusline reads it once the v2 engine is installed (run /claude-tui-dashboard:activate-dashboard after updating the plugin). your work autosaves in this browser on every change; export when you want the file.</p>
-    <div class="forge__warning" id="export-warning" hidden></div>
+    <p class="panel__hint">a version 2 manifest. save it as ~/.claude/dashboard.json and the statusline prints what the preview shows. your work autosaves in this browser on every change; export when you want the file.</p>
+    <div class="notice" id="export-warning" role="alert" hidden></div>
     <textarea class="export__json" id="export-json" rows="14" readonly aria-label="exported dashboard.json"></textarea>
     <div class="export__tools">
-      <button class="btn" data-act="export-copy">copy</button>
+      <button class="btn" data-act="export-copy" id="export-copy">copy</button>
       <a class="btn" id="export-download" download="dashboard.json" href="#">download dashboard.json</a>
     </div>
   </section>
 
   <section class="import panel" aria-label="Import">
     <h2 class="panel__title">import &mdash; dashboard.json</h2>
-    <p class="panel__hint">paste a dashboard.json below. the whole file is validated first: an invalid manifest is rejected, with the same reason the statusline would give.</p>
-    <textarea class="import__input" id="import-input" rows="10" aria-label="paste dashboard.json here" placeholder='{"version":2,"rows":[...],"widgets":[...]}'></textarea>
+    <p class="panel__hint">paste a dashboard.json below. the whole file is checked first: an invalid manifest is rejected, with the same reason the statusline would give.</p>
+    <textarea class="import__input" id="import-input" rows="10" aria-label="paste dashboard.json here" placeholder='{"version":2,"rows":[{"budget":150,"items":[...]}]}'></textarea>
     <div class="import__tools">
-      <label class="import__mode"><input type="radio" name="import-mode" value="merge" checked> add to the staging area</label>
-      <label class="import__mode"><input type="radio" name="import-mode" value="replace"> replace the staging area</label>
+      <label class="import__mode"><input type="radio" name="import-mode" value="add" checked> add its rows below mine</label>
+      <label class="import__mode"><input type="radio" name="import-mode" value="replace"> replace my bar</label>
       <button class="btn btn--primary" data-act="import-apply">import</button>
     </div>
-    <div class="import__errors" id="import-errors"></div>
+    <div class="import__errors" id="import-errors" role="status"></div>
   </section>
 
 </section>
 
 <footer class="footnote">
-  <p>autosave: every change hits localStorage (StateStore) &mdash; it survives a refresh. keybinds are stored &amp; exported only; the statusline ignores them for now (context-aware keybind hovers: next phase). GitHub sync: next phase &mdash; see StateStore.loginWithGitHub() / syncRemote() stubs.</p>
-  <p>tooltip physics: the OSC 8 hover tooltip IS the raw URI. any whitespace and VS Code collapses it to the word &quot;Link&quot;; Windows Terminal shows only the first 1024 chars. hence: ASCII 32&ndash;126, + instead of space, always.</p>
+  <p>autosave: every change is kept in this browser (localStorage) and survives a refresh. the preview uses sample readings, not your live session.</p>
+  <p>tooltip physics: the terminal's hover tooltip IS the raw link address. any whitespace and VS Code collapses it to the word &quot;Link&quot;; Windows Terminal shows only the first 1024 chars. so a tooltip is ASCII 32&ndash;126 with + for space; the statusline converts it for you.</p>
 </footer>
 
 <div class="status" id="status" role="status" hidden></div>
+<datalist id="color-list"></datalist>
 
 <!-- The widget-engine rules, shared with the statusline. One file, two users:
      see its header. Hosting must serve the repo root so this path resolves. -->
@@ -777,439 +727,409 @@ const SAMPLE_READINGS = {
 <script>
 "use strict";
 /* ============================================================
-   Actionmoji — functionality layer. Small classes, each with a
+   Moodline: the editing layer. Small classes, each with a
    render() method. No inline styles; state is expressed through
    data-* attributes and [hidden].
-   Everything that must match the statusline engine (widths,
-   layout, templates, validation) comes from the shared file
-   loaded above (statusline-contract.js, the same file the
-   statusline runs on); this layer only edits and draws.
+
+   Everything that must match the statusline engine comes from the
+   shared file loaded above (statusline-contract.js, the same file
+   the statusline runs on). This layer only edits the manifest and
+   prints what the contract returns:
+     the preview      previewRows(manifest, SAMPLE_READINGS, now)  (lean D20)
+     the row meters   layoutBar(...).used and .budget              (lean §4)
+     a new atom       newAtom(kind, ref, sample): suggested width  (lean D15)
+     a new widget     insertWidget: the default separator          (lean D17)
+   It makes no layout or rendering decision of its own.
    ============================================================ */
 
-/* ---------------- data: the reservoir ---------------- */
+/* ---------------- data ---------------- */
 
-const RAMPS = [
-  /* 5-stop ordered scales */
-  { name: "psychology",   legend: "asleep->mindblown", stops: ["😴","🙂","🤔","🧐","🤯"] },
-  { name: "caffeine",     legend: "milk->zap",         stops: ["🥛","🍵","☕","🥤","⚡"] },
-  { name: "spice",        legend: "ice->volcano",      stops: ["🧊","🌡️","🌶️","🔥","🌋"] },
-  { name: "age",          legend: "baby->wizard",      stops: ["👶","🧒","🧑","🧓","🧙"] },
-  { name: "robot",        legend: "bolt->ufo",         stops: ["🔩","🤖","🦾","🧠","🛸"] },
-  { name: "hearts",       legend: "white->sparkle",    stops: ["🤍","💛","🧡","❤️","💖"] },
-  { name: "weather",      legend: "fair->tornado",     stops: ["🌤️","⛅","🌧️","⛈️","🌪️"] },
-  { name: "velocity",     legend: "walk->rocket",      stops: ["🚶","🚲","🚗","✈️","🚀"] },
-  { name: "moon",         legend: "new->full",         stops: ["🌑","🌒","🌓","🌔","🌕"] },
-  { name: "plant-growth", legend: "seed->forest",      stops: ["🌰","🌱","🌿","🌳","🌲"] },
-  { name: "hatching",     legend: "egg->eagle",        stops: ["🥚","🐣","🐤","🐔","🦅"] },
-  { name: "circles",      legend: "empty->star",       stops: ["○","◐","●","◉","★"] },
-  { name: "bars",         legend: "low->full",         stops: ["▁","▃","▅","▇","█"] },
-  { name: "braille",      legend: "1dot->alldots",     stops: ["⠁","⠃","⠇","⠧","⠿"] },
-  { name: "shade",        legend: "light->solid",      stops: ["░","▒","▓","█","⬛"] },
-  /* invented 5-stop ramps */
-  { name: "payday",       legend: "coin->bank",        stops: ["🪙","💵","💰","💎","🏦"] },
-  { name: "party",        legend: "meh->confetti",     stops: ["😐","🙂","😃","🥳","🎉"] },
-  { name: "alert-level",  legend: "calm->siren",       stops: ["🟢","🟡","🟠","🔴","🚨"] },
-  /* 4-stop model ramps */
-  { name: "medals",       legend: "bronze->trophy",    stops: ["🥉","🥈","🥇","🏆"] },
-  { name: "creatures",    legend: "mouse->elephant",   stops: ["🐁","🐇","🦊","🐘"] },
-  { name: "literary",     legend: "leaf->novel",       stops: ["🍃","📜","🎼","📖"] },
-  { name: "gems",         legend: "rock->diamond",     stops: ["🪨","🔶","🔷","💎"] },
-  { name: "celestial",    legend: "sparkle->sun",      stops: ["✨","⭐","🌟","☀️"] }
-];
-
-const GLYPH_GROUPS = {
-  status:  ["🔋","🪫","⚠️","🔔","📊","⛁","💰","⏱️","🕐","🚦","🧭","🎯","🩺","🧯"],
-  nav:     ["📁","📂","📜","📒","🌳","🔗","⑂","🌐","🐛"],
-  kaomoji: ["(o´ω`o)","(≧▽≦)","(ಠ_ಠ)","¯\\_(ツ)_/¯","(╯°□°)╯︵ ┻━┻","(T_T)","(•_•)","(⌐■_■)","(¬_¬)","(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧","(￣︿￣)","(@_@)"]
-};
-
-/* ---------------- data: the actions reservoir ----------------
-   v2 actions are templates over sensor readings (August §7), so each
-   action names the sensor it reads; picking it binds that sensor. */
-const ACTIONS = [
-  { id: "tip",             label: "Info only",        template: "",                                 sensor: null,         hint: "tip verb — the tooltip IS the payload; hover is the feature" },
-  { id: "open-folder",     label: "Open folder",      template: "{workspace.pathUrl}",              sensor: "workspace" },
-  { id: "open-transcript", label: "Open transcript",  template: "{transcript.pathUrl}",             sensor: "transcript" },
-  { id: "open-logs",       label: "Open logs folder", template: "{transcript.logsUrl}",             sensor: "transcript" },
-  { id: "copy-session",    label: "Copy session id",  template: "claudectl://copy/{session.id}",    sensor: "session" },
-  { id: "spawn",           label: "New session here", template: "claudectl://spawn/{workspace.path}", sensor: "workspace" },
-  { id: "open-pr",         label: "Open PR",          template: "{pr.url}",                         sensor: "pr" },
-  { id: "open-checks",     label: "Open CI checks",   template: "{ci.checksUrl}",                   sensor: "ci" },
-  { id: "open-repo",       label: "Open repo",        template: "{workspace.repoUrl}",              sensor: "workspace" }
-];
-
-/* ---------------- data: quicklaunch starters ----------------
-   Each starter is a ready v2 widget (minus id/row/slot, set on install).
-   Tooltips are word arrays with a plain % (the engine encodes it). */
-const STARTERS = [
-  { name: "burn-rate battery", why: "know when the tank hits E before the model does",
-    widget: { glyph: "🔋", sensor: "burn", width: 9, label: [{ text: "{glyph} " }, { text: "{burn.rateText}%/h" }],
-      tooltip: ["burn", "{burn.rateText}%/h", "empty", "~{burn.emptyAt}"] } },
-  { name: "context gauge", why: "context pressure at a glance — compact before it compacts you",
-    widget: { glyph: "▅", sensor: "context", width: 5, label: "{glyph} {context.usablePct}",
-      tooltip: ["context", "{context.used}%", "used", "|", "compact", "at", "80%"] } },
-  { name: "1M credit trap", why: "long-context pricing doubles past 200k input — this yells first",
-    widget: { glyph: "⚠️", width: 2, tooltip: ["1M", "context", "beta:", "input", "2x", "price", "past", "200k", "--", "mind", "the", "meter"] } },
-  { name: "cache thermometer", why: "prompt cache is money: hot saves 90%, cold burns it",
-    widget: { glyph: "🔥", sensor: "cache", width: 7, label: [{ text: "{glyph}" }, { text: " {cache.left}" }],
-      tooltip: ["cache", "{cache.state}", "{cache.left}", "left", "|", "ttl", "{cache.ttl}"] } },
-  { name: "buddy pet", why: "a tamagotchi that levels with your commits",
-    widget: { glyph: "🐣", sensor: "pet", width: 6, label: [{ text: "{glyph}" }, { text: " lv{pet.level}" }],
-      tooltip: ["pet", "{pet.mood}", "|", "level", "{pet.level}", "|", "fed", "{pet.fedK}k"] } },
-  { name: "staleness clock", why: "when anything last happened in this session",
-    widget: { glyph: "🕐", sensor: "stale", width: 8, label: "{glyph} {stale.stamp}", tooltip: ["last", "update", "{stale.stamp}"] } },
-  { name: "CI status", why: "red/green at a glance, the checks page one click away",
-    widget: { glyph: "🚦", sensor: "ci", width: 6, label: "{glyph} {ci.pass}/{ci.total}",
-      tooltip: ["CI", "{ci.pass}/{ci.total}", "passing", ["{ci.fail}", "failing"]], action: "{ci.checksUrl}" } },
-  { name: "git intel", why: "branch, ahead/behind, staged count — the whole transfer in one widget",
-    widget: { sensors: { ws: "workspace", git: "git" }, width: 24,
-      label: { join: " ", parts: [{ text: "⑂ {ws.branchShort}" }, { text: "↑{git.ahead}" }, { text: "↓{git.behind}" }, { text: "●{git.staged}" }] },
-      tooltip: ["git", "{ws.branch}", ["ahead", "{git.ahead}"], ["behind", "{git.behind}"], ["staged", "{git.staged}"]] } },
-  { name: "transcript button", why: "jump to this session's raw transcript in one click",
-    widget: { glyph: "📜", sensor: "transcript", width: 2, tooltip: ["open", "transcript"], action: "{transcript.pathUrl}" } }
-];
-
-const COLORS = ["dim", "none", "red", "green", "yellow", "magenta", "cyan"];
+/* the color names the engine paints (statusline.js, sgrPair); a color may
+   also be a catalog glyph set id or a template such as 256:{session.hue} */
+const COLOR_NAMES = ["dim", "red", "green", "yellow", "magenta", "cyan"];
+/* the three atom kinds (lean D14): the word and the mark each one wears */
+const ATOM_KINDS = { label: "Aa", value: "#", glyph: "◆" };
+const STATE_VERSION = 3;            /* 2 was the pre-atom editor state (widgets[], drafts) */
+const LOG_MAX = 200;
+const CUSTOM = "(typed by hand)";   /* the action menu's entry for a template it doesn't list */
+const INLINE = "(inline set)";      /* the glyph menu's entry for a set written in the atom itself */
 
 /* ---------------- utils ---------------- */
 
-const $ = (sel, root) => (root || document).querySelector(sel);
+const $ = (selector, root) => (root || document).querySelector(selector);
 
-const esc = s => String(s).replace(/[&<>"']/g, c => (
-  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+const esc = text => String(text).replace(/[&<>"']/g, character => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]
 ));
 
-/* tooltip charset: ASCII bytes 32-126 ONLY (contract) */
-function asciiOnly(s) {
-  let out = "", dropped = 0;
-  for (const ch of String(s)) {
-    const c = ch.codePointAt(0);
-    if (c >= 32 && c <= 126) out += ch; else dropped++;
-  }
-  return { out, dropped };
-}
-
-function ruleLabel(tooltip, action) {
-  if (!action) return "rule: tip-only — hover no-op, tooltip is the payload";
-  if (!tooltip) return "rule: action-only — URI is the action verbatim";
-  return "rule: tip + /do/ — handler shows Yes/No confirm naming the exact action";
-}
+const copyOf = value => JSON.parse(JSON.stringify(value));
+const isWholeCells = value => Number.isInteger(value) && value > 0;
+const isSep = item => !!item && typeof item.sep === "string";      /* a row item is a separator or a widget */
+const plural = (count, word) => count + " " + word + (count === 1 ? "" : "s");
 
 /* history entries are stamped with the local time (HH:MM) */
 function stamp() {
-  const d = new Date();
-  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  const now = new Date();
+  return String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
 }
-
-const WT_CUT = 1024;   /* Windows Terminal shows first 1024 chars of the URI */
 
 /* Draw text as one box per grapheme, each exactly its cell width
    (CSS sizes [data-w] boxes in ch). Browsers don't draw emoji at 2ch, so
-   without the boxes the preview would drift from what the terminal prints. */
+   without the boxes the preview would drift from what the terminal prints.
+   The split and the widths are the contract's (graphemes, cellWidth). */
 function cellsHtml(text) {
-  return graphemes(text).map(g => '<span class="cell" data-w="' + graphemeWidth(g) + '">' + esc(g) + "</span>").join("");
+  return graphemes(text).map(grapheme => '<span class="cell" data-w="' + cellWidth(grapheme) + '">' + esc(grapheme) + "</span>").join("");
 }
 
-/* Editor text <-> manifest value for label and tooltip.
-   label: a plain template stays a string; parts arrays/objects show as JSON.
-   tooltip: a flat word list shows as "+"-joined; groups show as JSON. */
+/* text with its spaces made visible, for a separator's menu entry */
+const visibleSpaces = text => String(text).replace(/ /g, "␣");
+
+/* Editor text <-> manifest value for a tooltip.
+   a flat word list shows as "+"-joined; groups show as JSON. */
 function tryJson(text) {
-  const trimmed = text.trim();
+  const trimmed = String(text).trim();
   if (trimmed.charAt(0) !== "[" && trimmed.charAt(0) !== "{") return undefined;
   try { const value = JSON.parse(trimmed); return typeof value === "object" && value ? value : undefined; }
-  catch (e) { return undefined; }
+  catch (error) { return undefined; }
 }
-const labelToText = label => (label === undefined ? "" : typeof label === "string" ? label : JSON.stringify(label));
-const textToLabel = text => { const parsed = tryJson(text); return parsed !== undefined ? parsed : text; };
 const tooltipToText = tooltip => {
-  if (tooltip === undefined) return "";
+  if (tooltip === undefined || tooltip === null) return "";
   if (typeof tooltip === "string") return tooltip;
-  return tooltip.every(word => typeof word === "string") ? tooltip.join("+") : JSON.stringify(tooltip);
+  return Array.isArray(tooltip) && tooltip.every(word => typeof word === "string") ? tooltip.join("+") : JSON.stringify(tooltip);
 };
 const textToTooltip = text => { const parsed = tryJson(text); return Array.isArray(parsed) ? parsed : text.split("+").filter(Boolean); };
-const tooltipIsJson = text => tryJson(text) !== undefined;
+
+/* which of the three kinds an atom is */
+const kindOfAtom = atom => (typeof atom.label === "string" ? "label" : typeof atom.value === "string" ? "value" : "glyph");
+
+/* every reading a value atom can name: the leaves of the sample readings,
+   by full dotted name ("identity.model.tier"). Lists are not readings. */
+function readingNames(node, prefix) {
+  return Object.keys(node).flatMap(key => {
+    const value = node[key];
+    if (Array.isArray(value)) return [];
+    return value && typeof value === "object" ? readingNames(value, prefix + key + ".") : [prefix + key];
+  });
+}
+const READINGS = Object.keys(SAMPLE_READINGS).map(sensor => ({ sensor, names: readingNames(SAMPLE_READINGS[sensor], sensor + ".") }));
+const setHas = (id, field) => CATALOG.glyphSets[id].stops.some(stop => stop && typeof stop[field] === "string" && stop[field] !== "");
+/* catalog sets that can show a glyph (a glyph atom prints only a stop's
+   glyph), and the ones that carry colors (offered where a color is chosen) */
+const GLYPH_SETS = Object.keys(CATALOG.glyphSets).filter(id => setHas(id, "glyph"));
+const COLOR_SETS = Object.keys(CATALOG.glyphSets).filter(id => setHas(id, "color"));
+const glyphsOfSet = set => set.stops.map(stop => (stop && typeof stop.glyph === "string" ? stop.glyph : "")).filter(Boolean).join(" ");
+
+/* <option>s for a select: [value, text] pairs, `current` selected. A value
+   the list doesn't offer (a hand edit, an import) gets its own entry so the
+   select can hold it and never overwrites it by being drawn. */
+function optionsHtml(pairs, current, unlistedText) {
+  const listed = pairs.some(pair => pair[0] === current);
+  const all = listed || current === undefined ? pairs : [[current, unlistedText || String(current)]].concat(pairs);
+  return all.map(pair => '<option value="' + esc(pair[0]) + '"' + (pair[0] === current ? " selected" : "") + ">" + esc(pair[1]) + "</option>").join("");
+}
 
 /* ---------------- StateStore: ALL persistence goes through here ----------------
    localStorage today; a remote backend tomorrow. Swap the internals,
    keep load()/save()/clear() and the app never notices. */
 class StateStore {
   constructor(key) { this.key = key; }
+  /* -> the saved state | undefined (nothing saved) | null (saved, unreadable) */
   load() {
-    try { return JSON.parse(localStorage.getItem(this.key)); }
-    catch (e) { return null; }
+    let text;
+    try { text = localStorage.getItem(this.key); }
+    catch (error) { return undefined; }                 /* storage blocked: act as if empty */
+    if (text === null) return undefined;
+    try { return JSON.parse(text); }
+    catch (error) { return null; }
   }
   save(state) {
     try { localStorage.setItem(this.key, JSON.stringify(state)); }
-    catch (e) { /* storage full or blocked: keep working, just unsaved */ }
+    catch (error) { /* storage full or blocked: keep working, just unsaved */ }
   }
   clear() {
-    try { localStorage.removeItem(this.key); } catch (e) {}
+    try { localStorage.removeItem(this.key); } catch (error) {}
   }
   /* ---- NEXT PHASE: the auth seam. Do not wire UI to these yet. ----
      loginWithGitHub() would run an OAuth device flow, keep the token
      in memory (never localStorage), and unlock syncRemote().
      syncRemote() would save and load the same JSON blob this class already
-     round-trips — a gist or a repo file — merging by updatedAt. */
+     round-trips, merging by updatedAt. */
   loginWithGitHub() { throw new Error("next phase: GitHub OAuth device flow"); }
-  syncRemote()      { throw new Error("next phase: remote state sync (gist/repo)"); }
+  syncRemote()      { throw new Error("next phase: remote state sync"); }
 }
 
-/* The model IS a v2 manifest (state.manifest) plus editor-only state:
-   drafts in the forge, the history list, and which draft is active. */
+/* The model IS the manifest (state.manifest), so unknown fields at every
+   level survive, plus editor-only state: the history list, which widget is
+   being edited (by id; ids are unique), and the row a new widget lands on. */
 function defaultState() {
   return {
-    schemaVersion: 2,
+    schemaVersion: STATE_VERSION,
     manifest: fromManifest(defaultManifest()).manifest,
-    drafts: [],     /* draft cards in the forge: { id, kind, glyphs, ramp, stop, editingId, def } */
-    log: [],        /* [{time,msg}] newest LAST (render reverses) */
-    activeCardId: null,
-    seq: 1
+    log: [],            /* [{time,msg}] newest LAST (render reverses) */
+    selectedId: null,   /* the widget in the editor, or null */
+    targetRow: 0        /* with nothing selected: the row a palette atom starts a widget on */
   };
 }
 
-/* ---------------- views ---------------- */
+/* ---------------- views ----------------
+   Each has `el` (its root) and render(). A view the user is typing in is
+   not re-rendered while they type: it gets updateDerived() instead, which
+   patches read-outs and leaves every field alone (App.renderLive). */
 
-class BarView {
-  constructor(app) { this.app = app; this.el = $("#bar"); }
+/* The preview: previewRows and nothing else (lean D20). Each string is one
+   terminal row; this view only puts every grapheme in a cell-wide box. */
+class PreviewView {
+  constructor(app) { this.app = app; this.el = $("#bar"); this.shown = null; }
   render() {
-    const manifest = this.app.state.manifest;
-    const count = manifest.widgets.length;
-    $("#bar-count").textContent = count ? "(" + count + " widget" + (count === 1 ? "" : "s") + " placed)" : "";
-    $("#bar-empty").hidden = count > 0;
-    const layout = previewLayout(manifest, SAMPLE_READINGS, Date.now());
-    this.el.innerHTML = layout.map(row => this.rowHtml(row)).join("");
-  }
-  rowHtml(row) {
-    const over = row.used > row.budget;
-    const sepName = row.rowDef.separator;
-    return '<div class="bar__row" data-row="' + row.rowDef.row + '" data-over="' + over + '">' +
-      '<div class="bar__rowhead"><span>row ' + row.rowDef.row + " &middot; sep " + esc(sepName) + "</span>" +
-      '<span class="bar__meter" data-over="' + over + '">' + esc(row.used) + " / " + esc(row.budget) + " cells" + (over ? " &mdash; over budget" : "") + "</span></div>" +
-      '<div class="bar__line">' + (row.items.length ? row.items.map(item => this.itemHtml(item, row)).join("") : '<span class="bar__vacant">(empty row)</span>') + "</div></div>";
-  }
-  itemHtml(item, row) {
-    const def = item.def;
-    const sep = item.separator ? '<span class="bar__sep">' + cellsHtml(item.separator.text) + "</span>" : "";
-    const uri = composeUri(item.tooltip, item.action);
-    const sensors = Object.entries(boundSensors(def)).map(([alias, id]) => alias === id ? id : alias + "=" + id).join(", ");
-    const tools =
-      '<span class="bar__tools">' +
-      '<button class="bar__tool" data-act="slot-left" data-id="' + esc(def.id) + '" title="move left">&lsaquo;</button>' +
-      '<button class="bar__tool" data-act="slot-right" data-id="' + esc(def.id) + '" title="move right">&rsaquo;</button>' +
-      '<button class="bar__tool" data-act="row-up" data-id="' + esc(def.id) + '" title="move to the row above">&#708;</button>' +
-      '<button class="bar__tool" data-act="row-down" data-id="' + esc(def.id) + '" title="move to the row below">&#709;</button>' +
-      '<button class="bar__tool" data-act="slot-edit" data-id="' + esc(def.id) + '" title="edit in the forge">&#9998;</button>' +
-      '<button class="bar__tool bar__tool--danger" data-act="slot-remove" data-id="' + esc(def.id) + '" title="remove from the staging area">&#10005;</button>' +
-      "</span>";
-    const stateNote = { placeholder: "no data yet: placeholder", hidden: "no data: hidden (hideAbsent)", empty: "every label part dropped: blank", ok: "" }[item.state] || "";
-    return sep + '<span class="bar__widget" data-state="' + item.state + '" data-id="' + esc(def.id) + '" data-width="' + def.width + '">' +
-      '<span class="bar__cells">' + cellsHtml(item.text) + "</span>" + tools +
-      '<div class="hovercard">' +
-      '<div class="hovercard__kb">' + esc(def.id) + " &middot; row " + def.row + " slot " + def.slot + " &middot; " + def.width + " cells" + (sensors ? " &middot; sensors: " + esc(sensors) : " &middot; static") + "</div>" +
-      (stateNote ? '<div class="hovercard__kb">' + esc(stateNote) + "</div>" : "") +
-      '<div class="hovercard__prose">' + (item.tooltip ? esc(item.tooltip.replace(/\+/g, " ").replace(/%25/g, "%")) : "<em>(no tooltip)</em>") + "</div>" +
-      (def.action ? '<div class="hovercard__raw">action: ' + esc(def.action) + "</div>" : "") +
-      '<code class="hovercard__uri">' + esc(uri) + "</code>" +
-      (def.keybind ? '<div class="hovercard__kb">keybind: ' + esc(def.keybind) + " (export-only; statusline ignores it — next phase)</div>" : "") +
-      '<div class="hovercard__kb">preview uses sample readings</div>' +
-      "</div></span>";
-  }
-  /* once a second: advance only the placeholder frames (no full re-render,
-     so hovercards and focus stay put) */
-  tick() {
-    const manifest = this.app.state.manifest;
-    const frame = placeholderFrame(manifest, Date.now());
-    this.el.querySelectorAll('.bar__widget[data-state="placeholder"] .bar__cells').forEach(el => {
-      el.innerHTML = cellsHtml(fitText(frame, Number(el.parentNode.dataset.width)));
-    });
+    const lines = previewRows(this.app.manifest, SAMPLE_READINGS, Date.now());
+    $("#bar-empty").hidden = lines.length > 0;
+    const text = lines.join("\n");
+    if (text === this.shown) return;                /* the once-a-second tick usually changes nothing */
+    this.shown = text;
+    this.el.innerHTML = lines.map(line => '<div class="bar__line" role="img" aria-label="' + esc(line) + '">' + cellsHtml(line) + "</div>").join("");
   }
 }
 
-class ReservoirView {
-  constructor(app) { this.app = app; this.el = $("#reservoir"); }
-  render() {
-    const active = this.app.activeCard();
-    const inCard = g => !!(active && active.kind === "glyphs" && active.glyphs.indexOf(g) !== -1);
-    const glyphBtns = (group) => GLYPH_GROUPS[group].map((g, i) =>
-      '<button class="reservoir__glyph" data-act="glyph" data-group="' + group + '" data-idx="' + i + '" data-selected="' + inCard(g) + '" title="click: start a new draft · ctrl+click: toggle on the active draft">' + esc(g) + "</button>"
-    ).join("");
-    this.el.innerHTML =
-      '<details class="reservoir__group" open><summary class="reservoir__summary">RAMPS &mdash; ordered scales</summary>' +
-      '<p class="reservoir__note">pick a ramp &rarr; starts a gauge draft (tooltip pre-lists the scale; exported glyph = the needle stop you choose)</p>' +
-      '<div class="reservoir__items">' +
-      RAMPS.map(r =>
-        '<button class="reservoir__ramp" data-act="ramp" data-ramp="' + esc(r.name) + '" title="' + esc(r.legend) + '">' +
-        '<span class="reservoir__ramp-stops">' + esc(r.stops.join("")) + "</span>" +
-        '<span class="reservoir__ramp-name">' + esc(r.name) + " (" + r.stops.length + ")</span></button>"
-      ).join("") +
-      "</div></details>" +
-      '<details class="reservoir__group" open><summary class="reservoir__summary">STATUS</summary><div class="reservoir__items">' + glyphBtns("status") + "</div></details>" +
-      '<details class="reservoir__group" open><summary class="reservoir__summary">NAV / FILES</summary><div class="reservoir__items">' + glyphBtns("nav") + "</div></details>" +
-      '<details class="reservoir__group"><summary class="reservoir__summary">KAOMOJI</summary><div class="reservoir__items">' + glyphBtns("kaomoji") + "</div></details>";
-  }
-}
-
-class ForgeView {
-  constructor(app) { this.app = app; this.el = $("#forge-cards"); }
-  render() {
-    const st = this.app.state;
-    $("#forge-warning").hidden = st.drafts.length === 0;
-    $("#forge-empty").hidden = st.drafts.length > 0;
-    this.el.innerHTML = st.drafts.map(c => this.cardHtml(c)).join("");
-    st.drafts.forEach(c => {
-      const cardEl = this.el.querySelector('[data-id="' + c.id + '"].forge__card');
-      if (cardEl) this.updateDerived(cardEl, c);
-    });
-  }
-  cardHtml(c) {
-    const app = this.app, manifest = app.state.manifest, def = c.def;
-    const active = c.id === app.state.activeCardId;
-    const glyphs = app.cardGlyph(c);
-    const name = c.editingId ? "editing " + c.editingId : c.kind === "gauge" ? "gauge: " + c.ramp.name : "draft " + c.id;
-    const input = (field, type, value, extra) =>
-      '<input type="' + type + '" class="field__input" data-input="' + field + '" data-id="' + c.id + '" value="' + esc(value) + '"' + (extra || "") + ">";
-    let stopsHtml = "";
-    if (c.kind === "gauge") {
-      stopsHtml = '<div class="forge__stops" role="radiogroup" aria-label="gauge needle">' +
-        c.ramp.stops.map((s, i) =>
-          '<button class="forge__stop" data-act="gauge-stop" data-id="' + c.id + '" data-stop="' + i + '" data-selected="' + (i === c.stop) + '" title="stop ' + (i + 1) + "/" + c.ramp.stops.length + '">' + esc(s) + "</button>"
-        ).join("") +
-        '</div><span class="field__hint">exported glyph = the selected stop (the needle). scale: ' + esc(c.ramp.legend) + "</span>";
-    }
-    const rowOptions = manifest.rows.map(r => '<option value="' + r.row + '"' + (r.row === def.row ? " selected" : "") + ">row " + r.row + "</option>").join("");
-    const sepOptions = '<option value="">row default</option>' + Object.keys(manifest.separators).map(n =>
-      '<option value="' + esc(n) + '"' + (n === def.sep ? " selected" : "") + ">" + esc(n) + "</option>").join("");
-    const bound = new Set(Object.values(boundSensors(def)));
-    const sensorBoxes = Object.keys(SAMPLE_READINGS).map(id =>
-      '<label class="forge__sensor" title="readings: ' + esc(Object.keys(SAMPLE_READINGS[id]).join(", ")) + '"><input type="checkbox" data-change="sensor" data-id="' + c.id + '" data-sensor="' + id + '"' + (bound.has(id) ? " checked" : "") + "> " + id + "</label>").join("");
-    return '<article class="forge__card" data-id="' + c.id + '" data-active="' + active + '">' +
-      '<header class="forge__card-head">' +
-      '<button class="forge__select" data-act="card-select" data-id="' + c.id + '" title="make this the active draft">' +
-      '<span class="forge__glyphs">' + (glyphs ? esc(glyphs) : "&#9633;") + "</span>" +
-      '<span class="forge__card-name">' + esc(name) + "</span></button>" +
-      '<button class="btn btn--ghost" data-act="card-remove" data-id="' + c.id + '" title="discard this draft">&#10005;</button>' +
-      "</header>" +
-      stopsHtml +
-      '<div class="forge__grid">' +
-      '<label class="field"><span class="field__label">row</span><select class="field__input" data-change="row" data-id="' + c.id + '">' + rowOptions + "</select></label>" +
-      '<label class="field"><span class="field__label">slot (blank = end of row)</span>' + input("slot", "number", def.slot === undefined ? "" : def.slot, ' min="1" step="1"') + "</label>" +
-      '<label class="field"><span class="field__label">width (cells)</span>' + input("width", "number", def.width, ' min="1" step="1"') + "</label>" +
-      '<label class="field"><span class="field__label">sep in front</span><select class="field__input" data-change="sep" data-id="' + c.id + '">' + sepOptions + "</select></label>" +
-      '<label class="field forge__check"><input type="checkbox" data-change="hideAbsent" data-id="' + c.id + '"' + (def.hideAbsent ? " checked" : "") + '> hideAbsent <span class="field__hint">(blank instead of the placeholder when there is no data)</span></label>' +
-      "</div>" +
-      '<div class="field"><span class="field__label">sensors &mdash; what the label, tooltip and action can read as {sensor.reading} (hover a name for its readings)</span><div class="forge__sensors">' + sensorBoxes + "</div></div>" +
-      '<label class="field"><span class="field__label">label &mdash; a template like <code>{glyph} {burn.rateText}%</code>, or a JSON parts array; a part with an empty reading drops out</span>' + input("label", "text", labelToText(def.label)) + "</label>" +
-      '<div class="forge__preview"><span class="forge__preview-label">preview (sample readings), exactly width cells:</span><code class="forge__preview-text"></code> <span class="forge__measure"></span> ' +
-      '<button class="btn btn--mini" data-act="fit-width" data-id="' + c.id + '">fit width</button></div>' +
-      '<label class="field"><span class="field__label">tooltip &mdash; words joined by +, ASCII 32&ndash;126 only, no raw spaces (whitespace collapses the VS Code hover to &quot;Link&quot;); write a plain %. Or a JSON word array with [optional, groups]</span>' +
-      '<textarea class="field__input forge__tooltip" data-input="tooltip" data-id="' + c.id + '" rows="2">' + esc(tooltipToText(def.tooltip)) + "</textarea></label>" +
-      '<div class="forge__meta"><span class="forge__count"></span><span class="forge__cut"></span></div>' +
-      '<div class="forge__suggest" hidden>raw spaces detected &mdash; suggestion: <code class="forge__suggest-text"></code> ' +
-      '<button class="btn btn--mini" data-act="fix-spaces" data-id="' + c.id + '">apply +&nbsp;fix</button></div>' +
-      '<label class="field"><span class="field__label">action &mdash; ONE per card, from the actions reservoir (or hand-edit; {sensor.reading} templates resolve at render time)</span>' +
-      input("action", "text", def.action || "") + "</label>" +
-      '<label class="field"><span class="field__label">keybind &mdash; freeform; stored &amp; exported only. context-aware keybind hovers: next phase</span>' +
-      '<textarea class="field__input forge__keybind" data-input="keybind" data-id="' + c.id + '" rows="1">' + esc(def.keybind || "") + "</textarea></label>" +
-      '<div class="forge__uri"><span class="forge__rule"></span><code class="forge__uri-text"></code></div>' +
-      '<div class="forge__blocked" hidden></div>' +
-      '<footer class="forge__card-foot">' +
-      '<button class="btn btn--primary" data-act="card-place" data-id="' + c.id + '">place</button>' +
-      "</footer></article>";
-  }
-  /* cheap partial update: keeps input focus while typing */
-  updateDerived(cardEl, c) {
-    const app = this.app, def = app.cardDef(c);
-    const tipText = tooltipToText(c.def.tooltip);
-    const resolved = resolveWidget(def, app.state.manifest, SAMPLE_READINGS, Date.now());
-    const count = $(".forge__count", cardEl);
-    count.textContent = (resolved.tooltip || "").length + "/" + TOOLTIP_MAX + " chars (resolved)";
-    const uri = composeUri(resolved.tooltip, resolved.action);
-    $(".forge__cut", cardEl).textContent = "URI " + uri.length + " chars" +
-      (uri.length > WT_CUT ? " — PAST the WT display cut @" + WT_CUT + "!" : " · WT display cut @" + WT_CUT);
-    const hasSpace = !tooltipIsJson(tipText) && tipText.indexOf(" ") !== -1;
-    const sug = $(".forge__suggest", cardEl);
-    sug.hidden = !hasSpace;
-    if (hasSpace) $(".forge__suggest-text", cardEl).textContent = tipText.replace(/ /g, "+");
-    $(".forge__rule", cardEl).textContent = ruleLabel(resolved.tooltip, resolved.action);
-    $(".forge__uri-text", cardEl).textContent = uri;
-    $(".forge__preview-text", cardEl).innerHTML = "[" + cellsHtml(resolved.text || "") + "]";
-    $(".forge__measure", cardEl).textContent = resolved.measured === undefined
-      ? "(no sample data: placeholder)"
-      : "content measures " + resolved.measured + " cell" + (resolved.measured === 1 ? "" : "s") + " · width " + def.width;
-    const reason = app.placeBlocker(c);
-    const blocked = $(".forge__blocked", cardEl);
-    blocked.hidden = !reason;
-    blocked.textContent = reason ? "can't place: " + reason : "";
-    $('[data-act="card-place"]', cardEl).disabled = !!reason;
-  }
-}
-
+/* The rows panel: every row's items in array order (lean D16, D17).
+     widget chip     [‹] [id width] [›] [✕]   click the name to edit it
+     separator chip  [type menu] [✕]
+     + buttons       between items and at both edges: add a separator there
+   The meter is layoutBar's own used and budget (lean §4). */
 class RowsView {
   constructor(app) { this.app = app; this.el = $("#rows"); }
+  meterText(row) {
+    return row.used + " / " + row.budget + " cells" + (row.used > row.budget ? ", over budget by " + (row.used - row.budget) : "");
+  }
   render() {
-    const manifest = this.app.state.manifest;
-    const layout = previewLayout(manifest, SAMPLE_READINGS, Date.now());
-    const sepNames = Object.keys(manifest.separators);
-    const used = new Set(manifest.rows.map(r => r.separator).concat(manifest.widgets.map(w => w.sep).filter(Boolean)));
+    const app = this.app, manifest = app.manifest;
+    const layout = layoutBar(manifest, () => SAMPLE_READINGS, 0);
+    const types = Object.keys(manifest.separators).map(name => [name, name + "  " + visibleSpaces(manifest.separators[name].text)]);
+    const newHere = app.state.selectedId === null ? app.targetRow() : -1;
+    this.el.innerHTML = manifest.rows.map((rowDef, row) => {
+      const over = layout[row].used > layout[row].budget;
+      const address = position => ' data-row="' + row + '" data-pos="' + position + '"';
+      const key = (name, position) => ' data-k="' + name + ":" + row + ":" + position + '"';
+      const place = "row " + (row + 1);
+      const add = position => '<button class="strip__add" data-act="sep-insert"' + address(position) + key("sep-insert", position) +
+        ' title="add a separator here" aria-label="add a separator at position ' + (position + 1) + " of " + place + '">+</button>';
+      const items = rowDef.items.map((item, position) => {
+        if (isSep(item)) {
+          return '<span class="chip chip--sep">' +
+            '<select class="chip__select" data-change="sep-type"' + address(position) + key("sep-type", position) + ' aria-label="separator type, item ' + (position + 1) + " of " + place + '">' +
+            optionsHtml(types, item.sep, item.sep + "  (not one of this bar's types)") + "</select>" +
+            '<button class="chip__tool chip__tool--danger" data-act="item-remove"' + address(position) + key("item-remove", position) + ' title="delete this separator" aria-label="delete the separator at item ' + (position + 1) + " of " + place + '">&#10005;</button></span>';
+        }
+        const selected = item.id === app.state.selectedId;
+        const name = "widget " + item.id;
+        return '<span class="chip chip--widget" data-selected="' + selected + '">' +
+          '<button class="chip__tool" data-act="item-left"' + address(position) + key("item-left", position) + (position === 0 ? " disabled" : "") + ' title="move one place left" aria-label="move ' + esc(name) + ' one place left">&lsaquo;</button>' +
+          '<button class="chip__name" data-act="widget-select" data-id="' + esc(item.id) + '"' + key("widget-select", position) + ' aria-pressed="' + selected + '" title="edit this widget" aria-label="edit ' + esc(name) + ", " + plural(widgetWidth(item), "cell") + '">' +
+          esc(item.id) + ' <span class="chip__width">' + widgetWidth(item) + "</span></button>" +
+          '<button class="chip__tool" data-act="item-right"' + address(position) + key("item-right", position) + (position === rowDef.items.length - 1 ? " disabled" : "") + ' title="move one place right" aria-label="move ' + esc(name) + ' one place right">&rsaquo;</button>' +
+          '<button class="chip__tool chip__tool--danger" data-act="item-remove"' + address(position) + key("item-remove", position) + ' title="remove this widget" aria-label="remove ' + esc(name) + '">&#10005;</button></span>';
+      });
+      return '<div class="strip__row" data-over="' + over + '">' +
+        '<div class="strip__head"><span class="strip__name">' + place + "</span>" +
+        '<label class="rows__field">budget <input type="number" min="1" step="1" class="field__input" data-input="row-budget" data-row="' + row + '"' + key("row-budget", 0) + ' value="' + esc(rowDef.budget) + '"> cells</label>' +
+        '<span class="bar__meter" data-row="' + row + '" data-over="' + over + '">' + esc(this.meterText(layout[row])) + "</span>" +
+        '<span class="strip__spacer"></span>' +
+        '<button class="btn btn--mini" data-act="widget-new" data-row="' + row + '"' + key("widget-new", 0) + ' aria-pressed="' + (newHere === row) + '" title="the next atom you pick starts a new widget at the end of this row">+ new widget</button>' +
+        '<button class="btn btn--mini btn--ghost" data-act="row-remove" data-row="' + row + '"' + key("row-remove", 0) + (rowDef.items.length ? ' disabled title="remove its items first"' : ' title="remove this row"') + ">remove row</button></div>" +
+        '<div class="strip__items">' + add(0) + items.map((html, position) => html + add(position + 1)).join("") +
+        (rowDef.items.length ? "" : '<span class="strip__vacant">empty row: prints no line</span>') + "</div></div>";
+    }).join("") +
+      '<div class="strip__row"><button class="btn" data-act="row-add" data-k="row-add">+ add row</button></div>';
+  }
+  /* while a budget is being typed: only the meters move */
+  updateDerived() {
+    const layout = layoutBar(this.app.manifest, () => SAMPLE_READINGS, 0);
+    this.el.querySelectorAll(".bar__meter").forEach(meter => {
+      const row = layout[Number(meter.dataset.row)];
+      if (!row) return;
+      meter.textContent = this.meterText(row);
+      meter.dataset.over = String(row.used > row.budget);
+      meter.closest(".strip__row").dataset.over = meter.dataset.over;
+    });
+  }
+}
+
+/* The atom palette, built from CATALOG and the sample readings (lean D18).
+   The lists never change, so they are drawn once (their open/closed groups
+   and the typed label survive every edit); only the "adds to" line moves. */
+class PaletteView {
+  constructor(app) {
+    this.app = app;
+    this.el = $("#palette");
+    $("#palette-values").innerHTML = READINGS.map(group =>
+      '<details class="palette__sensor"><summary class="palette__summary">' + esc(group.sensor) + ' <span class="palette__count">(' + group.names.length + ")</span></summary>" +
+      '<div class="palette__items">' + group.names.map(name => {
+        const sample = formatValue(name, SAMPLE_READINGS);
+        return '<button class="palette__atom" data-kind="value" data-act="atom-add" data-atom-kind="value" data-ref="' + esc(name) + '" aria-label="add value ' + esc(name) + (sample ? ", sample " + esc(sample) : ", empty in the sample") + '">' +
+          esc(name.slice(group.sensor.length + 1)) + ' <span class="palette__sample">' + (sample ? esc(sample) : "(empty)") + "</span></button>";
+      }).join("") + "</div></details>").join("");
+    $("#palette-glyphs").innerHTML = GLYPH_SETS.map(id =>
+      '<button class="palette__atom" data-kind="glyph" data-act="atom-add" data-atom-kind="glyph" data-ref="' + esc(id) + '" title="reads ' + esc(CATALOG.glyphSets[id].on) + '" aria-label="add glyph set ' + esc(id) + ", reads " + esc(CATALOG.glyphSets[id].on) + '">' +
+      esc(glyphsOfSet(CATALOG.glyphSets[id])) + ' <span class="palette__sample">' + esc(id) + "</span></button>").join("");
+    $("#color-list").innerHTML = COLOR_NAMES.concat(COLOR_SETS).map(name => '<option value="' + esc(name) + '">').join("");
+  }
+  render() {
+    const found = this.app.selected();
+    $("#palette-target").textContent = found
+      ? "an atom you pick is added to widget \"" + found.widget.id + "\""
+      : this.app.manifest.rows.length
+        ? "an atom you pick starts a new widget at the end of row " + (this.app.targetRow() + 1)
+        : "add a row first: there is nowhere to put a widget";
+  }
+  updateDerived() { this.render(); }
+}
+
+/* The widget editor: the selected widget's atoms in order, each with its
+   width (lean D15), then what the widget as a whole owns: tooltip, action,
+   link style (lean D14, D21). Fields are drawn by render(); the read-outs
+   (how each atom and the widget print, the link address) by updateDerived(),
+   which runs alone while the user types so the field keeps its caret. */
+class EditorView {
+  constructor(app) { this.app = app; this.el = $("#editor"); }
+  render() {
+    const app = this.app, found = app.selected();
+    if (!found) {
+      this.el.innerHTML = '<p class="editor__hint">no widget selected. pick an atom from the palette to start one' +
+        (app.manifest.rows.length ? " on row " + (app.targetRow() + 1) : "") + ', or click a widget in the rows panel to edit it.</p>';
+      return;
+    }
+    const def = found.widget, manifest = app.manifest;
+    const field = (label, control) => '<label class="field"><span class="field__label">' + label + "</span>" + control + "</label>";
+    const rowPairs = manifest.rows.map((rowDef, row) => [String(row), "row " + (row + 1)]);
+    const actionPairs = [["", "(no action)"]].concat(CATALOG.actions.map(action => [action.template, action.name]));
+    const actionNow = typeof def.action === "string" ? def.action : "";
+    const actionListed = actionPairs.some(pair => pair[0] === actionNow);
     this.el.innerHTML =
-      layout.map(row => {
-        const r = row.rowDef, over = row.used > row.budget;
-        return '<div class="rows__item" data-over="' + over + '">' +
-          '<span class="rows__name">row ' + r.row + "</span>" +
-          '<label class="rows__field">sep <select class="field__input" data-change="row-sep" data-row="' + r.row + '">' +
-          sepNames.map(n => '<option value="' + esc(n) + '"' + (n === r.separator ? " selected" : "") + ">" + esc(n) + "</option>").join("") + "</select></label>" +
-          '<label class="rows__field">budget <input type="number" min="1" step="1" class="field__input" data-change="row-budget" data-row="' + r.row + '" value="' + esc(r.budget) + '"></label>' +
-          '<span class="bar__meter" data-over="' + over + '">' + esc(row.used) + "/" + esc(row.budget) + "</span>" +
-          '<button class="btn btn--ghost" data-act="row-remove" data-row="' + r.row + '"' + (row.items.length ? ' disabled title="move or remove its widgets first"' : ' title="remove this row"') + ">&#10005;</button></div>";
-      }).join("") +
-      '<button class="btn" data-act="row-add">+ add row</button>' +
-      '<h3 class="rows__subtitle">separator types</h3>' +
-      sepNames.map(n => {
-        const type = manifest.separators[n];
-        return '<div class="rows__item"><span class="rows__name">' + esc(n) + "</span>" +
-          '<label class="rows__field">text <input type="text" class="field__input" data-change="sep-text" data-sep="' + esc(n) + '" value="' + esc(type.text) + '"></label>' +
-          '<span class="rows__width">' + type.width + " cell" + (type.width === 1 ? "" : "s") + "</span>" +
-          '<button class="btn btn--ghost" data-act="sep-remove" data-sep="' + esc(n) + '"' + (used.has(n) ? ' disabled title="in use"' : ' title="remove this type"') + ">&#10005;</button></div>";
-      }).join("") +
-      '<div class="rows__item"><input type="text" class="field__input" id="sep-new-name" placeholder="name" aria-label="new separator name">' +
-      '<input type="text" class="field__input" id="sep-new-text" placeholder="text, e.g. &quot; · &quot;" aria-label="new separator text">' +
-      '<button class="btn" data-act="sep-add">+ add</button></div>';
+      '<div class="editor__head">' +
+      '<div class="editor__id">' + field("id (unique)", '<input type="text" class="field__input" data-change="widget-id" data-k="widget-id" value="' + esc(def.id) + '">') + "</div>" +
+      field("row", '<select class="field__input" data-change="widget-row" data-k="widget-row">' + optionsHtml(rowPairs, String(found.row)) + "</select>") +
+      '<button class="btn btn--danger" data-act="widget-remove" data-k="widget-remove">remove widget</button>' +
+      "</div>" +
+      '<div class="editor__preview" aria-label="how this widget prints"><span class="editor__preview-text" id="editor-preview"></span></div>' +
+      '<p class="editor__meta" id="editor-meta"></p>' +
+      '<h3 class="editor__subtitle">atoms, left to right</h3>' +
+      '<ol class="atoms">' + def.atoms.map((atom, index) => this.atomHtml(atom, index, def.atoms.length)).join("") + "</ol>" +
+      '<p class="panel__hint">add more from the palette. a bracket or any other fixed mark is a label atom.</p>' +
+      field("tooltip: words joined by +, with {sensor.reading} placeholders; or a JSON word list with [optional, groups]",
+        '<textarea class="field__input" data-input="widget-tooltip" data-k="widget-tooltip" rows="3">' + esc(tooltipToText(def.tooltip)) + "</textarea>") +
+      '<div class="field"><span class="field__label" id="action-label">action: what a click does</span><div class="editor__action">' +
+      '<select class="field__input" data-change="widget-action-pick" data-k="widget-action-pick" aria-labelledby="action-label">' +
+      optionsHtml(actionListed ? actionPairs : actionPairs.concat([[CUSTOM, "typed by hand"]]), actionListed ? actionNow : CUSTOM) + "</select>" +
+      '<input type="text" class="field__input" data-input="widget-action" data-k="widget-action" aria-label="action template" placeholder="a template, e.g. {pr.url}" value="' + esc(actionNow) + '"></div></div>' +
+      '<label class="check"><input type="checkbox" data-change="widget-link" data-k="widget-link"' + (def.dress === "link" ? " checked" : "") + '> style as a link <span class="field__hint">(underlined; takes no cells; needs a tooltip or an action)</span></label>' +
+      '<label class="check"><input type="checkbox" data-change="widget-hide" data-k="widget-hide"' + (def.hideAbsent === true ? " checked" : "") + '> hide when there is no data <span class="field__hint">(blank cells instead of the placeholder)</span></label>' +
+      field("sensor arguments (JSON), e.g. {\"windows\":{\"key\":\"seven_day\"}}",
+        '<input type="text" class="field__input" data-change="widget-args" data-k="widget-args" value="' + esc(def.args === undefined ? "" : JSON.stringify(def.args)) + '">') +
+      '<h3 class="editor__subtitle">the link address the terminal gets</h3>' +
+      '<div class="editor__uri" id="editor-uri"></div>';
+    this.updateDerived();
+  }
+  /* one atom's row: its kind, what it shows, its width, its color, its place */
+  atomHtml(atom, index, count) {
+    const kind = kindOfAtom(atom);
+    const key = name => ' data-atom="' + index + '" data-k="' + name + ":" + index + '"';
+    const place = "atom " + (index + 1);
+    let what;
+    if (kind === "label") {
+      what = '<label class="field"><span class="field__label">text</span><input type="text" class="field__input" data-input="atom-label"' + key("atom-label") + ' value="' + esc(atom.label) + '"></label>';
+    } else if (kind === "value") {
+      const groups = READINGS.map(group => '<optgroup label="' + esc(group.sensor) + '">' +
+        group.names.map(name => '<option value="' + esc(name) + '"' + (name === atom.value ? " selected" : "") + ">" + esc(name) + "</option>").join("") + "</optgroup>").join("");
+      const known = READINGS.some(group => group.names.includes(atom.value));
+      what = '<label class="field"><span class="field__label">reading</span><select class="field__input" data-change="atom-value"' + key("atom-value") + ">" +
+        (known ? "" : '<option value="' + esc(atom.value) + '" selected>' + esc(atom.value) + " (not in the sample)</option>") + groups + "</select></label>";
+    } else {
+      const inline = typeof atom.glyph !== "string";
+      const pairs = GLYPH_SETS.map(id => [id, id + "  " + glyphsOfSet(CATALOG.glyphSets[id])]).concat([[INLINE, "inline set (JSON below)"]]);
+      what = '<div><label class="field"><span class="field__label">glyph set</span><select class="field__input" data-change="atom-glyph"' + key("atom-glyph") + ">" +
+        optionsHtml(pairs, inline ? INLINE : atom.glyph, inline ? "" : atom.glyph + "  (not a catalog set with glyphs: prints blank)") + "</select></label>" +
+        (inline ? '<label class="field atom__inline"><span class="field__label">inline set: {"on": "sensor.reading", "stops": [{"present": true, "glyph": "…"}, {"glyph": ""}]}</span>' +
+          '<textarea class="field__input" rows="2" data-change="atom-glyph-inline"' + key("atom-glyph-inline") + ">" + esc(JSON.stringify(atom.glyph)) + "</textarea></label>" : "") + "</div>";
+    }
+    const color = atom.color === undefined ? "" : typeof atom.color === "string" ? atom.color : JSON.stringify(atom.color);
+    return '<li class="atom" data-kind="' + kind + '">' +
+      '<span class="kind"><span class="kind__mark" aria-hidden="true">' + ATOM_KINDS[kind] + "</span>" + kind + "</span>" +
+      what +
+      '<label class="field atom__width"><span class="field__label">width (cells)</span><input type="number" min="1" step="1" class="field__input" data-input="atom-width"' + key("atom-width") + ' value="' + esc(atom.width) + '"></label>' +
+      '<label class="field atom__color"><span class="field__label">color</span><input type="text" class="field__input" list="color-list" data-input="atom-color"' + key("atom-color") + ' placeholder="none" value="' + esc(color) + '"></label>' +
+      '<span class="atom__tools">' +
+      '<button class="chip__tool" data-act="atom-left"' + key("atom-left") + (index === 0 ? " disabled" : "") + ' title="move left" aria-label="move ' + place + ' left">&lsaquo;</button>' +
+      '<button class="chip__tool" data-act="atom-right"' + key("atom-right") + (index === count - 1 ? " disabled" : "") + ' title="move right" aria-label="move ' + place + ' right">&rsaquo;</button>' +
+      '<button class="chip__tool chip__tool--danger" data-act="atom-remove"' + key("atom-remove") + (count === 1 ? ' disabled title="a widget needs one atom; remove the widget instead"' : ' title="remove this atom"') + ' aria-label="remove ' + place + '">&#10005;</button></span>' +
+      '<div class="atom__face"><span>prints <span class="atom__face-text" data-face="' + index + '"></span></span>' +
+      '<button class="btn btn--mini" data-act="atom-fit" data-atom="' + index + '" data-k="atom-fit:' + index + '" hidden></button></div>' +
+      "</li>";
+  }
+  /* The read-outs, all from the contract's own resolveWidget:
+       each atom alone, in brackets, at its width (a cut shows its …)
+       the whole widget, and its cells
+       "use N": the suggested width, offered only when the atom's differs
+       the resolved tooltip and the composed link address */
+  updateDerived() {
+    const app = this.app, found = app.selected();
+    if (!found || !$("#editor-preview")) return;
+    const def = found.widget, manifest = app.manifest, now = Date.now();
+    const whole = resolveWidget(def, manifest, SAMPLE_READINGS, now);
+    $("#editor-preview").innerHTML = "[" + cellsHtml(whole.text) + "]";
+    const sensors = sensorsOf(def);
+    const missing = sensors.filter(id => !Object.keys(SAMPLE_READINGS).includes(id));
+    $("#editor-meta").textContent = plural(widgetWidth(def), "cell") + " · item " + (found.position + 1) + " of row " + (found.row + 1) +
+      (sensors.length ? " · reads " + sensors.join(", ") : " · reads no sensor") +
+      (missing.length ? " · no sample data for " + missing.join(", ") : "") +
+      (whole.state === "placeholder" ? " · no data: shows the placeholder" : whole.state === "hidden" ? " · no data: hidden" : "");
+    def.atoms.forEach((atom, index) => {
+      const face = this.el.querySelector('[data-face="' + index + '"]');
+      if (face) face.innerHTML = "[" + cellsHtml(resolveWidget({ id: def.id, args: def.args, atoms: [atom] }, manifest, SAMPLE_READINGS, now).text) + "]";
+      const fit = this.el.querySelector('[data-act="atom-fit"][data-atom="' + index + '"]');
+      const suggested = suggestedWidth(atom, SAMPLE_READINGS);
+      if (fit) {
+        fit.hidden = atom.width === suggested;
+        fit.textContent = "use " + suggested;
+        fit.title = "set the width to the suggested " + plural(suggested, "cell");
+      }
+    });
+    $("#editor-uri").textContent = whole.uri
+      ? whole.uri + "  (" + whole.uri.length + " characters" + (whole.dress === "link" ? ", styled as a link" : "") + ")"
+      : "none: this widget has no tooltip and no action" + (def.dress === "link" ? ", so the link style shows nothing" : "");
   }
 }
 
 class SettingsView {
   constructor(app) { this.app = app; this.el = $("#settings"); }
   render() {
-    const manifest = this.app.state.manifest;
+    const manifest = this.app.manifest;
+    const names = Object.keys(manifest.separators);
+    const inUse = this.app.separatorsInUse();
+    const colors = [["", "none"]].concat(COLOR_NAMES.map(name => [name, name]));
     this.el.innerHTML =
-      '<label class="field forge__check"><input type="checkbox" data-change="manifest-hide"' + (manifest.hideAbsent ? " checked" : "") + '> hideAbsent for every widget <span class="field__hint">(a widget can switch hiding on for itself, never off when this is on)</span></label>' +
-      '<label class="field"><span class="field__label">placeholder frames (space-separated; one per second)</span><input type="text" class="field__input" data-change="ph-frames" value="' + esc(manifest.placeholder.frames.join(" ")) + '"></label>' +
-      '<label class="field"><span class="field__label">placeholder color</span><select class="field__input" data-change="ph-color">' +
-      COLORS.map(c => '<option value="' + c + '"' + (c === manifest.placeholder.color ? " selected" : "") + ">" + c + "</option>").join("") + "</select></label>";
+      '<label class="check"><input type="checkbox" data-change="manifest-hide" data-k="manifest-hide"' + (manifest.hideAbsent ? " checked" : "") + '> hide every widget that has no data <span class="field__hint">(a widget can switch hiding on for itself, never off when this is on)</span></label>' +
+      '<label class="field"><span class="field__label">placeholder frames (space-separated; one per second)</span><input type="text" class="field__input" data-input="ph-frames" data-k="ph-frames" value="' + esc(manifest.placeholder.frames.join(" ")) + '"></label>' +
+      '<label class="field"><span class="field__label">placeholder color</span><select class="field__input" data-change="ph-color" data-k="ph-color">' + optionsHtml(colors, manifest.placeholder.color) + "</select></label>" +
+      '<h3 class="rows__subtitle">separators</h3>' +
+      '<label class="field"><span class="field__label">default separator: the type put beside a new widget</span><select class="field__input" data-change="default-sep" data-k="default-sep">' +
+      optionsHtml(names.map(name => [name, name]), manifest.separator, manifest.separator + " (unknown type)") + "</select></label>" +
+      names.map(name => {
+        const type = manifest.separators[name];
+        return '<div class="rows__item"><span class="rows__name">' + esc(name) + "</span>" +
+          '<label class="rows__field">text <input type="text" class="field__input" data-input="sep-text" data-sep="' + esc(name) + '" data-k="sep-text:' + esc(name) + '" value="' + esc(type.text) + '"></label>' +
+          '<span class="rows__width" data-sep-width="' + esc(name) + '">' + esc(plural(type.width, "cell")) + "</span>" +
+          '<button class="btn btn--ghost btn--mini" data-act="sep-type-remove" data-sep="' + esc(name) + '" data-k="sep-type-remove:' + esc(name) + '"' + (inUse.has(name) ? ' disabled title="in use"' : ' title="remove this type"') + ' aria-label="remove separator type ' + esc(name) + '">&#10005;</button></div>';
+      }).join("") +
+      '<div class="rows__item"><input type="text" class="field__input" id="sep-new-name" data-k="sep-new-name" placeholder="name" aria-label="new separator type: name">' +
+      '<input type="text" class="field__input" id="sep-new-text" data-k="sep-new-text" placeholder="text, e.g. &quot; · &quot;" aria-label="new separator type: text">' +
+      '<button class="btn" data-act="sep-type-add" data-k="sep-type-add">+ add type</button></div>';
   }
-}
-
-class ActionsView {
-  constructor(app) { this.app = app; this.el = $("#actions"); }
-  render() {
-    const active = this.app.activeCard();
-    this.el.innerHTML = ACTIONS.map(a => {
-      const sel = !!(active && this.app.cardActionId(active) === a.id);
-      return '<button class="actions__item" data-act="action-pick" data-action-id="' + a.id + '" data-selected="' + sel + '">' +
-        '<span class="actions__label">' + esc(a.label) + (a.sensor ? " &middot; binds " + esc(a.sensor) : "") + "</span>" +
-        '<code class="actions__template">' + (a.template ? esc(a.template) : "(no action — tip verb; " + esc(a.hint) + ")") + "</code></button>";
-    }).join("");
-  }
-}
-
-class QuicklaunchView {
-  constructor(app) { this.app = app; this.el = $("#quicklaunch"); }
-  render() {
-    this.el.innerHTML = STARTERS.map((s, i) =>
-      '<div class="quicklaunch__item">' +
-      '<button class="btn quicklaunch__install" data-act="starter" data-idx="' + i + '" title="add to the last row">' + esc(s.widget.glyph || "⑂") + " " + esc(s.name) + "</button>" +
-      '<span class="quicklaunch__why">' + esc(s.why) + "</span></div>"
-    ).join("");
+  /* while a separator's text is being typed: only its measured width moves */
+  updateDerived() {
+    const separators = this.app.manifest.separators;
+    this.el.querySelectorAll("[data-sep-width]").forEach(readout => {
+      const type = separators[readout.dataset.sepWidth];
+      if (type) readout.textContent = plural(type.width, "cell");
+    });
   }
 }
 
@@ -1218,28 +1138,38 @@ class LogView {
   render() {
     const log = this.app.state.log;
     $("#log-empty").hidden = log.length > 0;
-    this.el.innerHTML = log.slice().reverse().map(e =>
-      '<li class="log__entry"><span class="log__time">' + esc(e.time || "") + "</span>" + esc(e.msg) + "</li>"
+    this.el.innerHTML = log.slice().reverse().map(entry =>
+      '<li class="log__entry"><span class="log__time">' + esc(entry.time || "") + "</span>" + esc(entry.msg) + "</li>"
     ).join("");
   }
 }
 
+/* Export: the manifest as JSON, or the reasons there is none. Export is
+   blocked while a row is over its budget (lean D7, §4: the webapp keeps
+   every row within the budget the user chose) or the manifest is invalid. */
 class ExportView {
-  constructor(app) { this.app = app; this.blobUrl = null; }
+  constructor(app) { this.app = app; this.el = $("#export"); this.blobUrl = null; }
   render() {
-    const st = this.app.state;
-    const json = this.app.exportJson();
+    const blockers = this.app.exportBlockers();
+    const json = blockers.length ? "" : this.app.exportJson();
     $("#export-json").value = json;
-    const warnings = [];
-    if (st.drafts.length > 0) warnings.push("⚠ " + st.drafts.length + " draft(s) still in the forge — they are NOT in this export.");
-    this.app.overBudgetRows().forEach(r => warnings.push("⚠ row " + r.row + " is over budget (" + r.used + "/" + r.budget + " cells)."));
-    const warn = $("#export-warning");
-    warn.hidden = warnings.length === 0;
-    warn.textContent = warnings.join(" ");
+    const warning = $("#export-warning");
+    warning.hidden = blockers.length === 0;
+    warning.textContent = blockers.length ? "export is blocked: " + blockers.join(" ") : "";
+    $("#export-copy").disabled = blockers.length > 0;
     if (this.blobUrl) URL.revokeObjectURL(this.blobUrl);
-    this.blobUrl = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-    $("#export-download").href = this.blobUrl;
+    this.blobUrl = null;
+    const download = $("#export-download");
+    if (blockers.length) {
+      download.removeAttribute("href");                 /* no address: not a link, not in the tab order */
+      download.setAttribute("aria-disabled", "true");
+    } else {
+      this.blobUrl = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+      download.href = this.blobUrl;
+      download.removeAttribute("aria-disabled");
+    }
   }
+  updateDerived() { this.render(); }
 }
 
 /* ---------------- the app ---------------- */
@@ -1247,388 +1177,198 @@ class ExportView {
 class App {
   constructor() {
     this.store = new StateStore("actionmoji.v2");
+    this.startNotice = "";
     this.state = this.loadState();
-    this.views = [
-      new BarView(this), new ReservoirView(this), new ForgeView(this), new RowsView(this),
-      new SettingsView(this), new ActionsView(this), new QuicklaunchView(this), new LogView(this),
-      new ExportView(this)
-    ];
-    this.bar = this.views[0];
+    this.preview = new PreviewView(this);
+    this.editor = new EditorView(this);
+    this.views = [this.preview, new RowsView(this), new PaletteView(this), this.editor, new SettingsView(this), new LogView(this), new ExportView(this)];
     this.statusTimer = null;
+    this.renderTimer = null;
+    this.focusAfterRender = null;
+    this.pressedAt = 0;               /* when a pointer press began, 0 when none is held */
     this.bindEvents();
     this.renderAll();
-    setInterval(() => this.bar.tick(), 1000);   /* placeholder animation (D13) */
+    if (this.startNotice) this.toast(this.startNotice, "warn", 15000);
+    setInterval(() => this.preview.render(), 1000);   /* placeholder animation (D13) */
   }
 
-  /* Load order: saved v2 state, else a fresh default. v1 state is not
-     migrated: no v1 bar was ever published, so there is none to carry. */
+  /* What the page starts from:
+       nothing saved                       -> an empty bar, no message
+       a saved bar this page can open      -> that bar (repaired by fromManifest)
+       anything else (the pre-atom shape with widgets[], another editor
+       version, unreadable JSON)           -> discarded, with a status message
+                                              and a history entry naming why
+     Nothing here may throw: a bad save must never stop the page loading. */
   loadState() {
     const saved = this.store.load();
-    if (saved && saved.schemaVersion === 2 && saved.manifest && validateManifest(saved.manifest).ok) {
-      if (!Array.isArray(saved.drafts)) saved.drafts = [];   /* older saves: unplaced drafts are not carried over */
-      return saved;
-    }
-    return defaultState();
+    if (saved === undefined) return defaultState();
+    let reason = "it could not be read";
+    try {
+      if (saved.schemaVersion !== STATE_VERSION) reason = "it was made by an older version of this page, before widgets were built from atoms";
+      else {
+        const check = validateManifest(saved.manifest);
+        if (check.ok) {
+          return {
+            schemaVersion: STATE_VERSION,
+            manifest: fromManifest(saved.manifest).manifest,
+            log: Array.isArray(saved.log) ? saved.log.filter(entry => entry && typeof entry.msg === "string") : [],
+            selectedId: typeof saved.selectedId === "string" ? saved.selectedId : null,
+            targetRow: Number.isInteger(saved.targetRow) ? saved.targetRow : 0
+          };
+        }
+        reason = check.reason;
+      }
+    } catch (error) { /* not an object at all: the first reason stands */ }
+    this.store.clear();
+    const fresh = defaultState();
+    fresh.log.push({ time: stamp(), msg: "discarded the saved bar: " + reason });
+    this.startNotice = "the bar saved in this browser could not be opened and was discarded: " + reason + ". starting from an empty bar.";
+    return fresh;
   }
 
-  /* every mutation funnels through here: change -> autosave -> render */
-  mutate(fn, opts) {
-    fn(this.state);
+  /* Every edit funnels through here: change -> autosave -> draw.
+       live: true   the user is typing in a field: draw around it now (renderLive)
+       otherwise    a full redraw, a moment later (scheduleRender)
+     focus: the data-k of the control that should hold the keyboard afterwards
+     (a list: the first one that exists and is enabled wins). */
+  mutate(change, options) {
+    change(this.state);
     this.store.save(this.state);
-    if (!opts || !opts.skipRender) this.renderAll();
+    if (options && options.live) this.renderLive();
+    else this.scheduleRender(options && options.focus);
+  }
+  renderAll() { this.views.forEach(view => view.render()); }
+  /* draw everything except the view holding the keyboard, which only gets
+     its read-outs patched, so the field being typed in is never replaced */
+  renderLive() {
+    const active = document.activeElement;
+    this.views.forEach(view => {
+      if (view.el.contains(active)) { if (view.updateDerived) view.updateDerived(); }
+      else view.render();
+    });
+  }
+  /* A full redraw replaces the controls, so the keyboard's place is put back:
+     1. wait one tick, so a Tab that caused a change event has moved focus
+        (and longer while a pointer press is held, see redraw)
+     2. note the focused control's key (data-k), redraw
+     3. focus the requested control, or the one with the noted key if the
+        redraw replaced it */
+  scheduleRender(focus) {
+    if (focus) this.focusAfterRender = focus;
+    if (this.renderTimer !== null) return;
+    const redraw = () => {
+      /* a press is in progress (at most a second old): redrawing now would
+         replace the control under the pointer and the click would be lost,
+         e.g. leaving the id field by clicking a move button. Wait it out. */
+      if (this.pressedAt && Date.now() - this.pressedAt < 1000) { this.renderTimer = setTimeout(redraw, 30); return; }
+      this.renderTimer = null;
+      const active = document.activeElement;
+      const key = active && active.dataset ? active.dataset.k : undefined;
+      this.renderAll();
+      const wanted = this.focusAfterRender || (key && !document.contains(active) ? [key] : []);
+      this.focusAfterRender = null;
+      for (const name of wanted) {
+        const control = [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === name);
+        if (!control || control.disabled) continue;
+        control.focus();
+        if (control.select && /^(text|number)$/.test(control.type)) control.select();   /* as a Tab into it would */
+        break;
+      }
+    };
+    this.renderTimer = setTimeout(redraw, 0);
   }
 
-  renderAll() { this.views.forEach(v => v.render()); }
-
-  toast(msg, tone) {
+  toast(message, tone, milliseconds) {
     const el = $("#status");
-    el.textContent = msg;
+    el.textContent = message;
     el.dataset.tone = tone || "ok";
     el.hidden = false;
     clearTimeout(this.statusTimer);
-    this.statusTimer = setTimeout(() => { el.hidden = true; }, 4000);
+    this.statusTimer = setTimeout(() => { el.hidden = true; }, milliseconds || 4000);
+  }
+  note(message) {
+    const log = this.state.log;
+    log.push({ time: stamp(), msg: message });
+    if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
   }
 
   /* -------- lookups -------- */
   get manifest() { return this.state.manifest; }
-  widgetById(id) { return this.manifest.widgets.find(w => w.id === id) || null; }
-  rowWidgets(row, exceptId) { return this.manifest.widgets.filter(w => w.row === row && w.id !== exceptId); }
-  lastRow() { return Math.max(1, ...this.manifest.rows.map(r => r.row)); }
-  nextSlot(row, exceptId) { return Math.max(0, ...this.rowWidgets(row, exceptId).map(w => w.slot)) + 1; }
-  uniqueId(base) {
-    let id = base, n = 2;
-    while (this.widgetById(id)) id = base + "-" + n++;
+  /* the widget being edited: { row, position, widget } or null */
+  selected() {
+    const id = this.state.selectedId;
+    if (id === null) return null;
+    for (let row = 0; row < this.manifest.rows.length; row++) {
+      const position = this.manifest.rows[row].items.findIndex(item => !isSep(item) && item.id === id);
+      if (position !== -1) return { row, position, widget: this.manifest.rows[row].items[position] };
+    }
+    return null;
+  }
+  /* the row a new widget lands on, kept inside the rows that exist */
+  targetRow() {
+    return Math.min(Math.max(0, this.state.targetRow), Math.max(0, this.manifest.rows.length - 1));
+  }
+  widgetIds(manifest) {
+    return manifest.rows.flatMap(rowDef => rowDef.items.filter(item => !isSep(item)).map(item => item.id));
+  }
+  /* `base`, or base-2, base-3 ... : the first id not in `taken` */
+  uniqueId(base, taken) {
+    let id = base, count = 2;
+    while (taken.includes(id)) id = base + "-" + count++;
     return id;
   }
-  overBudgetRows() {
-    return previewLayout(this.manifest, {}, 0)
-      .filter(row => row.used > row.budget)
-      .map(row => ({ row: row.rowDef.row, used: row.used, budget: row.budget }));
+  separatorsInUse() {
+    const used = new Set([this.manifest.separator]);
+    this.manifest.rows.forEach(rowDef => rowDef.items.forEach(item => { if (isSep(item)) used.add(item.sep); }));
+    return used;
+  }
+  /* Why there is no export, as sentences; empty when there is one.
+     Budgets come from layoutBar's own numbers; validity from validateManifest. */
+  exportBlockers() {
+    const blockers = [];
+    const check = validateManifest(toManifest(this.state));
+    if (!check.ok) blockers.push(check.reason + ".");
+    layoutBar(this.manifest, () => ({}), 0).forEach((row, index) => {
+      if (row.used > row.budget) blockers.push("row " + (index + 1) + " uses " + row.used + " of its " + row.budget + " cells: narrow an atom, remove an item, or raise the row's budget.");
+    });
+    return blockers;
+  }
+  /* the atom a control belongs to: data-atom on the selected widget */
+  atomOf(el) {
+    const found = this.selected();
+    return found ? found.widget.atoms[Number(el.dataset.atom)] || null : null;
   }
 
-  /* -------- card helpers -------- */
-  activeCard() {
-    return this.state.drafts.find(c => c.id === this.state.activeCardId) || null;
-  }
-  cardById(id) { return this.state.drafts.find(c => c.id === id) || null; }
-  cardGlyph(c) {
-    return c.kind === "gauge" ? c.ramp.stops[c.stop] : c.glyphs.join("");
-  }
-  cardActionId(c) {
-    if (!c.def.action) return "tip";
-    const hit = ACTIONS.find(a => a.template && a.template === c.def.action);
-    return hit ? hit.id : "custom";
-  }
-  /* The widget a card would place: its fields, its glyph, an id and a slot. */
-  cardDef(c) {
-    const def = Object.assign({}, c.def);
-    const glyph = this.cardGlyph(c);
-    if (glyph) def.glyph = glyph; else delete def.glyph;
-    def.id = c.editingId || "draft";
-    if (def.slot === undefined) def.slot = this.nextSlot(def.row, c.editingId);
-    return def;
-  }
-  /* Why a card can't be placed, or "" when it can:
-     width must be a positive integer, the row must exist, the tooltip must
-     not carry raw spaces, and no row may end up over its budget. */
-  placeBlocker(c) {
-    const def = this.cardDef(c);
-    if (!isPositiveInteger(def.width)) return "width must be a whole number of cells, 1 or more";
-    if (!isPositiveInteger(def.slot)) return "slot must be a whole number, 1 or more (or blank)";
-    const rowDef = this.manifest.rows.find(r => r.row === def.row);
-    if (!rowDef) return "row " + def.row + " doesn't exist; add it in the rows panel";
-    const tipText = tooltipToText(c.def.tooltip);
-    if (!tooltipIsJson(tipText) && tipText.indexOf(" ") !== -1) return "tooltip has raw spaces — VS Code would collapse the hover to \"Link\". apply the + fix.";
-    if (!def.glyph && def.label === undefined) return "nothing to show: pick a glyph or write a label";
-    const used = rowWidth(rowDef, this.rowWidgets(def.row, c.editingId).concat([def]), this.manifest.separators);
-    if (used > rowDef.budget) return "row " + def.row + " would be " + used + "/" + rowDef.budget + " cells — over budget. shrink a width or raise the budget.";
-    const other = this.overBudgetRows().find(r => r.row !== def.row);
-    if (other) return "row " + other.row + " is over budget (" + other.used + "/" + other.budget + ")";
-    return "";
-  }
-  newCard(fields, def) {
-    const id = "c" + this.state.seq++;
-    const card = Object.assign(
-      { id, kind: "glyphs", glyphs: [], ramp: null, stop: 0, editingId: null,
-        def: Object.assign({ row: this.lastRow(), width: 1, label: "{glyph}" }, def || {}) },
-      fields
-    );
-    this.state.drafts.push(card);
-    this.state.activeCardId = id;
-    return card;
-  }
-  /* a new draft's width starts at its glyph's cells */
-  fitGlyphWidth(card) {
-    card.def.width = Math.max(1, cellWidth(this.cardGlyph(card)));
-  }
-
-  /* -------- reservoir: start a draft -------- */
-  pickGlyph(group, idx, multi) {
-    const g = GLYPH_GROUPS[group][idx];
-    if (g === undefined) return;
-    this.mutate(st => {
-      const active = this.activeCard();
-      if (multi && active && active.kind === "glyphs") {
-        const at = active.glyphs.indexOf(g);
-        if (at === -1) active.glyphs.push(g); else active.glyphs.splice(at, 1); /* ctrl+click toggles */
-        if (!active.editingId) this.fitGlyphWidth(active);
-      } else if (multi && active && active.kind === "gauge") {
-        this.toast("gauges are sealed scales — start a glyph draft for freeform stacking", "warn");
-      } else {
-        this.fitGlyphWidth(this.newCard({ glyphs: [g] }));
-      }
+  /* -------- the palette: add an atom (lean D15, D17) --------
+     1. newAtom gives the atom its suggested width
+     2. a widget is selected  -> the atom joins the end of that widget
+        nothing is selected   -> the atom starts a new widget at the end of
+                                 the target row (insertWidget adds the default
+                                 separator beside a widget neighbour), and the
+                                 new widget becomes the selected one */
+  addAtom(kind, ref) {
+    const atom = newAtom(kind, ref, SAMPLE_READINGS);
+    if (!atom) return;
+    if (!this.selected() && !this.manifest.rows.length) { this.toast("add a row first: there is nowhere to put a widget", "err"); return; }
+    this.mutate(state => {
+      const found = this.selected();
+      if (found) { found.widget.atoms.push(atom); return; }
+      const row = this.targetRow();
+      const base = kind === "label" ? "label" : kind === "value" ? ref.split(".").pop() : ref;
+      const id = this.uniqueId(base, this.widgetIds(state.manifest));
+      state.manifest = insertWidget(state.manifest, row, state.manifest.rows[row].items.length, { id, atoms: [atom] });
+      state.selectedId = id;
+      this.note("added widget " + id + " to row " + (row + 1));
     });
   }
-  pickRamp(name) {
-    const r = RAMPS.find(x => x.name === name);
-    if (!r) return;
-    this.mutate(st => {
-      const stop = Math.floor((r.stops.length - 1) / 2);
-      const card = this.newCard(
-        { kind: "gauge", ramp: { name: r.name, legend: r.legend, stops: r.stops.slice() }, stop },
-        { tooltip: ["gauge:" + r.name, r.legend, "stop", (stop + 1) + "/" + r.stops.length] });
-      card.def.width = Math.max(...r.stops.map(cellWidth));   /* any needle fits */
-    });
-    this.toast("gauge draft started — tooltip pre-lists the scale (ASCII legend; emoji can't live in tooltips)", "ok");
-  }
-
-  /* -------- forge edits (typed fields: no re-render, keeps focus) -------- */
-  onInput(el) {
-    const field = el.dataset.input;
-    const c = this.cardById(el.dataset.id);
-    if (!c) return;
-    if (field === "tooltip") {
-      const { out, dropped } = asciiOnly(el.value);
-      if (dropped) {
-        el.value = out;
-        this.toast(dropped + " char(s) stripped — tooltip is ASCII bytes 32-126 only (emoji live in the glyph, not the tooltip)", "warn");
-      }
-      if (el.value) c.def.tooltip = textToTooltip(el.value); else delete c.def.tooltip;
-    } else if (field === "label") {
-      c.def.label = textToLabel(el.value);
-    } else if (field === "width") {
-      c.def.width = Number(el.value);
-    } else if (field === "slot") {
-      if (el.value === "") delete c.def.slot; else c.def.slot = Number(el.value);
-    } else if (field === "action" || field === "keybind") {
-      if (el.value) c.def[field] = el.value; else delete c.def[field];
-    }
-    this.store.save(this.state);
-    const cardEl = el.closest(".forge__card");
-    if (cardEl) this.views.find(v => v instanceof ForgeView).updateDerived(cardEl, c);
-  }
-  /* selects, checkboxes and panel fields: apply on change, then re-render */
-  onChange(el) {
-    const kind = el.dataset.change;
-    const c = el.dataset.id ? this.cardById(el.dataset.id) : null;
-    this.mutate(st => {
-      const m = st.manifest;
-      if (kind === "row" && c) { c.def.row = Number(el.value); delete c.def.slot; }
-      else if (kind === "sep" && c) { if (el.value) c.def.sep = el.value; else delete c.def.sep; }
-      else if (kind === "hideAbsent" && c) { if (el.checked) c.def.hideAbsent = true; else delete c.def.hideAbsent; }
-      else if (kind === "sensor" && c) this.toggleSensor(c, el.dataset.sensor, el.checked);
-      else if (kind === "row-sep") m.rows.find(r => r.row === Number(el.dataset.row)).separator = el.value;
-      else if (kind === "row-budget") {
-        const budget = Number(el.value);
-        if (isPositiveInteger(budget)) m.rows.find(r => r.row === Number(el.dataset.row)).budget = budget;
-        else this.toast("budget must be a whole number of cells", "err");
-      }
-      else if (kind === "sep-text") {
-        const type = m.separators[el.dataset.sep];
-        type.text = el.value || " ";
-        type.width = cellWidth(type.text);     /* width always matches its text (manifest rule) */
-      }
-      else if (kind === "manifest-hide") m.hideAbsent = el.checked;
-      else if (kind === "ph-frames") {
-        const frames = el.value.split(/\s+/).filter(Boolean);
-        if (frames.length) m.placeholder.frames = frames;
-      }
-      else if (kind === "ph-color") m.placeholder.color = el.value;
-    });
-  }
-  /* sensors map: alias -> sensor id. The editor uses the id as the alias;
-     aliases from an imported file are kept as they are. */
-  toggleSensor(c, sensorId, on) {
-    const map = Object.assign({}, boundSensors(c.def));
-    if (on) { if (!Object.values(map).includes(sensorId)) map[sensorId] = sensorId; }
-    else Object.keys(map).forEach(alias => { if (map[alias] === sensorId) delete map[alias]; });
-    delete c.def.sensor;
-    delete c.def.sensors;
-    const aliases = Object.keys(map);
-    if (aliases.length === 1 && map[aliases[0]] === aliases[0]) c.def.sensor = aliases[0];   /* shorthand */
-    else if (aliases.length) c.def.sensors = map;
-  }
-  fixSpaces(id) {
-    this.mutate(st => {
-      const c = this.cardById(id);
-      if (c) c.def.tooltip = textToTooltip(tooltipToText(c.def.tooltip).replace(/ /g, "+"));
-    });
-    this.toast("spaces -> + applied. the hover survives.", "ok");
-  }
-  fitWidth(id) {
-    const c = this.cardById(id);
-    if (!c) return;
-    const measured = resolveWidget(this.cardDef(c), this.manifest, SAMPLE_READINGS, 0).measured;
-    if (measured === undefined) { this.toast("no sample data to measure — set the width by hand", "warn"); return; }
-    this.mutate(st => { c.def.width = Math.max(1, measured); });
-  }
-  pickAction(actionId) {
-    const a = ACTIONS.find(x => x.id === actionId);
-    const c = this.activeCard();
-    if (!c) { this.toast("no draft yet — click a glyph before wiring an action", "warn"); return; }
-    this.mutate(st => {
-      if (a && a.template) c.def.action = a.template; else delete c.def.action;
-      if (a && a.sensor) this.toggleSensor(c, a.sensor, true);   /* the action reads this sensor */
-    });
-  }
-  gaugeStop(id, stop) {
-    this.mutate(st => {
-      const c = this.cardById(id);
-      if (c && c.kind === "gauge") {
-        c.stop = stop;
-        /* refresh the pre-listed scale position if the user hasn't rewritten it */
-        if (Array.isArray(c.def.tooltip)) c.def.tooltip = c.def.tooltip.map(w => /^\d+\/\d+$/.test(w) ? (stop + 1) + "/" + c.ramp.stops.length : w);
-      }
-    });
-  }
-  removeCard(id) {
-    this.mutate(st => {
-      st.drafts = st.drafts.filter(c => c.id !== id);
-      if (st.activeCardId === id) st.activeCardId = st.drafts.length ? st.drafts[st.drafts.length - 1].id : null;
-    });
-    this.toast("draft discarded", "ok");
-  }
-  selectCard(id) {
-    this.mutate(st => { st.activeCardId = id; });
-  }
-
-  /* -------- place: forge -> staging area -------- */
-  placeCard(id) {
-    const c = this.cardById(id);
-    if (!c) return;
-    const reason = this.placeBlocker(c);
-    if (reason) { this.toast("can't place: " + reason, "err"); return; }
-    const def = this.cardDef(c);
-    const verb = c.editingId ? "updated " : "placed ";
-    const msg = verb + (def.glyph || def.id) + " on row " + def.row;
-    this.mutate(st => {
-      if (c.editingId) {
-        const at = st.manifest.widgets.findIndex(w => w.id === c.editingId);
-        st.manifest.widgets[at] = def;
-      } else {
-        def.id = this.uniqueId("w" + st.seq++);
-        st.manifest.widgets.push(def);
-      }
-      st.drafts = st.drafts.filter(x => x.id !== id);
-      if (st.activeCardId === id) st.activeCardId = st.drafts.length ? st.drafts[st.drafts.length - 1].id : null;
-      st.log.push({ time: stamp(), msg: msg });
-      if (st.log.length > 200) st.log = st.log.slice(-200);
-    });
-  }
-
-  /* -------- staging-area ops -------- */
-  /* reorder within a row: renumber the row's slots 1..n in display order,
-     then swap the two neighbours */
-  moveSlot(id, delta) {
-    this.mutate(st => {
-      const def = this.widgetById(id);
-      if (!def) return;
-      const ordered = sortRowWidgets(this.rowWidgets(def.row));
-      const at = ordered.indexOf(def), to = at + delta;
-      if (to < 0 || to >= ordered.length) return;
-      [ordered[at], ordered[to]] = [ordered[to], ordered[at]];
-      ordered.forEach((w, i) => { w.slot = i + 1; });
-    });
-  }
-  /* move to the neighbouring declared row, at its end */
-  moveRow(id, delta) {
-    this.mutate(st => {
-      const def = this.widgetById(id);
-      if (!def) return;
-      const rows = st.manifest.rows.map(r => r.row);
-      const target = rows[rows.indexOf(def.row) + delta];
-      if (target === undefined) return;
-      def.slot = this.nextSlot(target, def.id);
-      def.row = target;
-      st.log.push({ time: stamp(), msg: "moved " + def.id + " to row " + target });
-    });
-  }
-  /* bring a placed widget back into the forge; placing it again replaces it in place */
-  editSlot(id) {
-    const def = this.widgetById(id);
-    if (!def) return;
-    const existing = this.state.drafts.find(c => c.editingId === id);
-    if (existing) { this.selectCard(existing.id); return; }
-    this.mutate(st => {
-      const copy = JSON.parse(JSON.stringify(def));
-      const glyph = typeof copy.glyph === "string" ? copy.glyph : "";
-      delete copy.id;
-      delete copy.glyph;
-      this.newCard({ glyphs: glyph ? [glyph] : [], editingId: id }, copy);
-    });
-  }
-  removeSlot(id) {
-    this.mutate(st => {
-      const at = st.manifest.widgets.findIndex(w => w.id === id);
-      if (at === -1) return;
-      const def = st.manifest.widgets.splice(at, 1)[0];
-      st.drafts = st.drafts.filter(c => c.editingId !== id);
-      st.log.push({ time: stamp(), msg: "removed " + (def.glyph || def.id) });
-    });
-  }
-  clearAll() {
-    if (!window.confirm("Clear all?\n\nThis removes every widget from the staging area and every draft from the forge.\nRows, separators and settings stay, and so does the history.\n\nProceed?")) return;
-    this.mutate(st => {
-      st.manifest.widgets = [];
-      st.drafts = [];
-      st.activeCardId = null;
-      st.log.push({ time: stamp(), msg: "cleared all widgets and drafts" });
-    });
-    this.toast("staging area cleared.", "ok");
-  }
-
-  /* -------- rows and separator types -------- */
-  addRow() {
-    this.mutate(st => {
-      const row = this.lastRow() + 1;
-      st.manifest.rows.push({ row, separator: "space", budget: DEFAULT_BUDGET });
-      st.log.push({ time: stamp(), msg: "added row " + row });
-    });
-  }
-  removeRow(row) {
-    if (this.rowWidgets(row).length) return;
-    this.mutate(st => {
-      st.manifest.rows = st.manifest.rows.filter(r => r.row !== row);
-      st.drafts.forEach(c => { if (c.def.row === row) c.def.row = this.lastRow(); });
-      st.log.push({ time: stamp(), msg: "removed row " + row });
-    });
-  }
-  addSeparator() {
-    const name = $("#sep-new-name").value.trim();
-    const text = $("#sep-new-text").value;
-    if (!/^[\w-]+$/.test(name)) { this.toast("separator name: letters, digits, - or _", "err"); return; }
-    if (this.manifest.separators[name]) { this.toast("separator \"" + name + "\" already exists", "err"); return; }
-    if (!text) { this.toast("separator text can't be empty", "err"); return; }
-    this.mutate(st => { st.manifest.separators[name] = { text, width: cellWidth(text) }; });
-  }
-  removeSeparator(name) {
-    this.mutate(st => { delete st.manifest.separators[name]; });
-  }
-
-  /* -------- quicklaunch: add a starter to the last row -------- */
-  installStarter(idx) {
-    const s = STARTERS[idx];
-    if (!s) return;
-    const row = this.lastRow();
-    const def = Object.assign(JSON.parse(JSON.stringify(s.widget)), { id: this.uniqueId(s.name.replace(/\W+/g, "-")), row, slot: this.nextSlot(row) });
-    const rowDef = this.manifest.rows.find(r => r.row === row);
-    const used = rowWidth(rowDef, this.rowWidgets(row).concat([def]), this.manifest.separators);
-    if (used > rowDef.budget) { this.toast("row " + row + " has no room: " + used + "/" + rowDef.budget + " cells. add a row or raise its budget.", "err"); return; }
-    this.mutate(st => {
-      st.manifest.widgets.push(def);
-      st.log.push({ time: stamp(), msg: "added starter " + (def.glyph || "") + " " + s.name });
-    });
-    this.toast("added " + s.name + " to row " + row + " — hover it in the staging area to see the composed URI", "ok");
+  /* an atom is retargeted (new text, reading or set): its width follows the
+     new suggestion only while it still equals the old one (D15: a width the
+     user typed is theirs) */
+  retarget(atom, change) {
+    const untouched = atom.width === suggestedWidth(atom, SAMPLE_READINGS);
+    change(atom);
+    if (untouched) atom.width = suggestedWidth(atom, SAMPLE_READINGS);
+    return untouched;
   }
 
   /* -------- export -------- */
@@ -1637,12 +1377,12 @@ class App {
   }
   copyExport() {
     const text = $("#export-json").value;
-    const done = () => this.toast("copied. paste it where dashboards are born.", "ok");
+    const done = () => this.toast("copied. save it as ~/.claude/dashboard.json", "ok");
     const fallback = () => {
-      const ta = $("#export-json");
-      ta.focus(); ta.select();
+      const area = $("#export-json");
+      area.focus(); area.select();
       try { document.execCommand("copy"); done(); }
-      catch (e) { this.toast("copy failed — select the JSON and copy manually", "err"); }
+      catch (error) { this.toast("copy failed: select the JSON and copy it by hand", "err"); }
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done, fallback);
@@ -1652,80 +1392,284 @@ class App {
   /* -------- import --------
      1. parse
      2. validate the whole manifest (one reason, same as the engine's)
-     3. replace the staging area, or add to it: add missing rows and separator types,
-        append widgets after each row's last slot, rename clashing ids */
+     3. replace the bar with it, or add to the bar: its rows go below the
+        existing ones as they are, separator types the bar lacks come along,
+        and a widget id the bar already uses gets a numbered one */
   importApply() {
     const out = $("#import-errors");
     out.className = "import__errors";
     const text = $("#import-input").value.trim();
-    if (!text) { out.textContent = "nothing to import — paste a dashboard.json first."; return; }
+    if (!text) { out.textContent = "nothing to import: paste a dashboard.json first."; return; }
     let doc;
     try { doc = JSON.parse(text); }
-    catch (e) { out.textContent = "import rejected:\n  ! not JSON: " + e.message; return; }
+    catch (error) { out.textContent = "import rejected:\n  ! not JSON: " + error.message; return; }
     const check = validateManifest(doc);
     if (!check.ok) { out.textContent = "import rejected:\n  ! " + check.reason; return; }
-    const mode = (document.querySelector('input[name="import-mode"]:checked') || {}).value || "merge";
+    const replace = (document.querySelector('input[name="import-mode"]:checked') || {}).value === "replace";
     const incoming = fromManifest(doc).manifest;
-    this.mutate(st => {
-      if (mode === "replace") st.manifest = incoming;
-      else this.mergeManifest(st.manifest, incoming);
-      st.log.push({ time: stamp(), msg: "imported " + incoming.widgets.length + " widget(s) (" + (mode === "replace" ? "replaced" : "added") + ")" });
+    const summary = plural(this.widgetIds(incoming).length, "widget") + " in " + plural(incoming.rows.length, "row");
+    this.mutate(state => {
+      if (replace) { state.manifest = incoming; state.selectedId = null; state.targetRow = 0; }
+      else this.addManifest(state.manifest, incoming);
+      this.note("imported " + summary + (replace ? " (replaced the bar)" : " (added below)"));
     });
     out.className = "import__errors import__ok";
-    out.textContent = "imported " + incoming.widgets.length + " widget(s) (" + (mode === "replace" ? "replaced the staging area" : "added to the staging area") + ")." +
-      (incoming.widgets.length ? "" : "\n  ~ no widgets — a very minimalist dashboard");
+    out.textContent = "imported " + summary + (replace ? ", replacing the bar." : ", added below the existing rows.");
   }
-  mergeManifest(target, incoming) {
-    incoming.rows.forEach(r => { if (!target.rows.some(t => t.row === r.row)) target.rows.push(r); });
-    Object.keys(incoming.separators).forEach(n => { if (!target.separators[n]) target.separators[n] = incoming.separators[n]; });
-    const offsets = {};
-    incoming.widgets.forEach(def => {
-      if (offsets[def.row] === undefined) offsets[def.row] = this.nextSlot(def.row) - 1;
-      def.slot += offsets[def.row];
-      def.id = this.uniqueId(def.id);
-      target.widgets.push(def);
+  addManifest(target, incoming) {
+    Object.keys(incoming.separators).forEach(name => { if (!Object.keys(target.separators).includes(name)) target.separators[name] = incoming.separators[name]; });
+    const taken = this.widgetIds(target);
+    incoming.rows.forEach(rowDef => {
+      rowDef.items.forEach(item => {
+        if (isSep(item)) return;
+        item.id = this.uniqueId(item.id, taken);
+        taken.push(item.id);
+      });
+      target.rows.push(rowDef);
     });
   }
 
-  /* -------- events -------- */
+  /* -------- events --------
+     Three tables, keyed by the control's data attribute:
+       data-act     a click
+       data-input   every keystroke in a typed field (drawn live)
+       data-change  a committed choice: a menu, a checkbox, a field on leaving it
+     A handler gets the control; its address is in data-row / data-pos / data-atom. */
+  clickHandlers() {
+    const rowOf = el => Number(el.dataset.row), posOf = el => Number(el.dataset.pos), atomAt = el => Number(el.dataset.atom);
+    /* swap an atom of the selected widget with its neighbour */
+    const shiftAtom = (el, delta, name) => {
+      const index = atomAt(el), to = index + delta;
+      this.mutate(() => {
+        const atoms = this.selected().widget.atoms;
+        if (to < 0 || to >= atoms.length) return;
+        [atoms[index], atoms[to]] = [atoms[to], atoms[index]];
+      }, { focus: [name + ":" + to, "atom-width:" + to] });
+    };
+    /* move a row item one place; the keyboard follows it */
+    const shiftItem = (el, delta, name) => {
+      const row = rowOf(el), from = posOf(el), to = from + delta;
+      this.mutate(state => { state.manifest = moveItem(state.manifest, row, from, row, to); },
+        { focus: [name + ":" + row + ":" + to, "widget-select:" + row + ":" + to] });
+    };
+    return {
+      "atom-add":       el => this.addAtom(el.dataset.atomKind, el.dataset.ref),
+      "atom-add-label": () => {
+        const input = $("#label-text");
+        if (input.value === "") { this.toast("type the label's text first", "warn"); input.focus(); return; }
+        this.addAtom("label", input.value);
+        input.value = "";
+      },
+      "atom-left":      el => shiftAtom(el, -1, "atom-left"),
+      "atom-right":     el => shiftAtom(el, 1, "atom-right"),
+      "atom-remove":    el => {
+        const index = atomAt(el);
+        this.mutate(() => { this.selected().widget.atoms.splice(index, 1); },
+          { focus: ["atom-remove:" + index, "atom-width:" + index, "atom-width:" + (index - 1)] });
+      },
+      "atom-fit":       el => {
+        const index = atomAt(el);
+        this.mutate(() => { const atom = this.atomOf(el); atom.width = suggestedWidth(atom, SAMPLE_READINGS); }, { focus: ["atom-width:" + index] });
+      },
+      "widget-select":  el => this.mutate(state => { state.selectedId = state.selectedId === el.dataset.id ? null : el.dataset.id; }),
+      "widget-new":     el => {
+        this.mutate(state => { state.selectedId = null; state.targetRow = rowOf(el); });
+        this.toast("pick an atom from the palette: it starts a new widget at the end of row " + (rowOf(el) + 1), "ok");
+      },
+      "widget-remove":  () => {
+        const found = this.selected();
+        if (!found) return;
+        this.mutate(state => {
+          state.manifest = removeItem(state.manifest, found.row, found.position);
+          state.selectedId = null;
+          state.targetRow = found.row;
+          this.note("removed widget " + found.widget.id);
+        }, { focus: ["sep-insert:" + found.row + ":" + found.position] });
+      },
+      "item-left":      el => shiftItem(el, -1, "item-left"),
+      "item-right":     el => shiftItem(el, 1, "item-right"),
+      /* remove one row item, widget or separator; nothing around it changes (D17) */
+      "item-remove":    el => {
+        const row = rowOf(el), position = posOf(el), item = this.manifest.rows[row].items[position];
+        this.mutate(state => {
+          state.manifest = removeItem(state.manifest, row, position);
+          if (!isSep(item) && state.selectedId === item.id) state.selectedId = null;
+          this.note(isSep(item) ? "deleted a " + item.sep + " separator from row " + (row + 1) : "removed widget " + item.id);
+        }, { focus: ["sep-insert:" + row + ":" + position] });
+      },
+      /* a separator of the default type at exactly this spot (D17: the user places it) */
+      "sep-insert":     el => {
+        const row = rowOf(el), position = posOf(el);
+        this.mutate(state => { state.manifest.rows[row].items.splice(position, 0, { sep: state.manifest.separator }); },
+          { focus: ["sep-type:" + row + ":" + position] });
+      },
+      "row-add":        () => this.mutate(state => {
+        state.manifest.rows.push({ budget: defaultManifest().rows[0].budget, items: [] });
+        this.note("added row " + state.manifest.rows.length);
+      }),
+      "row-remove":     el => {
+        const row = rowOf(el);
+        if (this.manifest.rows[row].items.length) return;
+        this.mutate(state => { state.manifest.rows.splice(row, 1); this.note("removed row " + (row + 1)); }, { focus: ["row-add"] });
+      },
+      "sep-type-add":   () => {
+        const name = $("#sep-new-name").value.trim(), text = $("#sep-new-text").value;
+        if (!/^[\w-]+$/.test(name)) { this.toast("separator name: letters, digits, - or _", "err"); return; }
+        if (Object.keys(this.manifest.separators).includes(name)) { this.toast("separator type \"" + name + "\" already exists", "err"); return; }
+        if (!text) { this.toast("type the separator's text", "err"); return; }
+        this.mutate(state => { state.manifest.separators[name] = { text, width: cellWidth(text) }; }, { focus: ["sep-text:" + name] });
+      },
+      "sep-type-remove": el => {
+        if (this.separatorsInUse().has(el.dataset.sep)) return;
+        this.mutate(state => { delete state.manifest.separators[el.dataset.sep]; }, { focus: ["sep-new-name"] });
+      },
+      "clear-all":      () => {
+        if (!window.confirm("Clear all?\n\nThis removes every widget and separator from every row.\nRows, separator types and settings stay, and so does the history.\n\nProceed?")) return;
+        this.mutate(state => {
+          state.manifest.rows.forEach(rowDef => { rowDef.items = []; });
+          state.selectedId = null;
+          this.note("cleared every row");
+        });
+        this.toast("every row is empty.", "ok");
+      },
+      "export-copy":    () => this.copyExport(),
+      "import-apply":   () => this.importApply()
+    };
+  }
+  /* Typed fields. A value the manifest can't hold (a width that isn't a whole
+     number of cells) is not stored: the field is marked invalid and the
+     manifest keeps its last good value, so what is saved is always valid. */
+  inputHandlers() {
+    const live = change => this.mutate(change, { live: true });
+    const wholeCells = (el, store) => {
+      const cells = Number(el.value);
+      const valid = el.value.trim() !== "" && isWholeCells(cells);
+      el.setAttribute("aria-invalid", String(!valid));
+      if (valid) live(() => store(cells));
+    };
+    const selectedDef = () => (this.selected() || {}).widget;
+    return {
+      "atom-width":     el => { const atom = this.atomOf(el); if (atom) wholeCells(el, cells => { atom.width = cells; }); },
+      "atom-label":     el => {
+        const atom = this.atomOf(el);
+        if (!atom) return;
+        live(() => {
+          /* the width field follows the text until the user has typed a width of their own */
+          if (this.retarget(atom, target => { target.label = el.value; })) {
+            const width = this.editor.el.querySelector('[data-input="atom-width"][data-atom="' + el.dataset.atom + '"]');
+            if (width) width.value = atom.width;
+          }
+        });
+      },
+      /* a color name, a catalog set id, a template, or an inline set as JSON */
+      "atom-color":     el => {
+        const atom = this.atomOf(el);
+        if (!atom) return;
+        live(() => {
+          const set = glyphSetOf(tryJson(el.value));
+          if (el.value.trim() === "") delete atom.color; else atom.color = set || el.value.trim();
+        });
+      },
+      "widget-tooltip": el => { const def = selectedDef(); if (def) live(() => { if (el.value) def.tooltip = textToTooltip(el.value); else delete def.tooltip; }); },
+      "widget-action":  el => { const def = selectedDef(); if (def) live(() => { if (el.value) def.action = el.value; else delete def.action; }); },
+      "row-budget":     el => wholeCells(el, cells => { this.manifest.rows[Number(el.dataset.row)].budget = cells; }),
+      "ph-frames":      el => {
+        const frames = el.value.split(/\s+/).filter(Boolean);
+        if (frames.length) live(state => { state.manifest.placeholder.frames = frames; });
+      },
+      /* a type's width is always measured from its text (the manifest rule) */
+      "sep-text":       el => live(state => { state.manifest.separators[el.dataset.sep] = Object.assign(state.manifest.separators[el.dataset.sep], { text: el.value, width: cellWidth(el.value) }); })
+    };
+  }
+  changeHandlers() {
+    const commit = (change, focus) => this.mutate(change, focus ? { focus } : undefined);
+    const selectedDef = () => (this.selected() || {}).widget;
+    const flag = (el, field, on) => { const def = selectedDef(); if (def) commit(() => { if (el.checked) def[field] = on; else delete def[field]; }); };
+    return {
+      "atom-value":     el => { const atom = this.atomOf(el); if (atom) commit(() => { this.retarget(atom, target => { target.value = el.value; }); }); },
+      /* a catalog set by id, or an inline set seeded with a copy of the one it had */
+      "atom-glyph":     el => {
+        const atom = this.atomOf(el);
+        if (!atom) return;
+        commit(() => this.retarget(atom, target => {
+          target.glyph = el.value === INLINE ? copyOf(glyphSetOf(target.glyph) || { on: "", stops: [{ present: true, glyph: "" }, { glyph: "" }] }) : el.value;
+        }));
+      },
+      "atom-glyph-inline": el => {
+        const atom = this.atomOf(el), set = glyphSetOf(tryJson(el.value));
+        if (!atom) return;
+        if (!set) { this.toast("an inline set is JSON with \"on\" and a \"stops\" list; the atom keeps its last valid set", "err"); this.scheduleRender(); return; }
+        commit(() => this.retarget(atom, target => { target.glyph = set; }));
+      },
+      /* an id must be there and unique: it is how the editor finds the widget */
+      "widget-id":      el => {
+        const found = this.selected(), id = el.value.trim();
+        if (!found || id === found.widget.id) { this.scheduleRender(); return; }
+        if (!id || this.widgetIds(this.manifest).includes(id)) {
+          this.toast(id ? "another widget is already called \"" + id + "\"" : "a widget needs an id", "err");
+          this.scheduleRender();
+          return;
+        }
+        commit(state => { found.widget.id = id; state.selectedId = id; });
+      },
+      /* to the end of the chosen row; nothing else moves (moveItem) */
+      "widget-row":     el => {
+        const found = this.selected(), toRow = Number(el.value);
+        if (!found || toRow === found.row) return;
+        commit(state => {
+          state.manifest = moveItem(state.manifest, found.row, found.position, toRow, state.manifest.rows[toRow].items.length);
+          this.note("moved widget " + found.widget.id + " to row " + (toRow + 1));
+        }, ["widget-row"]);
+      },
+      "widget-action-pick": el => {
+        const def = selectedDef();
+        if (!def || el.value === CUSTOM) return;
+        commit(() => { if (el.value) def.action = el.value; else delete def.action; });
+      },
+      "widget-link":    el => flag(el, "dress", "link"),
+      "widget-hide":    el => flag(el, "hideAbsent", true),
+      "widget-args":    el => {
+        const def = selectedDef(), parsed = tryJson(el.value);
+        if (!def) return;
+        if (el.value.trim() !== "" && (parsed === undefined || Array.isArray(parsed))) { this.toast("sensor arguments are a JSON object, e.g. {\"windows\":{\"key\":\"seven_day\"}}", "err"); this.scheduleRender(); return; }
+        commit(() => { if (parsed) def.args = parsed; else delete def.args; });
+      },
+      "sep-type":       el => commit(state => { state.manifest.rows[Number(el.dataset.row)].items[Number(el.dataset.pos)].sep = el.value; }),
+      "default-sep":    el => commit(state => { state.manifest.separator = el.value; }),
+      "manifest-hide":  el => commit(state => { state.manifest.hideAbsent = el.checked; }),
+      "ph-color":       el => commit(state => { state.manifest.placeholder.color = el.value; })
+    };
+  }
   bindEvents() {
-    document.addEventListener("click", e => {
-      const el = e.target.closest("[data-act]");
-      if (!el || el.disabled) return;
-      const act = el.dataset.act;
-      switch (act) {
-        case "glyph":        this.pickGlyph(el.dataset.group, Number(el.dataset.idx), e.ctrlKey || e.metaKey); break;
-        case "ramp":         this.pickRamp(el.dataset.ramp); break;
-        case "action-pick":  this.pickAction(el.dataset.actionId); break;
-        case "card-select":  this.selectCard(el.dataset.id); break;
-        case "card-remove":  this.removeCard(el.dataset.id); break;
-        case "card-place":   this.placeCard(el.dataset.id); break;
-        case "gauge-stop":   this.gaugeStop(el.dataset.id, Number(el.dataset.stop)); break;
-        case "fix-spaces":   this.fixSpaces(el.dataset.id); break;
-        case "fit-width":    this.fitWidth(el.dataset.id); break;
-        case "slot-left":    this.moveSlot(el.dataset.id, -1); break;
-        case "slot-right":   this.moveSlot(el.dataset.id, 1); break;
-        case "row-up":       this.moveRow(el.dataset.id, -1); break;
-        case "row-down":     this.moveRow(el.dataset.id, 1); break;
-        case "slot-edit":    this.editSlot(el.dataset.id); break;
-        case "slot-remove":  this.removeSlot(el.dataset.id); break;
-        case "clear-all":    this.clearAll(); break;
-        case "row-add":      this.addRow(); break;
-        case "row-remove":   this.removeRow(Number(el.dataset.row)); break;
-        case "sep-add":      this.addSeparator(); break;
-        case "sep-remove":   this.removeSeparator(el.dataset.sep); break;
-        case "starter":      this.installStarter(Number(el.dataset.idx)); break;
-        case "export-copy":  this.copyExport(); break;
-        case "import-apply": this.importApply(); break;
-      }
+    const clicks = this.clickHandlers(), inputs = this.inputHandlers(), changes = this.changeHandlers();
+    document.addEventListener("click", event => {
+      const el = event.target.closest("[data-act]");
+      if (!el || el.disabled || el.getAttribute("aria-disabled") === "true") return;
+      if (clicks[el.dataset.act]) clicks[el.dataset.act](el);
     });
-    document.addEventListener("input", e => {
-      const el = e.target;
-      if (el.dataset && el.dataset.input) this.onInput(el);
+    document.addEventListener("input", event => {
+      const el = event.target;
+      if (el.dataset && inputs[el.dataset.input]) inputs[el.dataset.input](el);
     });
-    document.addEventListener("change", e => {
-      const el = e.target;
-      if (el.dataset && el.dataset.change) this.onChange(el);
+    /* a typed field was already drawn live, so leaving it redraws nothing,
+       unless it holds something the manifest refused: then the redraw puts
+       the manifest's value back in the field */
+    document.addEventListener("change", event => {
+      const el = event.target;
+      if (!el.dataset) return;
+      if (changes[el.dataset.change]) changes[el.dataset.change](el);
+      else if (el.dataset.input && el.getAttribute("aria-invalid") === "true") this.scheduleRender();
+    });
+    /* a press in progress holds redraws back (scheduleRender), see there */
+    document.addEventListener("pointerdown", () => { this.pressedAt = Date.now(); }, true);
+    ["pointerup", "pointercancel"].forEach(name => document.addEventListener(name, () => { this.pressedAt = 0; }, true));
+    /* Enter in the label field adds the label, like its button */
+    $("#label-text").addEventListener("keydown", event => {
+      if (event.key === "Enter") { event.preventDefault(); clicks["atom-add-label"](); }
+    });
+    /* a download link with no address (export blocked) must not navigate */
+    $("#export-download").addEventListener("click", event => {
+      if (event.currentTarget.getAttribute("aria-disabled") === "true") event.preventDefault();
     });
   }
 }
