@@ -263,7 +263,17 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .editor__head .field { margin-top: 0; }
 .editor__id { flex: 1 1 9rem; }
 .editor__preview { margin-top: var(--gap); padding: var(--gap-s) var(--gap); background: var(--terminal-bg); color: var(--terminal-fg); border-radius: var(--radius-s); font-family: var(--mono); overflow-x: auto; }
-.editor__preview-text { white-space: pre; }
+/* a read-out: what an atom or a widget prints, cell for cell. The box is
+   drawn by CSS, never by typed characters ([ and ] are ordinary text a user
+   may put in a label, D21), and its fill shows trailing blank cells. An empty
+   read-out keeps a sliver of box so "prints nothing" is visible too. */
+.readout {
+  display: inline-block; vertical-align: middle; white-space: pre; font-family: var(--mono);
+  min-width: 0.5ch; min-height: 1.5em; line-height: 1.5;
+  background: var(--inset-bg); color: var(--fg);
+  outline: var(--border-w) solid var(--border-strong); border-radius: 2px;
+}
+.editor__preview .readout { background: transparent; color: inherit; }   /* on the terminal card: the outline alone */
 .editor__meta { font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); margin-top: var(--gap-s); }
 .editor__subtitle { font-size: var(--fs-s); font-family: var(--mono); margin-top: var(--gap); }
 .editor__uri { margin-top: var(--gap-s); padding: var(--gap-s); background: var(--inset-bg); border-radius: var(--radius-s); font-size: var(--fs-s); font-family: var(--mono); color: var(--link); word-break: break-all; }
@@ -285,7 +295,6 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .field__input[aria-invalid="true"] { border-color: var(--danger); outline-color: var(--danger); }
 .atom__tools { display: inline-flex; gap: 1px; }
 .atom__face { grid-column: 2 / -1; font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); display: flex; gap: var(--gap); align-items: center; flex-wrap: wrap; }
-.atom__face-text { white-space: pre; color: var(--fg); }
 @media (max-width: 760px) { .atom { grid-template-columns: 1fr 1fr; } .atom__face { grid-column: 1 / -1; } }
 
 /* -- settings: separator types -- */
@@ -1135,7 +1144,7 @@ class EditorView {
       field("row", '<select class="field__input" data-change="widget-row" data-k="widget-row">' + optionsHtml(rowPairs, String(found.row)) + "</select>") +
       '<button class="btn btn--danger" data-act="widget-remove" data-k="widget-remove">remove widget</button>' +
       "</div>" +
-      '<div class="editor__preview" aria-label="how this widget prints"><span class="editor__preview-text" id="editor-preview"></span></div>' +
+      '<div class="editor__preview" aria-label="how this widget prints"><span class="readout" id="editor-preview"></span></div>' +
       '<p class="editor__meta" id="editor-meta"></p>' +
       '<h3 class="editor__subtitle">atoms, left to right</h3>' +
       '<ol class="atoms">' + def.atoms.map((atom, index) => this.atomHtml(atom, index, def.atoms.length)).join("") + "</ol>" +
@@ -1186,13 +1195,16 @@ class EditorView {
       '<button class="chip__tool" data-act="atom-left"' + key("atom-left") + (index === 0 ? " disabled" : "") + ' title="move left" aria-label="move ' + place + ' left">&lsaquo;</button>' +
       '<button class="chip__tool" data-act="atom-right"' + key("atom-right") + (index === count - 1 ? " disabled" : "") + ' title="move right" aria-label="move ' + place + ' right">&rsaquo;</button>' +
       '<button class="chip__tool chip__tool--danger" data-act="atom-remove"' + key("atom-remove") + (count === 1 ? ' disabled title="a widget needs one atom; remove the widget instead"' : ' title="remove this atom"') + ' aria-label="remove ' + place + '">&#10005;</button></span>' +
-      '<div class="atom__face"><span>prints <span class="atom__face-text" data-face="' + index + '"></span></span>' +
+      '<div class="atom__face"><span>prints <span class="readout" data-face="' + index + '"></span></span>' +
       '<button class="btn btn--mini" data-act="atom-fit" data-atom="' + index + '" data-k="atom-fit:' + index + '" hidden></button></div>' +
       "</li>";
   }
-  /* The read-outs, all from the contract's own resolveWidget:
-       each atom alone, in brackets, at its width (a cut shows its …)
-       the whole widget, and its cells
+  /* The read-outs, all from ONE call of the contract's resolveWidget on the
+     whole widget, so they always agree with the preview:
+       the whole widget, in a box (.readout: CSS draws it, no typed brackets)
+       each atom: its own cells of that same text (atomTexts), so an atom
+         left blank inside a widget that has other data reads blank here too
+       the action menu: follows the template field (actionOptions)
        "use N": the suggested width, offered only when the atom's differs
        the resolved tooltip and the composed link address */
   updateDerived() {
@@ -1200,7 +1212,8 @@ class EditorView {
     if (!found || !$("#editor-preview")) return;
     const def = found.widget, manifest = app.manifest, now = Date.now();
     const whole = resolveWidget(def, manifest, SAMPLE_READINGS, now);
-    $("#editor-preview").innerHTML = "[" + cellsHtml(whole.text) + "]";
+    $("#editor-preview").innerHTML = cellsHtml(whole.text);
+    const faces = atomTexts(def, whole.text);
     const sensors = sensorsOf(def);
     const missing = sensors.filter(id => !Object.keys(SAMPLE_READINGS).includes(id));
     $("#editor-meta").textContent = plural(widgetWidth(def), "cell") + " · item " + (found.position + 1) + " of row " + (found.row + 1) +
@@ -1209,7 +1222,7 @@ class EditorView {
       (whole.state === "placeholder" ? " · no data: shows the placeholder" : whole.state === "hidden" ? " · no data: hidden" : "");
     def.atoms.forEach((atom, index) => {
       const face = this.el.querySelector('[data-face="' + index + '"]');
-      if (face) face.innerHTML = "[" + cellsHtml(resolveWidget({ id: def.id, args: def.args, atoms: [atom] }, manifest, SAMPLE_READINGS, now).text) + "]";
+      if (face) face.innerHTML = cellsHtml(faces[index]);
       const fit = this.el.querySelector('[data-act="atom-fit"][data-atom="' + index + '"]');
       const suggested = suggestedWidth(atom, SAMPLE_READINGS);
       if (fit) {
