@@ -558,7 +558,8 @@ function petSensor(d) {
 // session, and once the same payload has been re-rendering for >2.5 minutes
 // (a long turn — CC freezes the payload mid-turn) the stamp turns yellow with
 // a * and the hover says how long it has been frozen.
-// Readings: stamp ("12:05:09"), frozen (bool), frozenFor ("3m20s", null
+// Readings: stamp ("12:05:09"), hm ("12:05", the stamp without its seconds:
+// what the showcase prints), frozen (bool), frozenFor ("3m20s", null
 // unless frozen). Never absent. Reads the raw payload from tick.raw.
 function staleSensor(d, args, tick) {
   const rawJson = tick && tick.raw;
@@ -579,7 +580,7 @@ function staleSensor(d, args, tick) {
     const t = new Date(now);
     const stamp = `${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`;
     const frozen = frozenMs > 150000;
-    return { stamp, frozen, frozenFor: frozen ? fmtDur(frozenMs) : null };
+    return { stamp, hm: stamp.slice(0, 5), frozen, frozenFor: frozen ? fmtDur(frozenMs) : null };
   } catch {
     return null;
   }
