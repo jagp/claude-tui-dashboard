@@ -996,13 +996,6 @@ class StateStore {
   clear() {
     try { localStorage.removeItem(this.key); } catch (error) {}
   }
-  /* ---- NEXT PHASE: the auth seam. Do not wire UI to these yet. ----
-     loginWithGitHub() would run an OAuth device flow, keep the token
-     in memory (never localStorage), and unlock syncRemote().
-     syncRemote() would save and load the same JSON blob this class already
-     round-trips, merging by updatedAt. */
-  loginWithGitHub() { throw new Error("next phase: GitHub OAuth device flow"); }
-  syncRemote()      { throw new Error("next phase: remote state sync"); }
 }
 
 /* The model IS the manifest (state.manifest), so unknown fields at every

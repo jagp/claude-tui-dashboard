@@ -60,14 +60,12 @@ const CATALOG = {
     "burn-heat": { on: "burn.rate", stops: [
       { on: "burn.dryBeforeReset", is: true, color: "red" }, { atLeast: 15, color: "yellow" }, { color: "green" } ] },
     warn: { on: "context.trap", stops: [ { is: true, glyph: "⚠", color: "yellow" } ] },
-    na: { on: "windows.count", stops: [ { is: 0, label: "usage n/a" } ] },
     fuel: { on: "windows.remaining", stops: [
       { atMost: 20, color: "red" }, { atMost: 45, color: "yellow" }, { color: "green" } ] },
     tank: { on: "burn.dryBeforeReset", stops: [
       { is: true, glyph: "🪫", say: ["RUNS-DRY-BEFORE-RESET", "{burn.resetAt}"] }, { glyph: "🔋" } ] },
     spend: { on: "cost.rate", stops: [
       { atLeast: 6, color: "red" }, { atLeast: 2.5, color: "yellow" }, { color: "green" } ] },
-    clock: { on: "cost.wallMs", stops: [ { atLeast: 60000, label: "⏱ {cost.wall}" } ] },
     icon: { on: "cache.state", stops: [ { is: "warm", glyph: "🔥" }, { glyph: "🧊", color: "dim" } ] },
     hurry: { on: "cache.leftMs", stops: [ { below: 60000, color: "yellow" }, { color: "green" } ] },
     vimc: { on: "modes.vim", stops: [
@@ -78,17 +76,13 @@ const CATALOG = {
       { is: 1, glyph: "🥚" }, { is: 2, glyph: "🐣" }, { is: 3, glyph: "🐥" }, { is: 4, glyph: "🦕" }, { glyph: "🐉" } ] },
     face: { on: "pet.mood", stops: [
       { is: "frazzled", label: "(x_x)" }, { is: "worried", label: "(o_o;)" }, { is: "busy", label: "(>w<)" }, { label: "(^-^)" } ] },
-    mark: { on: "stale.frozen", stops: [
-      { is: true, label: "{stale.stamp}*", color: "yellow" }, { label: "{stale.stamp}", color: "dim" } ] },
+    mark: { on: "stale.frozen", stops: [ { is: true, color: "yellow" }, { color: "dim" } ] },
     state: { on: "git.clean", stops: [ { is: true, glyph: "✔", color: "green", label: "clean" } ] },
-    chip: { on: "workspace.wtChip", stops: [ { is: true, label: "📂 {workspace.wtName}" } ] },
     review: { on: "pr.reviewState", stops: [
       { is: "approved", color: "green" }, { is: "changes_requested", color: "red" },
       { is: "draft", color: "dim" }, { is: "pending", color: "yellow" } ] },
     ci: { on: "ci.fail", stops: [
       { above: 0, color: "red" }, { on: "ci.pending", above: 0, color: "yellow" }, { color: "green" } ] },
-    has: { on: "workspace.repoUrl", stops: [ { present: true, label: "🐛 issues" } ] },
-    here: { on: "workspace.path", stops: [ { present: true, label: "📁 cwd" } ] },
     "transcript-open": { on: "transcript.logsUrl", stops: [ { present: true, glyph: "📒" } ] },
     "workspace-open": { on: "workspace.baseTarget", stops: [ { present: true, glyph: "🌳" } ] }
   },
@@ -903,7 +897,6 @@ function newAtom(kind, ref, sample) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     EAST_ASIAN_WIDE, CATALOG, readingOf, formatValue, suggestedWidth, glyphSetOf,
-    DEFAULT_PLACEHOLDER,
     stripAnsi, graphemes, cellWidth, fitText, validateManifest, sensorsOf, widgetWidth,
     resolveWidget, resolveTooltip, composeUri, layoutBar, previewRows,
     defaultManifest, toManifest, fromManifest,

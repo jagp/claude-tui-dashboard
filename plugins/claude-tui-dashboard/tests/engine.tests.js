@@ -1267,7 +1267,6 @@ function showcaseFace(first, last, readings) {
   assert.ok(from >= 0 && to >= from, first + ".." + last + " not in the showcase");
   return E.previewRows(oneRow(items.slice(from, to + 1), { separators: DEFAULT_MANIFEST.separators }), readings, 0)[0].trimEnd();
 }
-const widgetIds = manifest => manifest.rows.flatMap(row => row.items).filter(item => item.id).map(item => item.id);
 /* a clean repo with no agent: the git sensor reports each count as null at zero
    (gitSensor), and the agent reading is null */
 const CLEAN_REPO = Object.assign({}, SAMPLE, {

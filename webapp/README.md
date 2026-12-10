@@ -227,14 +227,9 @@ copy of any shared function. CI runs both tests on every push.
 ## The StateStore seam
 
 All persistence goes through `class StateStore` in the `<script>` block:
-`load()` / `save(state)` / `clear()` over `localStorage` today. Two stub
-methods mark the next-phase auth seam:
-
-- `loginWithGitHub()`: OAuth device flow; token kept in memory only.
-- `syncRemote()`: save and load the same JSON blob to a GitHub gist or
-  repo file, merging by timestamp.
-
-Swap the internals of this one class and the app never notices.
+`load()` / `save(state)` / `clear()` over `localStorage`. Swap the internals
+of this one class and the app never notices (a future sync to a remote would
+go here too; nothing of it exists yet).
 
 ## Restyling
 
