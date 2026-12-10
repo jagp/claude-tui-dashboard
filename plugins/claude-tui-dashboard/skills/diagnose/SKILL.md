@@ -28,6 +28,24 @@ the fix was wrong.
 | 4 | Terminal activates the scheme | Tooltip says "Search workspace" instead of showing the URL | VS Code: add `"claudectl"` to `terminal.integrated.allowedLinkSchemes` (list REPLACES defaults — re-list `file,http,https,mailto,vscode,vscode-insiders`) |
 | 5 | OS routes `claudectl://` | `reg query HKCU\Software\Classes\claudectl //s`; dry-run below | Re-run `claudectl-register.ps1` |
 
+## "My own dashboard.json is being ignored"
+
+The statusline falls back to the shipped default **silently** when
+`~/.claude/dashboard.json` (or the file `$DASHBOARD_JSON` names) is not a valid
+`version: 2` manifest. Validate it with the engine's own check, the one the
+activate skill's config mode runs, and report the reason it prints:
+
+```bash
+node -e 'const f=process.argv[2];let r;try{r=require(process.argv[1]).validateManifest(JSON.parse(require("fs").readFileSync(f,"utf8")))}catch(e){r={ok:false,reason:e.code==="ENOENT"?"no such file: "+f:"not valid JSON"}}console.log(JSON.stringify(r))' "$HOME/.claude/statusline-contract.js" "${DASHBOARD_JSON:-$HOME/.claude/dashboard.json}"
+```
+
+`{"ok":true}` means the file is valid and is the bar in use (look at the other
+gates). `{"ok":false,"reason":"…"}` is why it is ignored (for example
+`version must be 2`, or `this manifest uses widgets[]; it predates atoms and
+must be rebuilt in the webapp`). Tell the user the reason; the fix is to
+rebuild the bar in the webapp or edit the file. The webapp's import shows the
+same reason.
+
 ## Triage order
 
 0. **Confirm the modifier before anything else.** With

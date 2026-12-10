@@ -30,15 +30,20 @@ where this README and the spec disagree, the spec wins.
 
 ## How to open
 
-Open the hosted page in any current browser, or open `webapp/index.html`
-from a checkout. There is no build step and no server. The page's own styles
+There is no hosted page in this repository. Clone it and open
+`webapp/index.html` from disk in any current browser (the plugin folder must
+sit beside it, because the page loads the contract script from it). There is
+no build step and no server. The page's own styles
 and scripts are inline; it also loads one shared script,
 `../plugins/claude-tui-dashboard/statusline/statusline-contract.js` (see
 [Tests](#tests)), so whatever hosts the page must serve the repository root,
 not only `webapp/`. The only outside request is for the web fonts, which fall
 back to the system monospace font when offline.
 
-State autosaves to `localStorage` on every change and restores on load. A
+State autosaves to `localStorage` on every change and restores on load. When
+the browser cannot save (its storage is full or blocked), a notice at the top
+says the bar will be gone when the page reloads and points to **Export**: copy
+the JSON or download `dashboard.json` to keep it. A
 **skin** menu in the header switches the page's color scheme.
 
 The preview uses **sample readings**
@@ -76,7 +81,7 @@ session, so you can see how an atom fills its width before you export.
    A new atom arrives with a suggested width.
 4. **Widget** (editor): the selected widget.
    - **id** and **row**, and **remove widget**.
-   - A live read-out of how the widget prints, in brackets, with its cell
+   - A live read-out of how the widget prints, drawn in a box, with its cell
      count.
    - **Atoms, left to right**: for each atom, its kind and what it shows (the
      text, the reading, or the glyph set; a glyph can be an **inline set**
@@ -115,7 +120,9 @@ session, so you can see how an atom fills its width before you export.
    invalid manifest is rejected with the same reason the statusline would give.
    A file in the old shape (with a top-level `widgets` list) is rejected too:
    rebuild that bar here. Then choose **add its rows below mine** or **replace
-   my bar**.
+   my bar**. When adding, a separator type in the file that shares a name with
+   one of yours but prints differently is added under a new name (such as
+   `pipe-2`), and the history line says so.
 
 ## The manifest
 
@@ -184,7 +191,10 @@ max 1000 characters once resolved. Write a plain `%`: the statusline encodes it
 to `%25`, and turns any whitespace in a reading into `+`. Why: the OSC 8 hover
 tooltip IS the raw link address. VS Code collapses any address containing
 whitespace to the word "Link", and Windows Terminal displays only the first
-1024 characters. The editor checks this live.
+1024 characters. The editor does not warn about these limits: it applies them
+and shows the resolved link address (with its length) under the widget. A
+`/do/` in tooltip text is written `%2Fdo/` in the address, so a reading can
+never turn a hover-only link into an action.
 
 ### How the link address is built
 

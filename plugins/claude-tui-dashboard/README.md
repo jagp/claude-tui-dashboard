@@ -65,9 +65,12 @@ repository's URLs. The shipped bar leaves them out; add them with the
 The bar is `~/.claude/dashboard.json` when that file is a valid `version: 2`
 manifest, else the shipped `dashboard.default.json`. A missing file, bad JSON,
 an old `version: 1` export, or a file in the earlier version 2 shape (one with
-a top-level `widgets` list) all fall back to the default, silently. If you
-have such a file, rebuild the bar in the [webapp](../../webapp/README.md) or
-rewrite it by hand.
+a top-level `widgets` list) all fall back to the default, silently: the
+statusline prints no message. To find out why a file is ignored, import it in
+the [webapp](../../webapp/README.md) (it names the reason), or run
+`/claude-tui-dashboard:diagnose`, or `/claude-tui-dashboard:activate-dashboard`
+with the file's JSON as its argument (config mode: validates, deploys
+nothing). Then rebuild the bar in the webapp or rewrite the file by hand.
 
 The webapp edits and exports the same format. The full rules are in
 [`docs/superpowers/specs/2026-11-22-widget-engine-lean.md`](../../docs/superpowers/specs/2026-11-22-widget-engine-lean.md).
@@ -151,8 +154,15 @@ installer registers a user-level (no admin) protocol handler that opens
 folders as Explorer windows and reveals files with `/select`. On macOS/Linux
 the statusline emits plain `file://` links — no handler needed.
 
-The handler is deliberately non-destructive: **its only action is showing an
-existing local fixed-drive path in Explorer**. UNC paths (`\\host\share`) are
+The handler accepts four verbs and nothing else (anything else exits quietly):
+`open` shows an existing local drive-letter path in Explorer (read-only);
+`copy` puts up to 4096 characters of text on the clipboard; `spawn` starts a
+new Claude session in an existing local directory, optionally with a prompt,
+after a Yes/No confirmation naming the directory; `tip` is a hover target
+that does nothing on click, unless its address ends in `/do/<action>`, in
+which case the action (one of `open`, `copy` or `spawn`) runs after a
+confirmation dialog naming it. It never deletes, writes files or runs
+attacker-chosen command lines. UNC paths (`\\host\share`) are
 rejected before any filesystem probe, because a registered scheme is invocable
 by any web page and probing a UNC path would auto-send NTLM credentials.
 

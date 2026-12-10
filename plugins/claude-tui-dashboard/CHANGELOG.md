@@ -28,10 +28,19 @@ All notable changes to the claude-tui-dashboard plugin.
   `stale.stamp`, and `ci.tally` (checks passed over total, such as `5/5`)
   beside `ci.pass` and `ci.total`.
 - **Action needed if you have your own `~/.claude/dashboard.json`.** A file in
-  the earlier shape (a top-level `widgets` list with `row` and `slot`) is
-  rejected, with the reason named, and the statusline uses the shipped default
-  instead. Rebuild your bar in the webapp (it now builds widgets from atoms),
-  or rewrite the file by hand; see the plugin README.
+  the earlier shape (a top-level `widgets` list with `row` and `slot`) is not
+  valid now, and the statusline silently uses the shipped default instead: it
+  prints no message. To see why a file is ignored, import it in the webapp, or
+  run `/claude-tui-dashboard:activate-dashboard` with the file's JSON as its
+  argument (config mode: it only validates and names the reason, and deploys
+  nothing); `/claude-tui-dashboard:diagnose` runs the same check. Then rebuild
+  your bar in the webapp (it now builds widgets from atoms), or rewrite the
+  file by hand; see the plugin README.
+- **Action needed on upgrade: run the activate skill again.** Updating the
+  plugin does not touch the copies in `~/.claude`. Run
+  `/claude-tui-dashboard:activate-dashboard` to deploy the three files the new
+  statusline needs side by side: `statusline.js`, `statusline-contract.js` and
+  `dashboard.default.json`.
 - **Breaking: v1 retired.** The old `dashboard.json` row-3 format
   (`version: 1`) is no longer read; such a file falls back to the default
   bar. The "line 2 always shows two links" padding is gone.
@@ -39,8 +48,10 @@ All notable changes to the claude-tui-dashboard plugin.
   glyph catalog and validation live in `statusline/statusline-contract.js`,
   which the statusline and the webapp both load. Activation now deploys three
   files: `statusline.js`, `statusline-contract.js` and
-  `dashboard.default.json`. Deactivation removes the last two whenever it
-  restores your previous statusline (with nothing to restore, all three stay).
+  `dashboard.default.json`. On Windows, deactivation removes the last two
+  when it restores your previous statusline (with nothing to restore, all three
+  stay); on macOS and Linux the deactivate skill always deletes the last two,
+  and deletes `statusline.js` too when there was no previous statusline.
 - **Glyph sets.** The badge glyphs, gauge blocks, thresholds and colors are
   catalog glyph sets you name by id, or inline sets you write in an atom (see
   `docs/customizing-glyphs.md`).
