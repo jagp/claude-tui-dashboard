@@ -1,7 +1,7 @@
 # Widget engine, lean spec
 
 **Date:** 2026-11-22 (ratified 2026-11-24; amended 2026-12-04: atoms; ratified 2026-12-05)
-**Status:** Ratified through D20 (D14–D19 amended 2026-12-04, corrected and
+**Status:** Ratified through D21 (D21, the brackets decision, is the user's, 2026-12-05; D14–D19 amended 2026-12-04, corrected and
 ratified with D20 by the user 2026-12-05, together with both *Claude's calls*
 it raised: the catalog fixes each reading's ornament, and an atom without
 `width` makes the manifest invalid). Commit 9a29654 (2026-12-05, after that ratification) added four more *Claude's calls*. One is **confirmed**: the contract adds ornaments from its catalog and sensors keep numbers (D14; user, 2026-12-09, choosing "catalog-fixed ornaments" over per-atom `before`/`after` strings). Three the user has **not yet confirmed**: the catalog lives in `statusline-contract.js` instead of `contract/catalog.json` (D18); an empty reading blanks its atom while labels always print (§5); one row walk in the contract (D20). Decisions are
@@ -90,15 +90,15 @@ output.
 - **Atoms:**
   - Every atom has `width` (D15). The engine never computes one. *Claude's call, ratified 2026-12-05:* an atom without `width` makes the manifest invalid, so the engine falls back to the default (D11).
   - `{ "label": "text", "width": n, "color"?: c }`
-  - `{ "value": "<sensor>.<reading>", "width": n, "color"?: c }`: prints the reading with its catalog ornament (`cost.usd` → `$1.23`, `context.percent` → `42%`); the ornament counts toward `width` (D14).
-  - `{ "glyph": "<glyph set id>", "width": n }` for a catalog set, or `{ "glyph": { "on": "<sensor>.<reading>", "stops": [...] } }` inline (stops and matchers per August §5.4).
+  - `{ "value": "<sensor>.<reading>", "width": n, "color"?: c }`: prints the reading with its catalog ornament (`context.percent` → `42%`, `burn.rateText` → `4.2%/h`); the ornament counts toward `width` (D14). A reading the sensor already emits as text, such as `cost.usd` (`$1.23`), has no ornament.
+  - `{ "glyph": "<glyph set id>", "width": n }` for a catalog set, or `{ "glyph": { "on": "<sensor>.<reading>", "stops": [...] }, "width": n }` inline (stops and matchers per August §5.4).
   - `color` is a color name (August §5.5) or a glyph set whose stops carry colors (*Claude's call*: this keeps "red under 20%" without an expression language).
 - **Tooltips and actions** stay templates (August §5.3), reading `{<sensor>.<reading>}`: they are prose, not laid out, so they don't need atoms.
 - Unknown fields are ignored by the engine and preserved by tooling.
 
 ### 3.1 The showcase (D19)
 
-The shipped `dashboard.default.json` (user, 2026-12-05). Two rows, each `budget: 150`, grouped by theme, shown here rendered from `contract/sensors.sample.json` and padded to their declared widths (`│` = a `pipe` separator; one space between widgets = a `space` separator). A showcase, not a limit (D19): tests that pin these faces test the showcase.
+The shipped `dashboard.default.json` (user, 2026-12-05). Two rows, each `budget: 150`, grouped by theme, shown here rendered from `contract/sensors.sample.json` with each row's trailing padding trimmed (`│` = a `pipe` separator; one space between widgets = a `space` separator). A showcase, not a limit (D19): tests that pin these faces test the showcase.
 
 ```
 row 1 (150 cells), the model, its spend, the session:
@@ -116,7 +116,7 @@ The stamp closing row 2 is `stale.hm`, hours and minutes (user, 2026-12-09); the
 
 `[📒]` and `[📜]` are one glyph atom each: the showcase writes an inline glyph set whose stop carries the whole face, brackets included, so they vanish with the glyph (D21; user, 2026-12-09). The catalog's own sets stay bare.
 
-Declared widths, in order. Row 1: badge 3, gauge 6, trap 1, 5h window 12, 7d window 7, burn 18, tokens 11, cost 8, spend 9, clock 9, cache 8, session 22, pet 2, churn 13. Row 2: vim 6, thinking 2, fast 2, agent 15, style 14, branch 32, git 15, PR 13, CI 9, cwd 2, logs 4, transcript 4, stale 5. Dropped from today's four rows: `account`, `repo`, `issues`, `base`, `dirs`, `usage-na`. They stay buildable from the catalog.
+Declared widths, in order. Row 1: badge 3, gauge 6, trap 1, 5h window 12, 7d window 7, burn 18, tokens 11, cost 8, spend 9, clock 9, cache 8, session 22, pet 2, churn 13. Row 2: vim 6, thinking 2, fast 2, agent 15, style 14, branch 32, git 15, PR 13, CI 9, cwd 2, logs 4, transcript 4, stale 5. Dropped from today's four rows: `account`, `repo`, `issues`, `base`, `dirs`, `usage-na`. They stay buildable: from their sensors' readings, with a value atom where the reading is already text, otherwise with an inline glyph set (the catalog keeps no set for them).
 
 **Marks that vanish with their value:** a mark that means nothing without its reading (`↑ ● ✚` in git, `🤖` before the agent, `🎨` before the style, `⑂` before the branch) is a **glyph atom** whose set has a `present: true` stop carrying the mark and a catch-all stop with `glyph: ""`. It is never a label, because labels always print (§5). Units on numbers stay ornaments.
 
@@ -175,9 +175,10 @@ tiebreaker if the two ever disagree.
 Tests pin this contract, not today's output.
 
 - **Engine:** items print in array order, separators exactly where placed (none added, strings of them and edge separators allowed); each atom type at its width (label from its text or `width`, value from `width`, glyph from its set); padding and overflow truncation, including a cut through a 2-cell grapheme; the placeholder across a whole absent widget and its frame selection; hiding at manifest level, widget level, and both (a widget cannot un-hide); a partly absent widget blanks only the atoms that read the missing sensor; multi-sensor widgets; fallback to the default manifest on a missing, corrupt, or v1 file; never throws.
-- **Catalog:** every glyph set in `contract/catalog.json` validates, and every sensor's sample readings match what the engine's sensor returns on the fixtures.
-- **Conformance vectors:** one shared file, `cell-width.vectors.json`, of `[text, expectedWidth]` pairs covering ASCII, combining marks, CJK, single emoji, emoji with U+FE0F, ZWJ sequences, flags, and text wrapped in ANSI colors and OSC 8 links. The engine's tests and the webapp's tests both run every vector.
-- **Layout vectors:** a second shared file of small manifests with their expected row widths, so the webapp's budget arithmetic and the engine's output are checked against the same cases.
+- **Catalog:** every glyph set in the `CATALOG` constant of `statusline-contract.js` validates, and every sensor's sample readings match what the engine's sensor returns on the fixtures.
+- **Conformance vectors:** one shared file, `cell-width.vectors.json`, of `[text, expectedWidth]` pairs covering ASCII, combining marks, CJK, single emoji, emoji with U+FE0F, ZWJ sequences, flags, and text wrapped in ANSI colors and OSC 8 links. The engine's tests (`tests/engine.tests.js`) run every vector.
+- **Webapp:** `tests/webapp/contract.tests.js` runs no vectors. It checks that `index.html` loads the shared contract once and keeps no copy or redefinition of its names, that its embedded sample readings equal `contract/sensors.sample.json`, that the editor operations (`insertWidget`, `removeItem`, `moveItem`, `newAtom`) work, that the shipped showcase survives import then export, and that the page's own scripts, run in node against a stub document, draw the contract's `previewRows` and handle export, import, the read-outs, a failed save and a failed copy. Layout and CSS need a browser.
+- **Layout vectors:** a second shared file of small manifests with their expected row widths, run by the engine tests, so the engine's output and the contract's layout arithmetic (the webapp calls the same functions) are checked against the same cases.
 
 ## 7. Still in force from the August draft
 
