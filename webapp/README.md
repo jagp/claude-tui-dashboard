@@ -1,233 +1,211 @@
-# Actionmoji — build your statusline
+# Moodline: build your statusline
 
-A WYSIWYG bench for building **actionmoji**: emoji/glyph widgets for the
-claude-tui-dashboard statusline, each carrying a hover tooltip and an optional
-`claudectl://` action, welded into one OSC 8 hyperlink.
+A WYSIWYG bench for the claude-tui-dashboard statusline. You build each
+widget from **atoms** (fixed text, a live sensor reading, or a glyph), give
+every atom a width in terminal cells, place the widgets and separators on
+rows, and export a `dashboard.json`.
 
-The webapp edits the same `dashboard.json` (`version: 2`) manifest that the
-statusline engine reads. It previews the manifest with the engine's own layout
-rules and cell-width algorithm, so what you see in the staging area is what
-the terminal prints. The contract is
+The page edits the same `dashboard.json` (`version: 2`) manifest that the
+statusline engine reads. It previews the bar with the engine's own layout
+rules and cell-width algorithm, so what you see in the preview is what the
+terminal prints. The full manifest rules are in
 [`docs/superpowers/specs/2026-11-22-widget-engine-lean.md`](../docs/superpowers/specs/2026-11-22-widget-engine-lean.md);
 where this README and the spec disagree, the spec wins.
 
-> **Status (2026-11-25):** the webapp exports and imports v2. The shipped
-> `statusline.js` does not read v2 yet: until the engine track of
-> `docs/superpowers/plans/2026-11-24-widget-engine-v2.md` (tasks 2–9) lands,
-> it ignores a v2 `dashboard.json` and prints its built-in bar.
-
 ## Terms
 
-- **Reservoir** — the inventory of prebuilt actionmoji.
-- **Forge** — where users extend the reservoir by forging new actionmoji,
-  within a set of constraints, to add new capabilities to their dashboard.
-- **Staging area** — a toy version of the rendered statusline: a temporary
-  space where users experiment with different layouts.
-- **Widget** — one placed actionmoji: a glyph or label of a fixed **width**
-  (in terminal cells), sitting at a **slot** on a **row**.
-- **Budget** — the most cells a row may occupy. The webapp enforces it.
-- **Export** — converts the staging area's current layout to a v2 JSON
-  manifest.
-- **Import** — a skill in the Claude Code plugin that takes that JSON and
-  builds the matching statusline in your Claude terminal, so it reflects the
-  one built in the webapp.
+- **Atom**: the smallest piece of a widget. Exactly one of a **label** (text
+  you type), a **value** (a sensor reading such as `cost.usd`, printed with
+  its unit), or a **glyph** (one glyph picked by a reading from a glyph set).
+  Every atom has a width in terminal cells and may have a color.
+- **Widget**: a string of atoms printed left to right, with an optional
+  tooltip and click action. Its width is the sum of its atoms' widths.
+- **Separator**: an item you place between widgets (`space`, `pipe`, or a type
+  you define). Nothing adds one for you at render time.
+- **Row**: widgets and separators in the order you place them, with a
+  **budget**, the most cells the row may occupy.
+- **Preview**: the rows as the terminal prints them, from sample readings.
+- **Export**: the current bar as a `dashboard.json` manifest. **Import**: load
+  one back in.
 
 ## How to open
 
-Open the hosted page in any current browser, or open `webapp/index.html`
-from a checkout. There is no build step and no server. The page's own styles
+There is no hosted page in this repository. Clone it and open
+`webapp/index.html` from disk in any current browser (the plugin folder must
+sit beside it, because the page loads the contract script from it). There is
+no build step and no server. The page's own styles
 and scripts are inline; it also loads one shared script,
 `../plugins/claude-tui-dashboard/statusline/statusline-contract.js` (see
 [Tests](#tests)), so whatever hosts the page must serve the repository root,
 not only `webapp/`. The only outside request is for the web fonts, which fall
 back to the system monospace font when offline.
 
-State autosaves to `localStorage` on every change and restores on load.
+State autosaves to `localStorage` on every change and restores on load. When
+the browser cannot save (its storage is full or blocked), a notice at the top
+says the bar will be gone when the page reloads and points to **Export**: copy
+the JSON or download `dashboard.json` to keep it. A
+**skin** menu in the header switches the page's color scheme.
 
-The staging area previews every widget with **sample readings**
+The preview uses **sample readings**
 (`plugins/claude-tui-dashboard/contract/sensors.sample.json`), not your live
-session, so you can see how a widget fills its width before you export it.
+session, so you can see how an atom fills its width before you export.
 
-## The workflow
+## The panels
 
-1. **Rows** (panel): add or remove rows. Each row has a **budget** in cells
-   and a default **separator** (`space` preselected, `pipe` offered). The
-   same panel lists the separator types; add your own (its width is measured
-   from its text).
-2. **Reservoir** (left): click a glyph to start a new draft; Ctrl+click to
-   stack several glyphs onto the active draft; click a **ramp** to start a
-   _gauge_ (its tooltip pre-lists the scale, and you pick which stop is the
-   exported "needle" glyph).
-3. **Forge** (center): edit each draft card:
-   - **row** and **slot** (where it sits; slot is a sort key, ties keep file
-     order);
-   - **width**, in terminal cells (required). The card previews the content at
-     exactly that width and shows its measured width; **fit width** sets one to
-     the other. Shorter content is padded with spaces; longer content is cut
-     and ends in `…`;
-   - **sep**, an optional separator override in front of this widget;
-   - **hideAbsent**, so a widget with no data shows blank cells instead of the
-     placeholder;
-   - **sensors** (picked from the sample readings), **label**, **tooltip**
-     (ASCII 32–126 enforced live, space→`+` fix suggested, char count with the
-     Windows Terminal 1024-char display-cut marker), and ONE **action** from
-     the actions list (hand-editable; picking one also binds the sensor it
-     reads), plus a freeform keybind (export-only).
-     The composed URI updates live and names which composition rule fired.
-4. **Place** a card to move it onto the staging area; each placement adds a
-   one-line entry to the history panel. Unplaced drafts trigger a reminder
-   warning.
-5. **The staging area** (top): every row renders the preview, animated once
-   a second, with a **budget meter** (`used / budget`). Hover an item for its
-   tooltip prose _and_ the exact composed URI. `‹ ›` reorders within the row,
-   `˄ ˅` moves to the row above or below, `✎` brings the widget back into the
-   forge for editing, `✕` removes,
-   and **Clear all** empties the staging area and the drafts after a confirm.
-   **Place is disabled while a row is over budget**, and the reason is shown.
-6. **Quicklaunch**: a section of the reservoir. Add a prebuilt starter
-   widget (battery, cache thermometer, git intel, …), with its sensors, width,
-   tooltip and action already wired, straight onto the last row, if it fits
-   that row's budget.
-7. **Manifest settings**: the manifest-wide `hideAbsent` toggle and the
-   placeholder frames.
-8. **Export**: pretty `dashboard.json` (`version: 2`), a Copy button, and a
-   Download link; save the file as `~/.claude/dashboard.json`. **Import**:
-   paste JSON; it is validated as a whole (an invalid manifest is rejected
-   with the same reason the statusline gives), then
-   either merged into the staging area or used to replace it. Only
-   `version: 2` files are accepted.
+1. **Preview** (top): every row exactly as the terminal prints it, animated
+   once a second (the placeholder spins). **Clear all** removes every widget
+   and separator from every row after a confirm; rows, separator types and
+   settings stay.
+2. **Rows**: one strip per row, listing its items in order.
+   - A widget is a chip: `‹` and `›` move it one place, its name selects it
+     for editing, and `✕` removes it.
+   - A separator is a chip with a type menu and a `✕`. Deleting one makes its
+     neighbours touch.
+   - A `+` between items, and at both ends of the row, adds a separator at
+     that spot. You can place several in a row.
+   - **+ new widget** makes the next atom you pick start a new widget at the
+     end of that row. The new widget gets the default separator between it and
+     a neighbouring widget; nothing else is added or removed for you.
+   - Each row has a **budget** and a meter (`used / budget` cells). A row over
+     budget is flagged and blocks export. **+ add row** and **remove row**
+     (once the row is empty) change the number of rows.
+3. **Atoms** (palette): pick an atom to add it to the selected widget, or to
+   start a new one.
+   - **label**: type text and add it. Brackets and any other fixed mark are
+     labels.
+   - **value**: sensor readings grouped by sensor, each button showing the
+     sample.
+   - **glyph**: the catalog's glyph sets, each button showing the set's
+     glyphs.
 
-## The exported schema (`dashboard.json` v2)
+   A new atom arrives with a suggested width.
+4. **Widget** (editor): the selected widget.
+   - **id** and **row**, and **remove widget**.
+   - A live read-out of how the widget prints, drawn in a box, with its cell
+     count.
+   - **Atoms, left to right**: for each atom, its kind and what it shows (the
+     text, the reading, or the glyph set; a glyph can be an **inline set**
+     written as JSON), its **width** in cells, its **color**, buttons to move
+     or remove it, and how it prints on its own. When the width differs from
+     the suggested one, a **use N** button sets it. Text too long for its
+     width is cut and ends in `…`; shorter text is padded with spaces.
+   - **tooltip**: words joined by `+`, with `{sensor.reading}` placeholders,
+     or a JSON word list where a nested array is an optional group. Only
+     ASCII 32 to 126 is allowed (see [Tooltip constraints](#tooltip-constraints)).
+   - **action**: what a click does, picked from a list (copy session id, open
+     folder, open PR, open CI checks, open repository, open issues, open logs
+     folder, open base branch) or typed as a template.
+   - **style as a link**: the link look (underlined, takes no cells); needs a
+     tooltip or an action.
+   - **hide when there is no data**: blank cells instead of the placeholder,
+     for this widget.
+   - **sensor arguments** (JSON), for a sensor that takes them, for example
+     `{"windows":{"key":"seven_day"}}` to read the 7-day rate-limit window.
+   - **The link address the terminal gets**, with its character count.
+5. **Settings**:
+   - **hide every widget that has no data**: the bar-wide version of the
+     widget setting (a widget can switch hiding on for itself, never off when
+     this is on). A widget with no data otherwise shows the animated
+     placeholder. Either way it keeps its width.
+   - **Placeholder** frames (one per second) and color.
+   - **Separators**: the default separator type (the one placed beside a new
+     widget) and the list of types, each with the text it prints and its
+     measured width. Add your own type, or remove one that is not in use.
+6. **History**: one line for each change you make.
+7. **Export**: the manifest as pretty JSON, with **copy** and **download
+   dashboard.json**. Save it as `~/.claude/dashboard.json`. Export is blocked,
+   with the reason shown, while a row is over its budget or the manifest is
+   invalid.
+8. **Import**: paste a `dashboard.json`. The whole file is checked first; an
+   invalid manifest is rejected with the same reason the statusline would give.
+   A file in the old shape (with a top-level `widgets` list) is rejected too:
+   rebuild that bar here. Then choose **add its rows below mine** or **replace
+   my bar**. When adding, a separator type in the file that shares a name with
+   one of yours but prints differently is added under a new name (such as
+   `pipe-2`), and the history line says so.
+
+## The manifest
 
 ```json
 {
   "version": 2,
-  "hideAbsent": false,
-  "placeholder": { "frames": ["◐", "◓", "◑", "◒"], "color": "dim" },
+  "separator": "space",
   "separators": {
     "space": { "text": " ", "width": 1 },
     "pipe": { "text": " │ ", "width": 3 }
   },
   "rows": [
-    { "row": 1, "separator": "space", "budget": 78 },
-    { "row": 2, "separator": "space", "budget": 78 }
-  ],
-  "widgets": [
-    {
-      "id": "branch",
-      "row": 2,
-      "slot": 1,
-      "width": 24,
-      "sensors": { "ws": "workspace", "git": "git" },
-      "label": [{ "text": "⑂ {ws.branchShort}" }, { "text": " ↑{git.ahead}" }],
-      "tooltip": ["branch", "{ws.branch}", ["ahead", "{git.ahead}"]],
-      "action": "{ws.pathUrl}"
-    },
-    {
-      "id": "ci",
-      "row": 2,
-      "slot": 2,
-      "width": 4,
-      "sep": "pipe",
-      "hideAbsent": true,
-      "sensor": "ci",
-      "label": "{ci.glyph}"
-    }
+    { "budget": 60, "items": [
+      { "id": "badge",
+        "atoms": [ { "glyph": "medal", "width": 2 }, { "glyph": "effort", "width": 1 } ] },
+      { "sep": "space" },
+      { "id": "context",
+        "tooltip": ["ctx", "{context.used}%", "used"],
+        "atoms": [ { "label": "ctx ", "width": 4 },
+                   { "value": "context.percent", "color": "context-heat", "width": 4 } ] },
+      { "sep": "pipe" },
+      { "id": "cost", "atoms": [ { "value": "cost.usd", "width": 8 } ] }
+    ] }
   ]
 }
 ```
 
-### Manifest fields
+- `version`: must be `2`. Anything else, bad JSON, or a missing file makes the
+  statusline use the plugin's `dashboard.default.json`.
+- `rows`: printed in order. Each has a `budget` and `items`, printed left to
+  right in the order listed.
+- An item is a widget (`id`, `atoms`, and optionally `tooltip`, `action`,
+  `dress`, `hideAbsent`, `args`) or a separator (`{ "sep": "<type>" }`).
+- An atom is `{ "label": "text" }`, `{ "value": "sensor.reading" }` or
+  `{ "glyph": "<set id>" }` (or an inline `{ "on": ..., "stops": [...] }`
+  set), each with a required `width` and an optional `color`.
+- `separators`: named types, each with the `text` it prints and the `width` in
+  cells it takes. `width` must equal the cell width of `text`. `separator` is
+  the default type the page places beside a new widget; the engine never reads
+  it.
+- `hideAbsent` and `placeholder` (`frames`, `color`) set what a widget with no
+  data shows.
 
-- `version` — must be `2`. The engine reads nothing else: a missing file,
-  bad JSON, or any other version falls back to the plugin's
-  `dashboard.default.json`.
-- `hideAbsent` (bool, default `false`) — hide every widget that has no data.
-  A widget can turn hiding on for itself but cannot turn off a manifest-level
-  `true`.
-- `placeholder` — the frames and color of the animated "collecting data"
-  glyph. The frame shown is `frames[floor(now / 1 s) mod frames.length]`.
-- `separators` — named types, each with the `text` it prints and the `width`
-  in cells it takes. `width` must equal the cell width of `text`.
-- `rows[]` — `row` (number), `separator` (the default type between adjacent
-  widgets on that row), `budget` (the row's width limit in cells).
+### Layout rules (the engine and the page agree)
 
-### Widget fields
-
-- `id` — unique in the manifest.
-- `row`, `slot` — where it goes. `slot` is any positive integer, used only to
-  sort.
-- `width` — **required**, a positive integer, in terminal cells. A manifest
-  with a widget that lacks one is rejected as a whole, by the webapp on import
-  and by the engine at render time.
-- `sensors` — maps an alias to a sensor id; templates read `{alias.reading}`.
-  `"sensor": "git"` is shorthand for `{ "git": "git" }`. With exactly one
-  bound sensor, a bare `{reading}` reads it too. A widget with no sensors is
-  static. A widget may bind several sensors. The sensors and their readings
-  are listed in §7 of the August draft.
-- `sep` — optional separator type in front of this widget; ignored on the
-  row's first widget.
-- `hideAbsent` — optional, see above.
-- `cluster` — optional documentation label; the engine ignores it.
-- Presentation fields kept from the August draft (§5.3–§5.6 of
-  `2026-08-29-widget-engine-design.md`): `glyph`, `label`, `color`, `dress`,
-  `ramps`, `tooltip`, `action`.
-  - `label` is a template string, a parts array, or `{ "parts": [...],
-    "join": " " }`. Each part is one unit: if any placeholder in it is empty,
-    the whole part drops out. A plain string is a single unit. It defaults to
-    `{glyph}`.
-  - `tooltip` is a word array; a nested array is an optional group that drops
-    whole when any of its words is empty.
-  - `action` is a template too, e.g. `{ws.pathUrl}`, `{pr.url}`,
-    `claudectl://copy/{session.id}`. Templates stay **literal** in the
-    export; the statusline fills them at render time. The preview resolves
-    ramps to their first stop; the engine evaluates them properly.
-- Unknown fields are ignored by the engine and preserved by the webapp.
-
-### Layout rules (the engine/webapp sync contract)
-
-For each row: sort its widgets by `slot`, render each one at exactly `width`
-cells, and print between each adjacent pair the right-hand widget's `sep`, or
-else the row's `separator`. Nothing prints before the first widget or after
-the last. There is no smart layout: nothing collapses, reflows, or drops.
+For each row, in order: print each item. A widget prints its atoms, each at
+exactly its `width`; a separator prints its type's text. There is no smart
+layout: nothing collapses, reflows or drops, and the row is not shortened to
+fit the terminal.
 
 - **Width is exact.** Short content is padded with trailing spaces, so
   positions further along the row never move. Overlong content is cut at a
-  grapheme boundary to at most `width − 1` cells and ends in `…` (a space
+  grapheme boundary to at most `width - 1` cells and ends in `…` (a space
   fills the gap if the cut lands inside a 2-cell glyph).
-- **No data** (every bound sensor absent) shows the placeholder, or blank
-  cells when hidden. Both still occupy `width`, and the separators on either
-  side still print.
-- **Row width** = the sum of the widget widths plus the widths of the
-  separators actually printed. The webapp keeps it at or under `budget`.
-- **Cell width** follows the spec's reference pseudocode (§5.1): ANSI and
-  OSC 8 sequences are stripped, wide emoji and East Asian Wide characters
-  count 2, combining marks count 0. The webapp and the engine both test
-  against the shared vectors in `cell-width.vectors.json` and the layout
-  vectors.
+- **No data** (every sensor the widget reads is absent) shows the placeholder,
+  or blank cells when hidden. Both still occupy the full width.
+- **Row width** is the sum of the widget widths plus the widths of the
+  separators placed. The page keeps it at or under `budget`.
+- **Cell width**: ANSI and OSC 8 sequences are stripped, wide emoji and East
+  Asian Wide characters count 2, combining marks count 0.
 
-### Tooltip constraints (contract)
+### Tooltip constraints
 
-ASCII bytes 32–126 only, **no raw spaces** (use `+ . - _ |` as separators),
-max 1000 chars once resolved. Write a plain `%`: the statusline encodes it
-to `%25`, and turns any whitespace in a reading into `+`. Why: the OSC 8 hover tooltip IS the raw URI — VS Code
-collapses any URI containing whitespace to the word "Link", and Windows
-Terminal displays only the first 1024 chars. Newlines are impossible by
-construction. The editor enforces all of this live and blocks placing drafts
-that still contain raw spaces.
+ASCII bytes 32 to 126 only, **no raw spaces** (use `+ . - _ |` as separators),
+max 1000 characters once resolved. Write a plain `%`: the statusline encodes it
+to `%25`, and turns any whitespace in a reading into `+`. Why: the OSC 8 hover
+tooltip IS the raw link address. VS Code collapses any address containing
+whitespace to the word "Link", and Windows Terminal displays only the first
+1024 characters. The editor does not warn about these limits: it applies them
+and shows the resolved link address (with its length) under the widget. A
+`/do/` in tooltip text is written `%2Fdo/` in the address, so a reading can
+never turn a hover-only link into an action.
 
-### URI composition rule (statusline and handler MUST agree)
+### How the link address is built
 
-- action empty → `claudectl://tip/` + tooltip
-- tooltip empty → action
-- both present → `claudectl://tip/` + tooltip + `/do/` + `encodeURIComponent(action)`
+- no action: `claudectl://tip/` + tooltip
+- no tooltip: the action as it is
+- both: `claudectl://tip/` + tooltip + `/do/` + the percent-encoded action
 
-The `tip` verb is a hover no-op; when a `/do/<encoded>` tail is present the
-handler decodes it, requires a match against
+The `tip` verb does nothing on click. When a `/do/<encoded>` tail is present,
+the protocol handler decodes it, requires it to match
 `^claudectl://(open|copy|spawn)/`, shows a Yes/No confirm naming the exact
-action, then dispatches through the normal allowlist. The manifest cannot add
-a new verb. The draft card and the staging-area hover card both render this
-rule faithfully.
+action, then runs it. A manifest cannot add a new verb.
 
 ## Tests
 
@@ -237,7 +215,7 @@ node tests/webapp/contract.tests.js                       # webapp-only checks
 ```
 
 Everything that must match the statusline (cell width, fitting, layout,
-templates, validation) lives in one file,
+atoms, validation) lives in one file,
 `plugins/claude-tui-dashboard/statusline/statusline-contract.js`, with no DOM
 access. The statusline `require()`s it and this page loads it with a
 `<script>` tag, so there is one copy, not two. The engine tests run it against
@@ -246,8 +224,8 @@ the shared files in `plugins/claude-tui-dashboard/contract/`:
 | File | Pins |
 |---|---|
 | `cell-width.vectors.json` | cell widths, plus the East Asian Wide ranges |
-| `layout.vectors.json` | slot order, padding, truncation, separators |
-| `render.vectors.json` | templates, part dropping, placeholder, hiding |
+| `layout.vectors.json` | item order, padding, truncation, separators |
+| `render.vectors.json` | atoms, placeholder, hiding |
 | `manifest.vectors.json` | which manifests are invalid, and the exact reason |
 | `sensors.sample.json` | the readings the preview uses |
 
@@ -259,34 +237,17 @@ copy of any shared function. CI runs both tests on every push.
 ## The StateStore seam
 
 All persistence goes through `class StateStore` in the `<script>` block:
-`load()` / `save(state)` / `clear()` over `localStorage` today. Two stub
-methods mark the next-phase auth seam:
+`load()` / `save(state)` / `clear()` over `localStorage`. Swap the internals
+of this one class and the app never notices (a future sync to a remote would
+go here too; nothing of it exists yet).
 
-- `loginWithGitHub()` — OAuth device flow; token kept in memory only.
-- `syncRemote()` — save and load the same JSON blob to a GitHub gist or
-  repo file, merging by timestamp.
+## Restyling
 
-Swap the internals of this one class and the app never notices.
+The visual layer is neutral and overridable:
 
-## Restyling (Design-mode skin)
-
-The visual layer is deliberately neutral and fully overridable:
-
-- one `:root` block of custom props (`--bg`, `--fg`, `--accent`, `--gap`, …)
-  with a `prefers-color-scheme: dark` twin;
-- BEM-ish classes on everything (`.bar`, `.bar__slot`, `.forge__card`,
-  `.reservoir__group`, `.actions__item`, `.quicklaunch__item`, `.log__entry`, …);
-- state exposed as `data-*` attributes (`[data-active]`, `[data-selected]`,
-  `[data-tone]`, `[data-act]`) — never inline styles;
-- a marked `/* THEME SKIN SLOT */` section at the end of the stylesheet where
-  the skin gets pasted.
-
-## Next phase
-
-- Context-aware keybind hovers (keybind is stored/exported but ignored by the
-  statusline today).
-- GitHub login + remote state sync via the `StateStore` stubs.
-- Gauges that stay live on the staging area (needle re-selectable after
-  placement).
-- The Design-mode theme skin, pasted into the THEME SKIN SLOT.
-- An `add-widget` skill that adds a widget to any row (waits for the engine).
+- one `:root` block of custom props (`--bg`, `--fg`, `--accent`, `--gap`, ...),
+  with three palettes (`moodline`, `phosphor`, `mojibar`) switched by
+  `<html data-theme="">` from the header's skin menu;
+- BEM-ish classes on everything;
+- state exposed as `data-*` attributes, never inline styles;
+- a marked `THEME SKIN SLOT` section in the stylesheet where a new skin goes.

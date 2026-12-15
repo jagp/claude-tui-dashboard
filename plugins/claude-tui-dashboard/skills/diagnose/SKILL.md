@@ -22,11 +22,29 @@ the fix was wrong.
 
 | # | Gate | Probe | Fix |
 |---|------|-------|-----|
-| 1 | `statusline.js` emits OSC 8 | Pipe sample JSON through it; output must contain `]8;;` | Redeploy `statusline.js` and `statusline-contract.js` from `${CLAUDE_PLUGIN_ROOT}/statusline/` |
+| 1 | `statusline.js` emits OSC 8 | Pipe sample JSON through it; output must contain `]8;;` | Redeploy `statusline.js`, `statusline-contract.js` and `dashboard.default.json` from `${CLAUDE_PLUGIN_ROOT}/statusline/`. A one-line "statusline-contract.js missing" bar means the second file is absent; a bare `status` means the stdin was not JSON, or neither a valid `~/.claude/dashboard.json` nor the default manifest was found. A custom `~/.claude/dashboard.json` may have no links: then no `]8;;` is expected |
 | 2 | Claude Code passes it through | Raw-link probe works but statusline links don't | `FORCE_HYPERLINK=1` in the env of the `claude` process; Claude Code ≥ 2.1.217 (IDE terminals only — see Upstream) |
 | 3 | pty layer preserves sequences | No hover tooltip at all on link text | VS Code: `"terminal.integrated.windowsUseConptyDll": false` — the setting **defaults to true** (bundled conpty.dll, which strips OSC 8); OS ConPTY on Win11 24H2+ passes it |
 | 4 | Terminal activates the scheme | Tooltip says "Search workspace" instead of showing the URL | VS Code: add `"claudectl"` to `terminal.integrated.allowedLinkSchemes` (list REPLACES defaults — re-list `file,http,https,mailto,vscode,vscode-insiders`) |
 | 5 | OS routes `claudectl://` | `reg query HKCU\Software\Classes\claudectl //s`; dry-run below | Re-run `claudectl-register.ps1` |
+
+## "My own dashboard.json is being ignored"
+
+The statusline falls back to the shipped default **silently** when
+`~/.claude/dashboard.json` (or the file `$DASHBOARD_JSON` names) is not a valid
+`version: 2` manifest. Validate it with the engine's own check, the one the
+activate skill's config mode runs, and report the reason it prints:
+
+```bash
+node -e 'const f=process.argv[2];let r;try{r=require(process.argv[1]).validateManifest(JSON.parse(require("fs").readFileSync(f,"utf8")))}catch(e){r={ok:false,reason:e.code==="ENOENT"?"no such file: "+f:"not valid JSON"}}console.log(JSON.stringify(r))' "$HOME/.claude/statusline-contract.js" "${DASHBOARD_JSON:-$HOME/.claude/dashboard.json}"
+```
+
+`{"ok":true}` means the file is valid and is the bar in use (look at the other
+gates). `{"ok":false,"reason":"…"}` is why it is ignored (for example
+`version must be 2`, or `this manifest uses widgets[]; it predates atoms and
+must be rebuilt in the webapp`). Tell the user the reason; the fix is to
+rebuild the bar in the webapp or edit the file. The webapp's import shows the
+same reason.
 
 ## Triage order
 
@@ -86,7 +104,7 @@ Checked in the field once each; keep for stubborn cases:
 - `terminal.integrated.gpuAcceleration: "off"` forces the DOM renderer, which
   has had link-hover quirks — try `"auto"`.
 - Full VS Code restart (vs window reload) and "Developer: Restart Pty Host".
-- Stale deploy: diff `~/.claude/statusline.js` and `~/.claude/statusline-contract.js` against the plugin copies.
+- Stale deploy: diff `~/.claude/statusline.js`, `~/.claude/statusline-contract.js` and `~/.claude/dashboard.default.json` against the plugin copies.
 - `security.promptForLocalFileProtocolHandling` — a *later* gate than the
   scheme allowlist; independent of it.
 - First activation of a non-allowlisted scheme should show a VS Code prompt

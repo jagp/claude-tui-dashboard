@@ -13,10 +13,14 @@
 
    Spec: docs/superpowers/specs/2026-11-22-widget-engine-lean.md
      cellWidth / fitText ...... lean §5 and §5.1
-     layoutRow / rowWidth ..... lean §4
-     resolveWidget ............ lean §5 + August §5.3 templates
+     layoutBar / previewRows .. lean §4, D17, D20 (the one row walk)
+     resolveWidget / sensorsOf  lean §5, D4, D14 + August §5.3 templates
      validateManifest ......... manifest.vectors.json reasons
      toManifest / fromManifest  the editor's model <-> the file
+     CATALOG / readingOf / formatValue / suggestedWidth / glyphSetOf
+                               lean D14, D15, D18 (atoms)
+     insertWidget / removeItem / moveItem / newAtom
+                               lean D15, D17 (the webapp's editor operations)
 
    A classic script, not an ES module: module scripts refuse to
    load from file://, and the webapp can be opened from disk.
@@ -26,15 +30,160 @@
    The engine test asserts this copy equals the file. */
 const EAST_ASIAN_WIDE = [[4352,4447],[11904,12350],[12353,13311],[13312,19903],[19968,40959],[40960,42191],[44032,55203],[63744,64255],[65072,65103],[65280,65376],[65504,65510],[131072,196605],[196608,262141]];
 
-const DEFAULT_SEPARATORS = { space: { text: " ", width: 1 }, pipe: { text: " │ ", width: 3 } };
+/* ---------- the catalog (lean D14, D15, D18) ----------
+   What the manifest's atoms may name, kept in this one file:
+     glyphSets   id -> { on: "<sensor>.<reading>", stops: [...] }; the old
+                 ramps (August §5.4 matchers), now shared and read by full name.
+                 `heat` and `on` and `open` meant different sets in different
+                 widgets, so they are split: context-heat / burn-heat,
+                 thinking-on / fast-on, transcript-open / workspace-open.
+     ornaments   "<sensor>.<reading>" -> { before?, after? }: the mark a value
+                 atom prints around its reading (never on text that has it).
+     widths      "<sensor>.<reading>" -> suggested cells, ornament included,
+                 where the sample's own width would be too narrow for a live
+                 value (a reading that is null in the sample too).
+     actions     the click templates, named for the webapp's button.
+     separators  the row separator types. */
+const CATALOG = {
+  glyphSets: {
+    medal: { on: "identity.model.tier", stops: [
+      { is: "haiku", glyph: "🥉" }, { is: "sonnet", glyph: "🥈" }, { is: "opus", glyph: "🥇" },
+      { is: "fable", glyph: "🏆" }, { glyph: "🎖️" } ] },
+    effort: { on: "identity.effort.level", stops: [
+      { is: "low", glyph: "○" }, { is: "medium", glyph: "◐" }, { is: "high", glyph: "●" },
+      { is: "xhigh", glyph: "◉" }, { is: "max", glyph: "★", color: "yellow" }, { glyph: "·" } ] },
+    gauge: { on: "context.used", stops: [
+      { atLeast: 80, glyph: "█" }, { atLeast: 60, glyph: "▇" }, { atLeast: 40, glyph: "▅" },
+      { atLeast: 20, glyph: "▃" }, { glyph: "▁" } ] },
+    "context-heat": { on: "context.usable", stops: [
+      { atLeast: 90, color: "red" }, { atLeast: 70, color: "yellow" }, { color: "green" } ] },
+    "burn-heat": { on: "burn.rate", stops: [
+      { on: "burn.dryBeforeReset", is: true, color: "red" }, { atLeast: 15, color: "yellow" }, { color: "green" } ] },
+    warn: { on: "context.trap", stops: [ { is: true, glyph: "⚠", color: "yellow" } ] },
+    fuel: { on: "windows.remaining", stops: [
+      { atMost: 20, color: "red" }, { atMost: 45, color: "yellow" }, { color: "green" } ] },
+    tank: { on: "burn.dryBeforeReset", stops: [
+      { is: true, glyph: "🪫", say: ["RUNS-DRY-BEFORE-RESET", "{burn.resetAt}"] }, { glyph: "🔋" } ] },
+    spend: { on: "cost.rate", stops: [
+      { atLeast: 6, color: "red" }, { atLeast: 2.5, color: "yellow" }, { color: "green" } ] },
+    icon: { on: "cache.state", stops: [ { is: "warm", glyph: "🔥" }, { glyph: "🧊", color: "dim" } ] },
+    hurry: { on: "cache.leftMs", stops: [ { below: 60000, color: "yellow" }, { color: "green" } ] },
+    vimc: { on: "modes.vim", stops: [
+      { is: "INSERT", color: "green" }, { is: "VISUAL", color: "magenta" }, { color: "dim" } ] },
+    "thinking-on": { on: "modes.thinking", stops: [ { is: true, glyph: "💭" } ] },
+    "fast-on": { on: "modes.fast", stops: [ { is: true, glyph: "⚡" } ] },
+    stage: { on: "pet.level", stops: [
+      { is: 1, glyph: "🥚" }, { is: 2, glyph: "🐣" }, { is: 3, glyph: "🐥" }, { is: 4, glyph: "🦕" }, { glyph: "🐉" } ] },
+    face: { on: "pet.mood", stops: [
+      { is: "frazzled", label: "(x_x)" }, { is: "worried", label: "(o_o;)" }, { is: "busy", label: "(>w<)" }, { label: "(^-^)" } ] },
+    mark: { on: "stale.frozen", stops: [ { is: true, color: "yellow" }, { color: "dim" } ] },
+    state: { on: "git.clean", stops: [ { is: true, glyph: "✔", color: "green", label: "clean" } ] },
+    review: { on: "pr.reviewState", stops: [
+      { is: "approved", color: "green" }, { is: "changes_requested", color: "red" },
+      { is: "draft", color: "dim" }, { is: "pending", color: "yellow" } ] },
+    ci: { on: "ci.fail", stops: [
+      { above: 0, color: "red" }, { on: "ci.pending", above: 0, color: "yellow" }, { color: "green" } ] },
+    "transcript-open": { on: "transcript.logsUrl", stops: [ { present: true, glyph: "📒" } ] },
+    "workspace-open": { on: "workspace.baseTarget", stops: [ { present: true, glyph: "🌳" } ] }
+  },
+  ornaments: {
+    "context.percent": { after: "%" },
+    "context.used": { after: "%" },
+    "context.remaining": { after: "%" },
+    "windows.remaining": { after: "%" },
+    "windows.used": { after: "%" },
+    "burn.rateText": { after: "%/h" },
+    "burn.sevenDayUsed": { after: "%" },
+    "cost.apiShare": { after: "%" }
+  },
+  widths: {
+    /* percent readings: the sensor passes the payload's own figure through, so one decimal and 100 ("100.0%") */
+    "context.percent": 4,        /* rounded: 100% */
+    "context.used": 6,
+    "context.remaining": 6,
+    "context.usablePct": 6,      /* toFixed(1) text: 100.0% */
+    "windows.used": 6,
+    "windows.remaining": 4,      /* whole percent: 100% */
+    "burn.sevenDayUsed": 6,
+    "cost.apiShare": 4,          /* rounded api/wall: 100% */
+    "tokens.cacheHit": 6,        /* 95.6% or 100.0% */
+    /* the windows' reset stamp is H:MM for the 5h window and M/D H:MM for any other (the 7-day one: 12/31 23:59);
+       one reading, so the wider; a widget bound to the 5h window alone may take 5 (the shipped default does) */
+    "windows.resetStamp": 11,
+    "burn.rateText": 7,          /* 10.0%/h or 9999%/h */
+    /* money, time, counts */
+    "cost.usd": 8,               /* $9999.99 */
+    "cost.rateText": 9,          /* $9.99/h, $1234/h */
+    "cost.wall": 7,              /* 100h59m */
+    "cost.api": 7,
+    "tokens.total": 9,           /* under a billion */
+    "tokens.in": 9,
+    "tokens.out": 9,
+    "tokens.cacheRead": 9,
+    "tokens.cacheWrite": 9,
+    "context.size": 7,
+    "context.usedTok": 7,
+    "context.usableSize": 7,
+    "churn.added": 5,
+    "churn.removed": 6,
+    "churn.net": 7,              /* -123456 */
+    "cache.left": 5,             /* 59:59, 1h tier too */
+    "cache.expiredAt": 5,        /* 15:20: null while warm, so the sample can not size it */
+    "pet.score": 7,
+    "pet.alive": 7,
+    "pet.lines": 6,
+    "pet.fedK": 5,
+    "stale.frozenFor": 7,        /* null unless frozen */
+    /* git: counts null at zero, so the sample can not size them */
+    "git.ahead": 3,
+    "git.behind": 3,
+    "git.staged": 3,
+    "git.modified": 5,
+    "git.untracked": 5,
+    "git.conflicts": 3,
+    "git.stash": 3,
+    "git.op": 11,                /* CHERRY-PICK */
+    "pr.number": 6,
+    "ci.tally": 6,               /* 99/100 */
+    "ci.pass": 3,
+    "ci.fail": 3,                /* null at zero, so the sample can not size it */
+    "ci.pending": 3,
+    "ci.total": 3,
+    /* names: sized for a usual one, not a limit (a longer one is cut with an ellipsis, D7) */
+    "session.name": 22,
+    "modes.agentShort": 12,      /* the sensor's own cut */
+    "modes.style": 11,
+    "modes.addedCount": 3,
+    "modes.addedList": 20,
+    "modes.addedDirs": 20,
+    "workspace.basename": 20,
+    "workspace.folder": 20,
+    "workspace.repoOwner": 16,
+    "workspace.repoName": 20,
+    "workspace.baseBranch": 20
+  },
+  actions: [
+    { id: "copy-session-id", name: "Copy session id", template: "claudectl://copy/{session.id}" },
+    { id: "open-path", name: "Open folder", template: "{workspace.pathUrl}" },
+    { id: "open-pr", name: "Open pull request", template: "{pr.url}" },
+    { id: "open-checks", name: "Open CI checks", template: "{ci.checksUrl}" },
+    { id: "open-repo", name: "Open repository", template: "{workspace.repoUrl}" },
+    { id: "open-issues", name: "Open issues", template: "{workspace.repoUrl}/issues" },
+    { id: "open-logs", name: "Open logs folder", template: "{transcript.logsUrl}" },
+    { id: "open-base", name: "Open base branch", template: "{workspace.baseTarget}" }
+  ],
+  separators: { space: { text: " ", width: 1 }, pipe: { text: " │ ", width: 3 } }
+};
 const DEFAULT_PLACEHOLDER = { frames: ["◐", "◓", "◑", "◒"], color: "dim" };
-const DEFAULT_BUDGET = 78;
+const DEFAULT_ROW_BUDGET = 150;                  /* a row the editor adds or repairs (lean §3.1) */
 const FALLBACK_SEPARATOR = { text: " ", width: 1 }; /* row names a type that doesn't exist */
 const TOOLTIP_MAX = 1000;
 const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const deepCopy = value => JSON.parse(JSON.stringify(value));
 const isPositiveInteger = value => Number.isInteger(value) && value > 0;
+/* own key only: a manifest name like "constructor" must not find Object.prototype */
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 /* ---------- cell width (lean §5.1) ----------
    1. strip escape sequences: OSC (ends in BEL or ESC \), then CSI
@@ -76,9 +225,19 @@ function cellWidth(text) {
              add "…", then pad (a space fills the gap left by a cut
              through a 2-cell grapheme) */
 function fitText(text, width) {
+  const fitted = fitParts(text, width);
+  return fitted.content + " ".repeat(fitted.padding);
+}
+
+/* The same fit, with the content and the padding kept apart: the engine
+   colors and links the content only, then appends the padding bare. (The
+   padding can't be found by trimming: a label may end in a real space.)
+   Returns { content, padding, cut }: cut = the text was too wide, and
+   content is then `kept` (a prefix of text) + "…". */
+function fitParts(text, width) {
   const plain = String(text);
   const total = cellWidth(plain);
-  if (total <= width) return plain + " ".repeat(width - total);
+  if (total <= width) return { content: plain, padding: width - total, cut: false };
   let kept = "", used = 0;
   for (const grapheme of graphemes(plain)) {
     const cells = graphemeWidth(grapheme);
@@ -86,110 +245,194 @@ function fitText(text, width) {
     kept += grapheme;
     used += cells;
   }
-  return kept + "…" + " ".repeat(width - used - 1);
+  return { content: kept + "…", padding: width - used - 1, cut: true };
 }
 
-/* ---------- layout (lean §4) ----------
-   Widgets on a row go in slot order; ties keep file order.
-   Between neighbours print the right-hand widget's `sep` if that type
-   exists, else the row's `separator`. Nothing before the first widget
-   or after the last. */
-function sortRowWidgets(defs) {
-  return defs
-    .map((def, index) => ({ def, index }))
-    .sort((left, right) => left.def.slot - right.def.slot || left.index - right.index)
-    .map(entry => entry.def);
-}
-
-function separatorBefore(def, rowDef, separators) {
-  const types = separators || DEFAULT_SEPARATORS;
-  if (def.sep && types[def.sep]) return types[def.sep];
-  return types[rowDef.separator] || FALLBACK_SEPARATOR;
-}
-
-/* items: [{ def, text }] already sorted, text already exactly def.width cells */
-function layoutRow(rowDef, items, separators) {
-  return items
-    .map((item, index) => (index === 0 ? "" : separatorBefore(item.def, rowDef, separators).text) + item.text)
-    .join("");
-}
-
-/* Row width from declared widths alone (layout never depends on content):
-   Σ widget widths + Σ widths of the separators actually printed. */
-function rowWidth(rowDef, defs, separators) {
-  return sortRowWidgets(defs).reduce((total, def, index) =>
-    total + def.width + (index === 0 ? 0 : separatorBefore(def, rowDef, separators).width), 0);
-}
-
-/* ---------- templates (August §5.3) ----------
-   A template is a string with {placeholders}:
-     {glyph}            the widget's resolved glyph
-     {@ramp} {@ramp.x}  a ramp's needle; the preview uses the FIRST stop
-                        (the webapp is not a second engine)
-     {alias.reading}    a reading of a bound sensor (lean §3)
-     {reading}          with exactly one bound sensor, reads that sensor
-                        (the shorthand the August §9 examples use)
+/* ---------- templates (August §5.3, names now full: lean D14, D18) ----------
+   A template is a string with {placeholders}. It is used by tooltips,
+   actions and color strings, never by labels (a label is typed text).
+     {sensor.reading}    a reading by its full name: {cost.usd}
+     {@set} {@set.field} a field of a catalog glyph set's needle: the first
+                         stop whose matcher holds (August §5.4; `glyph` is
+                         the default field)
    If any placeholder in a unit resolves to null/undefined/"", the whole
-   unit is dropped; fillTemplate signals that by returning null. */
-function boundSensors(def) {
-  if (def.sensors && typeof def.sensors === "object") return def.sensors;  /* alias -> sensor id */
-  if (typeof def.sensor === "string") return { [def.sensor]: def.sensor };  /* shorthand */
-  return {};
-}
-
+   unit is dropped; fillTemplate signals that by returning null.
+   scope = { data: readings (sensor id -> readings), nested: true inside a
+   stop's own fields, where {@set} is not allowed so references can't loop } */
 function readPath(root, path) {
-  return path.reduce((node, key) => (node === null || node === undefined ? undefined : node[key]), root);
+  /* own keys only: a hand-edited name like "toString.name" must read nothing */
+  return path.reduce((node, key) =>
+    (node !== null && typeof node === "object" && hasOwn(node, key) ? node[key] : undefined), root);
 }
 
 function lookup(name, scope) {
-  if (name === "glyph") return scope.glyph;
-  if (name.charAt(0) === "@") {
-    const [rampId, field] = name.slice(1).split(".");
-    const ramp = scope.ramps[rampId];
-    const stop = ramp && Array.isArray(ramp.stops) ? ramp.stops[0] : undefined;
-    return stop ? stop[field || "glyph"] : undefined;
-  }
-  const path = name.split(".");
-  if (Object.prototype.hasOwnProperty.call(scope.data, path[0])) return readPath(scope.data[path[0]], path.slice(1));
-  if (scope.single !== undefined) return readPath(scope.single, path);
-  return undefined;
+  if (name.charAt(0) !== "@") return readingOf(name, scope.data);
+  if (scope.nested) return undefined;
+  const [setId, field] = name.slice(1).split(".");
+  const set = hasOwn(CATALOG.glyphSets, setId) ? CATALOG.glyphSets[setId] : null;
+  return set ? stopField(matchStop(set, scope.data), field || "glyph", scope.data) : undefined;
+}
+
+/* Readings are plain text. A name taken from a repo or a session can carry
+   escape sequences or newlines, which would reach the terminal and break
+   exact width, so they are removed here, before anything measures them. */
+function plainReading(value) {
+  return stripAnsi(String(value)).replace(/[\x00-\x1f\x7f-\x9f]/g, "");
 }
 
 function fillTemplate(template, scope) {
   let dropped = false;
   const out = String(template).replace(/\{([^{}]+)\}/g, (whole, name) => {
     const value = lookup(name.trim(), scope);
-    if (value === undefined || value === null || value === "") { dropped = true; return ""; }
-    return String(value);
+    const text = value === undefined || value === null ? "" : plainReading(value);
+    if (text === "") { dropped = true; return ""; }
+    return text;
   });
   return dropped ? null : out;
 }
 
-/* scope = everything a template can see for one widget */
-function makeScope(def, data, aliases) {
-  const scope = {
-    glyph: "",
-    ramps: (def && def.ramps) || {},
-    data,
-    single: aliases.length === 1 ? data[aliases[0]] : undefined
-  };
-  if (def && typeof def.glyph === "string") {
-    const glyph = /^@[\w-]+$/.test(def.glyph) ? fillTemplate("{" + def.glyph + "}", scope) : fillTemplate(def.glyph, scope);
-    scope.glyph = glyph === null ? "" : glyph;
-  }
-  return scope;
+/* ---------- glyph sets (August §5.4, lean D14) ----------
+   A glyph set reads one reading (`on`) and walks its stops in order; the
+   first stop whose matcher holds is the needle. A stop may name its own `on`
+   (burn-heat reads two readings). A stop with no matcher is the catch-all.
+   No match -> no needle: a glyph prints blank, a color is none. */
+const MATCHERS = {
+  is:      (value, want) => value === want,
+  isNot:   (value, want) => value !== want,
+  present: (value, want) => (value !== undefined && value !== null && value !== "") === want,
+  below:   (value, want) => typeof value === "number" && value < want,
+  atMost:  (value, want) => typeof value === "number" && value <= want,
+  atLeast: (value, want) => typeof value === "number" && value >= want,
+  above:   (value, want) => typeof value === "number" && value > want
+};
+
+function stopMatches(stop, set, readings) {
+  const matcher = Object.keys(MATCHERS).find(name => hasOwn(stop, name));
+  if (!matcher) return true;                                      /* catch-all */
+  return MATCHERS[matcher](readingOf(stop.on || set.on, readings), stop[matcher]);
 }
 
-/* label: a template, a part[] array, or { parts, join }.
-   Each part is one unit: dropped parts vanish, survivors are joined. */
-function resolveLabel(label, scope) {
-  if (typeof label === "string") return fillTemplate(label, scope) || "";
-  const parts = Array.isArray(label) ? label : (label && Array.isArray(label.parts) ? label.parts : []);
-  const join = label && !Array.isArray(label) && typeof label.join === "string" ? label.join : "";
-  return parts
-    .map(part => fillTemplate(typeof part === "string" ? part : (part && part.text) || "", scope))
-    .filter(text => text !== null)
-    .join(join);
+/* matchStop(set, readings) -> the needle stop, or null */
+function matchStop(set, readings) {
+  const stops = set && Array.isArray(set.stops) ? set.stops : [];
+  return stops.find(stop => stop && typeof stop === "object" && stopMatches(stop, set, readings)) || null;
+}
+
+/* A stop's field is itself a template over the readings (nested: it may not
+   point at another set). `say` is a word list, not a string: tooltipWords
+   expands "{@id.say}"; anywhere else it drops. */
+function stopField(stop, field, readings) {
+  if (!stop || typeof stop[field] !== "string") return undefined;
+  const filled = fillTemplate(stop[field], { data: readings, nested: true });
+  return filled === null ? undefined : filled;
+}
+
+/* ---------- catalog readers (lean D14, D15, D18) ---------- */
+
+/* readingOf("cost.usd", readings) -> readings.cost.usd
+   walk the dotted name one step at a time; any missing step -> undefined */
+function readingOf(ref, readings) {
+  return readPath(readings, String(ref).split("."));
+}
+
+/* formatValue("context.percent", readings) -> "42%"
+   1. read the reading; null, undefined or "" -> "" (ornament dropped too)
+   2. clean it (plainReading), then wrap it in its catalog ornament */
+function formatValue(ref, readings) {
+  const reading = readingOf(ref, readings);
+  if (reading === undefined || reading === null || reading === "") return "";
+  const ornament = hasOwn(CATALOG.ornaments, ref) ? CATALOG.ornaments[ref] : {};
+  return (ornament.before || "") + plainReading(reading) + (ornament.after || "");
+}
+
+/* glyphSetOf(spec) -> a glyph set or null
+   a string names a catalog set; an object with stops is an inline set */
+function glyphSetOf(spec) {
+  if (typeof spec === "string") return hasOwn(CATALOG.glyphSets, spec) ? CATALOG.glyphSets[spec] : null;
+  if (spec && typeof spec === "object" && Array.isArray(spec.stops)) return spec;
+  return null;
+}
+
+/* suggestedWidth(atom, sample) -> cells, never below 1
+   label -> its own width
+   glyph -> the widest glyph any stop of its set can show
+   value -> the catalog's listed width, else the sample's formatted width */
+function suggestedWidth(atom, sample) {
+  let cells = 0;
+  atom = atom && typeof atom === "object" ? atom : {};
+  if (typeof atom.label === "string") {
+    cells = cellWidth(atom.label);
+  } else if (atom.glyph !== undefined) {
+    const set = glyphSetOf(atom.glyph);
+    cells = set
+      ? Math.max(0, ...set.stops.map(stop => (stop && typeof stop.glyph === "string" ? cellWidth(stop.glyph) : 0)))
+      : 0;                                       /* an unknown set prints blank (lean §5): 1 cell, below */
+  } else if (typeof atom.value === "string") {
+    cells = hasOwn(CATALOG.widths, atom.value) ? CATALOG.widths[atom.value] : cellWidth(formatValue(atom.value, sample));
+  }
+  return Math.max(1, cells);
+}
+
+/* ---------- which sensors a widget needs (lean §5, D4) ---------- */
+
+/* the sensor ids named by {placeholders} anywhere in `text` (a template, or
+   JSON text holding templates); "{@set...}" names that catalog set's sensors */
+function templateSensors(text) {
+  const found = [];
+  for (const match of String(text).matchAll(/\{([^{}]+)\}/g)) {
+    const name = match[1].trim();
+    if (!/^[\w@][\w.@-]*$/.test(name)) continue;                    /* JSON braces, not a placeholder */
+    if (name.charAt(0) === "@") found.push(...setSensors(glyphSetOf(name.slice(1).split(".")[0])));
+    else found.push(name.split(".")[0]);
+  }
+  return found;
+}
+
+/* a glyph set reads `on`, each stop's own `on`, and what its fields template */
+function setSensors(set) {
+  if (!set) return [];
+  const refs = [set.on, ...set.stops.map(stop => stop && stop.on)].filter(ref => typeof ref === "string" && ref);
+  return refs.map(ref => ref.split(".")[0]).concat(templateSensors(JSON.stringify(set.stops)));
+}
+
+/* A color string is a catalog set id ("fuel"), else a color name or template. */
+function colorSetOf(color) {
+  return typeof color === "object" || (typeof color === "string" && hasOwn(CATALOG.glyphSets, color)) ? glyphSetOf(color) : null;
+}
+
+/* sensors the atoms read: value atoms, glyph sets, color sets, color templates */
+function atomSensors(def) {
+  const found = [];
+  def = def && typeof def === "object" ? def : {};
+  (Array.isArray(def.atoms) ? def.atoms : []).forEach(atom => {
+    if (!atom || typeof atom !== "object") return;
+    if (typeof atom.value === "string") found.push(atom.value.split(".")[0]);
+    if (atom.glyph !== undefined) found.push(...setSensors(glyphSetOf(atom.glyph)));
+    const colorSet = colorSetOf(atom.color);
+    if (colorSet) found.push(...setSensors(colorSet));
+    else if (typeof atom.color === "string") found.push(...templateSensors(atom.color));
+  });
+  return found.filter(Boolean);
+}
+
+/* sensorsOf(def) -> unique sensor ids, first-seen order
+   atoms first (what the cells show), then tooltip and action templates
+   (what the link says): the engine runs all of them */
+function sensorsOf(def) {
+  def = def && typeof def === "object" ? def : {};
+  const all = atomSensors(def).concat(
+    templateSensors(JSON.stringify(def.tooltip === undefined ? "" : def.tooltip)),
+    templateSensors(typeof def.action === "string" ? def.action : ""));
+  return all.filter((id, index) => id && all.indexOf(id) === index);
+}
+
+/* widgetWidth(def) = Σ atom widths (layout never depends on content) */
+function atomWidth(atom) {
+  return atom && isPositiveInteger(atom.width) ? atom.width : 0;      /* anything else prints zero cells */
+}
+
+function widgetWidth(def) {
+  return (def && Array.isArray(def.atoms) ? def.atoms : []).reduce((total, atom) => total + atomWidth(atom), 0);
 }
 
 /* ---------- tooltips (August §5.3) ----------
@@ -201,6 +444,18 @@ function tooltipWords(tooltip, scope) {
   const words = typeof tooltip === "string" ? tooltip.split("+").filter(Boolean) : (Array.isArray(tooltip) ? tooltip : []);
   const out = [];
   for (const word of words) {
+    /* "{@set.say}" as a whole word: the needle's own word list, expanded
+       like a nested group (all of it or none of it); its words see the
+       readings but no sets. No say -> nothing. */
+    const say = typeof word === "string" && /^\{@([\w-]+)\.say\}$/.exec(word);
+    if (say) {
+      const set = hasOwn(CATALOG.glyphSets, say[1]) ? CATALOG.glyphSets[say[1]] : null;
+      const stop = matchStop(set, scope.data);
+      if (!stop || !Array.isArray(stop.say)) continue;
+      const group = tooltipWords(stop.say, { data: scope.data, nested: true });
+      if (group.length === stop.say.length) out.push(...group);
+      continue;
+    }
     if (Array.isArray(word)) {
       const group = tooltipWords(word, scope);
       if (group.length === word.length) out.push(...group);   /* every word of the group survived */
@@ -212,18 +467,40 @@ function tooltipWords(tooltip, scope) {
   return out;
 }
 
-function sanitizeTooltip(text) {
+/* one word: % -> %25, whitespace -> +, anything outside ASCII 32-126 dropped */
+function sanitizeWord(text) {
   let out = "";
   for (const character of text.replace(/%/g, "%25").replace(/\s+/g, "+")) {
     const code = character.codePointAt(0);
     if (code >= 32 && code <= 126) out += character;
   }
-  return out.slice(0, TOOLTIP_MAX);
+  return out;
 }
 
-/* data: alias -> readings object; aliases: bound aliases; def optional (glyph, ramps) */
-function resolveTooltip(tooltip, data, aliases, def) {
-  return sanitizeTooltip(tooltipWords(tooltip, makeScope(def || {}, data || {}, aliases || [])).join("+"));
+/* readings: sensor id -> readings object. Sanitised word by word, so a word
+   made only of non-ASCII drops whole instead of leaving a stray "+"; then
+   joined and clipped to 1000. */
+function resolveTooltip(tooltip, readings) {
+  const joined = tooltipWords(tooltip, { data: readings || {} })
+    .map(sanitizeWord)
+    .filter(Boolean)
+    .join("+");
+  /* claudectl-handler.ps1 splits the tip part on its LAST "/do/" and runs what follows as an action, so no word,
+     literal or read, may leave that sequence in the tip: the "/" that begins "/do/" (or a closing "/do", which the
+     appended "/do/<action>" would extend) becomes its percent-encoding %2F, as "%" already is in a tip (%25). The
+     check runs on the joined text, so a sequence made across two words or at the join is caught too. */
+  return joined
+    .replace(/\/(?=do(?:\/|$))/gi, "%2F")
+    .slice(0, TOOLTIP_MAX)
+    .replace(/%[0-9A-Fa-f]?$/, "");          /* the clip cut an escape in half: drop the stub */
+}
+
+/* uri / action text with every C0 and C1 control character (ESC, BEL, CR, LF, tab, DEL, 0x80-0x9f) removed. A
+   literal action reaches the OSC 8 envelope unencoded (composeUri returns it as is when there is no tooltip), so
+   one control byte could end the envelope or the row; the tooltip is already ASCII 32-126 and a tooltip + action
+   pair is percent-encoded, but every path is cleaned here, once, where the URI is made. */
+function cleanUri(text) {
+  return String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 }
 
 /* URI composition rule (August §5.6): statusline and handler MUST agree. */
@@ -234,82 +511,176 @@ function composeUri(tooltip, action) {
   return "claudectl://tip/" + tip + "/do/" + encodeURIComponent(act);       /* both present  */
 }
 
+/* ---------- one atom (lean §3, §5; D14) ----------
+   face:  label -> its text | value -> formatValue | glyph -> the matched
+          stop's glyph (an unknown set or no match -> blank)
+   color: "" (none) | a color name | a template ("256:{session.hue}") |
+          a glyph set, catalog id or inline, whose matched stop's color wins */
+function atomFace(atom, readings) {
+  if (typeof atom.label === "string") return plainReading(atom.label);
+  if (typeof atom.value === "string") return formatValue(atom.value, readings);
+  if (atom.glyph !== undefined) {
+    const stop = matchStop(glyphSetOf(atom.glyph), readings);
+    return stop && typeof stop.glyph === "string" ? plainReading(stop.glyph) : "";
+  }
+  return "";
+}
+
+function atomColor(atom, readings) {
+  const color = atom.color;
+  if (!color) return "";
+  const set = colorSetOf(color);
+  if (set) return stopField(matchStop(set, readings), "color", readings) || "";
+  return typeof color === "string" ? (fillTemplate(color, { data: readings }) || "") : "";
+}
+
 /* ---------- one widget (lean §5) ----------
-   1. look up each bound sensor's readings
-   2. every bound sensor absent -> placeholder frame, or blank when hidden
-      (hidden = manifest hideAbsent OR widget hideAbsent; D5)
-   3. else fill the label; it may come out empty (all parts dropped),
-      which renders as blank cells, not the placeholder
-   4. fit to exactly `width` cells. A throw counts as absent. */
+   1. every sensor the atoms read has no readings -> placeholder frame across
+      the whole widget width, or blank when hidden (manifest OR widget
+      hideAbsent; D5). A widget that reads no sensor is never absent.
+   2. else each atom is fitted to its own width (fitParts) and colored; an
+      empty reading, an unknown set or reading, or no matching stop leaves
+      its atom blank, the rest print; labels always print
+   3. a throw counts as absent.
+   Every resolved widget carries both forms:
+     text      the plain visible text, exactly widgetWidth(def) cells (the preview)
+     segments  [{ text, color }] covering the text up to its last atom's
+               padding; padding between atoms is an uncolored segment
+     padding   the last atom's trailing spaces: the engine appends them bare,
+               outside the color and the link
+     dress     "plain" | "link": link only when there is a URI and the
+               widget asked for it ("button" is read as "link", D21)
+     uri       the link envelope's target, "" for none (August §5.6); never
+               on a widget with nothing visible
+     tooltip, action  the filled templates ("" for none) */
 function placeholderFrame(manifest, now) {
   const configured = manifest.placeholder && manifest.placeholder.frames;
   const frames = Array.isArray(configured) && configured.length ? configured : DEFAULT_PLACEHOLDER.frames;
-  return String(frames[Math.floor(now / 1000) % frames.length]);
+  const tick = Number.isFinite(now) && now >= 0 ? Math.floor(now / 1000) : 0;   /* a bad clock shows frame 0 */
+  const frame = frames[tick % frames.length];
+  return typeof frame === "string" ? plainReading(frame) : "";                /* cleaned like any reading */
+}
+
+function blankWidget(state, width) {
+  return { state, text: " ".repeat(width), segments: [], padding: width, dress: "plain", uri: "", tooltip: "", action: "" };
+}
+
+/* the last resort when even the blank fallback can't be built (a width too
+   big to print): nothing at all, hidden */
+function nothingWidget() {
+  return { state: "hidden", text: "", segments: [], padding: 0, dress: "plain", uri: "", tooltip: "", action: "" };
 }
 
 function absentWidget(def, manifest, now) {
-  if (manifest.hideAbsent === true || def.hideAbsent === true) return { state: "hidden", text: " ".repeat(def.width) };
-  return { state: "placeholder", text: fitText(placeholderFrame(manifest, now), def.width) };
-}
-
-function widgetData(def, readings) {
-  const sensors = boundSensors(def);
-  const aliases = Object.keys(sensors);
-  const data = {};
-  aliases.forEach(alias => {
-    const found = readings ? readings[sensors[alias]] : undefined;
-    if (found !== undefined && found !== null) data[alias] = found;
+  def = def && typeof def === "object" ? def : {};
+  manifest = manifest && typeof manifest === "object" ? manifest : {};
+  const width = widgetWidth(def);
+  if (manifest.hideAbsent === true || def.hideAbsent === true) return blankWidget("hidden", width);
+  const color = (manifest.placeholder && typeof manifest.placeholder.color === "string") ? manifest.placeholder.color : DEFAULT_PLACEHOLDER.color;
+  const fitted = fitParts(placeholderFrame(manifest, now), width);
+  return Object.assign(blankWidget("placeholder", width), {
+    text: fitted.content + " ".repeat(fitted.padding),
+    segments: fitted.content ? [{ text: fitted.content, color }] : [],
+    padding: fitted.padding
   });
-  return { aliases, data };
 }
 
 function resolveWidget(def, manifest, readings, now) {
+  def = def && typeof def === "object" ? def : {};
+  manifest = manifest && typeof manifest === "object" ? manifest : {};
   try {
-    const { aliases, data } = widgetData(def, readings);
-    if (aliases.length > 0 && Object.keys(data).length === 0) return absentWidget(def, manifest, now);
-    const scope = makeScope(def, data, aliases);
-    const text = resolveLabel(def.label === undefined ? "{glyph}" : def.label, scope);
-    return {
-      state: text ? "ok" : "empty",
-      text: fitText(text, def.width),
-      measured: cellWidth(text),                                            /* for the editor's "fit" hint */
-      tooltip: resolveTooltip(def.tooltip, data, aliases, def),
-      action: typeof def.action === "string" ? (fillTemplate(def.action, scope) || "") : ""
+    const known = readings && typeof readings === "object" ? readings : {};
+    const sensors = atomSensors(def).filter((id, index, all) => all.indexOf(id) === index);
+    if (sensors.length > 0 && sensors.every(id => !hasOwn(known, id) || known[id] === undefined || known[id] === null)) return absentWidget(def, manifest, now);
+    /* 2. fit each atom, then string them: content colored, padding bare */
+    const pieces = (Array.isArray(def.atoms) ? def.atoms : []).map(atom => {
+      const width = atomWidth(atom);
+      const fitted = width > 0 ? fitParts(atomFace(atom, known), width) : { content: "", padding: 0 };
+      return { content: fitted.content, padding: fitted.padding, color: atomColor(atom, known) };
+    });
+    const segments = [];
+    const add = (text, color) => {
+      if (!text) return;
+      const last = segments[segments.length - 1];
+      if (last && last.color === color) last.text += text;           /* one color is wrapped once */
+      else segments.push({ text, color });
     };
+    pieces.forEach((piece, index) => {
+      add(piece.content, piece.color);
+      if (index < pieces.length - 1) add(" ".repeat(piece.padding), "");
+    });
+    const padding = pieces.length ? pieces[pieces.length - 1].padding : 0;
+    const tooltip = resolveTooltip(def.tooltip, known);
+    const action = typeof def.action === "string" ? cleanUri(fillTemplate(def.action, { data: known }) || "") : "";
+    const visible = pieces.some(piece => piece.content.trim() !== "");      /* a blank atom is not something to click */
+    const uri = visible && (tooltip || action) ? cleanUri(composeUri(tooltip, action)) : "";
+    const dress = uri && (def.dress === "link" || def.dress === "button") ? "link" : "plain";
+    return { state: "ok", text: segments.map(segment => segment.text).join("") + " ".repeat(padding), segments, padding, dress, uri, tooltip, action };
   } catch (error) {
-    return absentWidget(def, manifest, now);
+    try { return absentWidget(def, manifest, now); } catch (again) { return nothingWidget(); }
   }
 }
 
-/* ---------- the whole bar ----------
-   previewLayout: per declared row (in `rows` order), the sorted widgets,
-   each resolved, with the separator printed before it and the row's
-   used/budget figures. previewRows flattens that to plain text. */
-function previewLayout(manifest, readings, now) {
-  const separators = manifest.separators || DEFAULT_SEPARATORS;
+/* ---------- the whole bar (lean §4, D17, D20) ----------
+   layoutBar(manifest, readingsFor, now): the one row walk. For each row, in
+   array order, each item in order:
+     widget    resolved at its declared width (readingsFor(def) gives the
+               readings it needs; a throw there leaves the widget absent)
+     separator the type's text: manifest.separators, else the catalog's,
+               else one space
+   used = Σ widget widths + Σ separator widths, from declarations alone.
+   The engine adds colors and links to this result; the webapp prints it as
+   plain text (previewRows). Nothing is inserted, inferred or reflowed. */
+function separatorOf(type, manifest) {
+  const usable = entry => entry && typeof entry === "object" && typeof entry.text === "string";
+  const own = manifest.separators && typeof manifest.separators === "object" && hasOwn(manifest.separators, type) ? manifest.separators[type] : null;
+  if (usable(own)) return own;                                         /* null or not an object: fall through */
+  return hasOwn(CATALOG.separators, type) && usable(CATALOG.separators[type]) ? CATALOG.separators[type] : FALLBACK_SEPARATOR;
+}
+
+function layoutBar(manifest, readingsFor, now) {
+  if (!manifest || typeof manifest !== "object" || !Array.isArray(manifest.rows)) return [];
   return manifest.rows.map(rowDef => {
-    const defs = sortRowWidgets(manifest.widgets.filter(def => def.row === rowDef.row));
-    const items = defs.map((def, index) => Object.assign(
-      { def, separator: index === 0 ? null : separatorBefore(def, rowDef, separators) },
-      resolveWidget(def, manifest, readings, now)));
-    return { rowDef, items, used: rowWidth(rowDef, defs, separators), budget: rowDef.budget };
+    const items = [];
+    let used = 0;
+    (rowDef && Array.isArray(rowDef.items) ? rowDef.items : []).forEach(item => {
+      if (item && typeof item.sep === "string") {
+        const text = plainReading(separatorOf(item.sep, manifest).text);   /* cleaned like any text */
+        items.push({ kind: "sep", type: item.sep, text });
+        used += cellWidth(text);
+      } else if (item && typeof item === "object") {
+        let readings = {};
+        try { readings = readingsFor(item) || {}; } catch (error) { /* absent below */ }
+        items.push({ kind: "widget", def: item, widget: resolveWidget(item, manifest, readings, now) });
+        used += widgetWidth(item);
+      }
+    });
+    return { budget: rowDef && typeof rowDef === "object" ? rowDef.budget : undefined, used, items };
   });
 }
 
+/* previewRows: the rows that have items, each joined as plain text */
 function previewRows(manifest, readings, now) {
-  return previewLayout(manifest, readings, now)
-    .map(row => layoutRow(row.rowDef, row.items, manifest.separators));
+  return layoutBar(manifest, () => readings, now)
+    .filter(row => row.items.length > 0)
+    .map(row => row.items.map(item => (item.kind === "widget" ? item.widget.text : item.text)).join(""));
 }
 
 /* ---------- validation ----------
    Order and wording are pinned by contract/manifest.vectors.json; the
-   engine reports the same reasons. First failure wins. */
+   engine reports the same reasons. First failure wins: the document, then
+   the separators, then every row's shape, then each item in order. */
 function validateManifest(doc) {
   const fail = reason => ({ ok: false, reason });
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return fail("manifest must be a JSON object");
   if (doc.version !== 2) return fail("version must be 2");
+  /* the pre-atom shape: widgets[] that has widgets in it, or rows of the old
+     kind (a `row` number, no items). An empty leftover widgets[] beside valid
+     rows is just an unknown field. */
+  const hasItems = Array.isArray(doc.rows) && doc.rows.some(rowDef => rowDef && Array.isArray(rowDef.items));
+  const oldRows = Array.isArray(doc.rows) && doc.rows.some(rowDef => rowDef && typeof rowDef === "object" && (hasOwn(rowDef, "row") || !Array.isArray(rowDef.items)));
+  if (Array.isArray(doc.widgets) && !hasItems && (doc.widgets.length > 0 || oldRows)) return fail("this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp");
   if (!Array.isArray(doc.rows)) return fail("rows must be an array");
-  if (!Array.isArray(doc.widgets)) return fail("widgets must be an array");
   if (doc.separators !== undefined) {
     if (!doc.separators || typeof doc.separators !== "object" || Array.isArray(doc.separators)) return fail("separators must be an object");
     for (const name of Object.keys(doc.separators)) {
@@ -321,45 +692,66 @@ function validateManifest(doc) {
   }
   for (let index = 0; index < doc.rows.length; index++) {
     const rowDef = doc.rows[index];
-    if (!rowDef || !isPositiveInteger(rowDef.row)) return fail("rows[" + index + "] needs a positive integer row");
+    if (!rowDef || !isPositiveInteger(rowDef.budget) || !Array.isArray(rowDef.items)) return fail("rows[" + index + "] needs a positive integer budget and an items array");
   }
   const seen = new Set();
-  for (let index = 0; index < doc.widgets.length; index++) {
-    const def = doc.widgets[index];
-    if (!def || typeof def.id !== "string" || !def.id) return fail("widgets[" + index + "] needs a non-empty string id");
-    for (const field of ["row", "slot", "width"]) {
-      if (!isPositiveInteger(def[field])) return fail("widget \"" + def.id + "\" needs a positive integer " + field);
+  for (let rowIndex = 0; rowIndex < doc.rows.length; rowIndex++) {
+    const items = doc.rows[rowIndex].items;
+    for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+      const item = items[itemIndex];
+      const isSeparator = item && typeof item.sep === "string";
+      const isWidget = item && typeof item === "object" && !Array.isArray(item) && (hasOwn(item, "id") || hasOwn(item, "atoms"));
+      if (!isSeparator && !isWidget) return fail("rows[" + rowIndex + "].items[" + itemIndex + "] must be a widget or a separator");
+      if (isSeparator) continue;
+      if (typeof item.id !== "string" || !item.id) return fail("widget at rows[" + rowIndex + "].items[" + itemIndex + "] needs a non-empty string id");
+      if (seen.has(item.id)) return fail("duplicate widget id \"" + item.id + "\"");
+      seen.add(item.id);
+      if (!Array.isArray(item.atoms) || item.atoms.length === 0) return fail("widget \"" + item.id + "\" needs a non-empty atoms array");
+      for (let atomIndex = 0; atomIndex < item.atoms.length; atomIndex++) {
+        const atom = item.atoms[atomIndex];
+        if (!isAtom(atom)) return fail("widget \"" + item.id + "\" atom " + atomIndex + " must be one label, value or glyph");
+        if (!isPositiveInteger(atom.width)) return fail("widget \"" + item.id + "\" atom " + atomIndex + " needs a positive integer width");
+      }
     }
-    if (seen.has(def.id)) return fail("duplicate widget id \"" + def.id + "\"");
-    seen.add(def.id);
   }
   return { ok: true };
+}
+
+/* an atom is exactly one of { label: text }, { value: "sensor.reading" },
+   { glyph: set id | inline set }. An unknown set id is allowed: it prints blank. */
+function isAtom(atom) {
+  if (!atom || typeof atom !== "object" || Array.isArray(atom)) return false;
+  const kinds = ["label", "value", "glyph"].filter(kind => hasOwn(atom, kind));
+  if (kinds.length !== 1) return false;
+  if (kinds[0] === "glyph") return typeof atom.glyph === "string" || glyphSetOf(atom.glyph) !== null;
+  return typeof atom[kinds[0]] === "string";
 }
 
 /* ---------- editor model <-> manifest ----------
    The editor keeps the manifest itself as its model (state.manifest), so
    unknown fields at every level survive untouched. fromManifest fills the
-   defaults a hand-written file may leave out; toManifest makes sure every
-   widget's row is declared, so nothing silently fails to print. */
+   defaults a hand-written file may leave out. */
 function defaultManifest() {
   return {
     version: 2,
     hideAbsent: false,
     placeholder: deepCopy(DEFAULT_PLACEHOLDER),
-    separators: deepCopy(DEFAULT_SEPARATORS),
+    separator: "space",
+    separators: deepCopy(CATALOG.separators),
     rows: [
-      { row: 1, separator: "space", budget: DEFAULT_BUDGET },
-      { row: 2, separator: "space", budget: DEFAULT_BUDGET }
-    ],
-    widgets: []
+      { budget: DEFAULT_ROW_BUDGET, items: [] },
+      { budget: DEFAULT_ROW_BUDGET, items: [] }
+    ]
   };
 }
 
 /* Also repairs fields validateManifest leaves to the editor, so a pasted
    file can never break the page: placeholder frames must be a non-empty
-   list of strings, every row needs a positive integer budget (a missing
-   one would switch budget enforcement off) and a separator name. */
+   list of strings, the default separator needs a name, every row needs a
+   positive integer budget (a missing one would switch budget enforcement
+   off) and an items array. */
 function fromManifest(doc) {
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return { manifest: defaultManifest() };
   const manifest = deepCopy(doc);
   const defaults = defaultManifest();
   if (typeof manifest.hideAbsent !== "boolean") manifest.hideAbsent = false;
@@ -367,27 +759,136 @@ function fromManifest(doc) {
   const frames = manifest.placeholder.frames;
   if (!Array.isArray(frames) || !frames.length || !frames.every(frame => typeof frame === "string" && frame)) manifest.placeholder.frames = defaults.placeholder.frames;
   if (typeof manifest.placeholder.color !== "string") manifest.placeholder.color = defaults.placeholder.color;
+  if (typeof manifest.separator !== "string") manifest.separator = defaults.separator;
   if (!manifest.separators) manifest.separators = defaults.separators;
   if (!Array.isArray(manifest.rows)) manifest.rows = [];
   manifest.rows.forEach(rowDef => {
-    if (!isPositiveInteger(rowDef.budget)) rowDef.budget = DEFAULT_BUDGET;
-    if (typeof rowDef.separator !== "string") rowDef.separator = "space";
+    if (!rowDef || typeof rowDef !== "object") return;
+    if (!isPositiveInteger(rowDef.budget)) rowDef.budget = DEFAULT_ROW_BUDGET;
+    if (!Array.isArray(rowDef.items)) rowDef.items = [];
   });
-  if (!Array.isArray(manifest.widgets)) manifest.widgets = [];
   return { manifest };
 }
 
 function toManifest(state) {
-  const manifest = deepCopy(state.manifest);
+  const held = state && state.manifest && typeof state.manifest === "object" ? state.manifest : defaultManifest();
+  const manifest = deepCopy(held);
   manifest.version = 2;
-  const declared = new Set(manifest.rows.map(rowDef => rowDef.row));
-  manifest.widgets.forEach(def => {
-    if (!declared.has(def.row)) {
-      manifest.rows.push({ row: def.row, separator: "space", budget: DEFAULT_BUDGET });
-      declared.add(def.row);
-    }
-  });
   return manifest;
+}
+
+/* ---------- editor operations (lean D15, D17) ----------
+   What the webapp does to a row's items. Only the webapp calls these; they
+   live here so they are pure and tested without a browser
+   (tests/webapp/contract.tests.js). Each one:
+     1. deep-copies the manifest (the caller's copy is never changed)
+     2. finds rows[rowIndex].items; a row that doesn't exist (rowIndex must
+        be an integer naming a row with an items list) returns the copy
+        unchanged
+     3. changes that one array and returns the copy
+   None of them throws, whatever it is given:
+     a manifest that is not a JSON object (undefined, a string, an array,
+     something JSON can't copy)    -> defaultManifest(), as fromManifest and
+                                      toManifest answer the same garbage
+     a widget that is not an object -> the copy unchanged (nothing inserted)
+   One rule for positions, used by all three:
+     where an item is TAKEN from (removeItem, moveItem's fromPos), the position
+       must be an integer inside the row; anything else (negative, past the
+       end, 1.5, NaN, a string) takes nothing: the copy comes back unchanged
+     where an item is PUT (insertWidget, moveItem's toPos), an integer is
+       clamped into the row (negative = the start, past the end = the end);
+       anything that is not an integer means the end */
+const isSeparatorItem = item => !!item && typeof item.sep === "string";   /* the same test layoutBar uses */
+const isWidgetItem = item => !!item && typeof item === "object" && !isSeparatorItem(item);
+const isPlainObject = value => !!value && typeof value === "object" && !Array.isArray(value);
+
+/* a deep copy of a plain object, or null when it is not one or can't be
+   copied (a cycle, a BigInt): the editor operations' "never throws" */
+function copyOrNull(value) {
+  if (!isPlainObject(value)) return null;
+  try { return deepCopy(value); } catch (error) { return null; }
+}
+
+/* the items array of one row of `manifest`, or null when there is no such row */
+function rowItems(manifest, rowIndex) {
+  const rowDef = manifest && Array.isArray(manifest.rows) && Number.isInteger(rowIndex) ? manifest.rows[rowIndex] : null;
+  return rowDef && Array.isArray(rowDef.items) ? rowDef.items : null;
+}
+
+/* where an item is put in `items` (the position rule above) */
+function putPosition(position, items) {
+  return Math.min(Math.max(0, Number.isInteger(position) ? position : items.length), items.length);
+}
+/* whether an item can be taken from `items` at `position` (the position rule above) */
+function canTake(position, items) {
+  return Number.isInteger(position) && position >= 0 && position < items.length;
+}
+
+/* insertWidget(manifest, rowIndex, position, widget) -> new manifest
+   1. put a copy of the widget at `position` (the position rule above)
+   2. D17: where the item now on its right is a widget, put the manifest's
+      default separator between them; then the same on its left. Right first,
+      so the widget's own index doesn't move under us.
+   Nothing is added at a row edge or beside an existing separator. This is
+   the only place a separator is ever added for the user. */
+function insertWidget(manifest, rowIndex, position, widget) {
+  const next = copyOrNull(manifest);
+  if (!next) return defaultManifest();
+  const items = rowItems(next, rowIndex), placed = copyOrNull(widget);
+  if (!items || !placed) return next;
+  const at = putPosition(position, items);
+  const separator = () => ({ sep: typeof next.separator === "string" && next.separator ? next.separator : "space" });
+  items.splice(at, 0, placed);
+  if (isWidgetItem(items[at + 1])) items.splice(at + 1, 0, separator());
+  if (isWidgetItem(items[at - 1])) items.splice(at, 0, separator());
+  return next;
+}
+
+/* removeItem(manifest, rowIndex, position) -> new manifest without that one
+   item. Separators beside a removed widget stay (D17: only the user removes
+   them); removing a separator lets its neighbours abut. */
+function removeItem(manifest, rowIndex, position) {
+  const next = copyOrNull(manifest);
+  if (!next) return defaultManifest();
+  const items = rowItems(next, rowIndex);
+  if (items && canTake(position, items)) items.splice(position, 1);
+  return next;
+}
+
+/* moveItem(manifest, fromRow, fromPos, toRow, toPos) -> new manifest
+   1. take the item out of its row
+   2. put it back at `toPos` of the target row: the index it has afterwards
+      (the position rule above)
+   Nothing else moves, appears or goes: no separator follows a widget. */
+function moveItem(manifest, fromRow, fromPos, toRow, toPos) {
+  const next = copyOrNull(manifest);
+  if (!next) return defaultManifest();
+  const source = rowItems(next, fromRow), target = rowItems(next, toRow);
+  if (!source || !target || !canTake(fromPos, source)) return next;
+  const [item] = source.splice(fromPos, 1);
+  target.splice(putPosition(toPos, target), 0, item);
+  return next;
+}
+
+/* newAtom(kind, ref, sample) -> an atom with the width the catalog suggests
+   (D15: a proposal; the user may type any other width into the manifest)
+     "label"  ref = the text            { label: ref, width }
+     "value"  ref = "<sensor>.<reading>" { value: ref, width }
+     "glyph"  ref = a catalog set id     { glyph: ref, width }; an id the
+                    catalog doesn't have prints blank, so it proposes 1 cell
+              ref = an inline set        { glyph: a copy of it, width }
+   Returns null, and never throws, for anything that would not be a valid
+   atom (isAtom): another kind, or a glyph ref that is an object but not a
+   usable inline set (no stops list). */
+function newAtom(kind, ref, sample) {
+  try {
+    if (kind !== "label" && kind !== "value" && kind !== "glyph") return null;
+    const inline = kind === "glyph" && ref !== null && typeof ref === "object";
+    if (inline && !glyphSetOf(ref)) return null;
+    const atom = { [kind]: inline ? deepCopy(ref) : String(ref) };
+    atom.width = kind === "glyph" && !glyphSetOf(atom.glyph) ? 1 : suggestedWidth(atom, sample);
+    return atom;
+  } catch (error) { return null; }
 }
 
 /* Node (the engine and its tests) gets the functions as a module; in the
@@ -395,9 +896,10 @@ function toManifest(state) {
    the webapp's own script uses directly. */
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
-    EAST_ASIAN_WIDE, DEFAULT_SEPARATORS, DEFAULT_PLACEHOLDER, DEFAULT_BUDGET,
-    stripAnsi, cellWidth, fitText, layoutRow, rowWidth, validateManifest,
-    resolveWidget, resolveTooltip, composeUri, previewLayout, previewRows,
-    defaultManifest, toManifest, fromManifest
+    EAST_ASIAN_WIDE, CATALOG, readingOf, formatValue, suggestedWidth, glyphSetOf,
+    stripAnsi, graphemes, cellWidth, fitText, validateManifest, sensorsOf, widgetWidth,
+    resolveWidget, resolveTooltip, composeUri, layoutBar, previewRows,
+    defaultManifest, toManifest, fromManifest,
+    insertWidget, removeItem, moveItem, newAtom
   };
 }

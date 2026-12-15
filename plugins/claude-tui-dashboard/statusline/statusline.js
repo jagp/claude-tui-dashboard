@@ -1,27 +1,34 @@
 #!/usr/bin/env node
-// Claude Code status line — reads live session JSON from stdin and prints two
-// rows (plus an optional third exported from the dashboard).
+// Claude Code status line — reads live session JSON from stdin and prints the
+// bar an atom manifest describes (widget engine v2: an engine plus sensors).
 // Docs: https://code.claude.com/docs/en/statusline
 // Plain CommonJS, no deps. Must always print (and never throw), or the bar hides.
 //
-// Layout (goal state — the full T0 "wire-up-now" shelf from the possibility-
-// space catalog, docs/superpowers/specs/2026-08-01-dashboard-possibility-space.md):
-//   line 1:  <model><effort> <ctx gauge> [⚠]   ⌛ <rem5h>% [<reset>] | 📅 <rem7d>% [<reset>] | 🔋 <burn> | Σ <tokens> | ~$<cost> | 💸 <$/h> | ⏱ <wall> | 🔥 <cache>   <session> <±churn> <chips> 👤 🐉 <clock>
-//   line 2:  ⑂ <short branch> <git intel>   🔗 PR #<n>   🚦 <ci>   [📒] [📜] [🌳]
-//   line 3:  only when ~/.claude/dashboard.json exists — the exported button row
+// How a tick works (spec: docs/superpowers/specs/2026-11-22-widget-engine-lean.md):
+//   1. load the manifest: ~/.claude/dashboard.json if it is a valid
+//      version-2 file, else dashboard.default.json beside this file
+//   2. run each sensor a widget needs (SENSORS: plain readings, no colors;
+//      sensorsOf(widget) names them)
+//   3. layoutBar (the contract's one row walk) resolves every row item at
+//      exactly its declared width; this file only paints its result with
+//      colors and links (D20: the engine makes no layout decisions, so what
+//      prints equals what the webapp previews, cell for cell)
+//   4. print the rows that have items, joined by newlines
+// The shipped default (dashboard.default.json) is a manifest like any other.
 //
-// Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆); the
-// ranking reads straight off the glyphs. Σ is the exact token count (raw
-// digits, no abbreviation). Branches show as f/first-three-words.
+// Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆) in the
+// catalog's "medal" glyph set. Σ is the exact token count (raw digits, no
+// abbreviation). Branches show as f/first-three-words.
 //
-// Tooltips: most line-1 segments are OSC 8 links whose URI is designed prose —
+// Tooltips: most widgets are OSC 8 links whose URI is designed prose —
 // claudectl://tip/<plus-separated-words>. Hovering a link shows the raw URI,
 // so the URI *is* the tooltip. Physics: VS Code collapses the hover to the
 // word "Link" if the URI carries ANY whitespace, Windows Terminal shows only
 // the first 1024 chars, and only bytes 32-126 survive — so tips join words
 // with + (never spaces) and '%' travels as %25. The handler treats "tip" as a
 // no-op; a "/do/<encoded action>" suffix (session chip → copy id) confirms
-// then dispatches through the normal allowlist.
+// then dispatches through the normal allowlist. A widget's tooltip and action
+// fields compose that URI (August spec §5.6).
 //
 // T0 boundary (sacred): everything here is payload fields plus cheap local
 // reads — state files under ~/.claude/dashboard-state/, the transcript tail,
@@ -30,10 +37,9 @@
 // Render cost stays well under CC's 300ms debounce; every sensor swallows
 // its own errors — telemetry must never cost the statusline.
 //
-// Line 2 always carries at least two links — when the session has no worktree
-// or PR it pads from repo → issues → cwd fallbacks — plus the emoji controls
-// (📒 logs folder · 📜 transcript · 🌳 base branch). Every link is an OSC 8
-// hyperlink (Ctrl/Alt+click).
+// Links: a widget with a tooltip or action is an OSC 8 hyperlink
+// (Ctrl/Alt+click); with dress "link" it also looks like one. A widget with
+// nothing to show stays blank at its width: nothing reflows.
 //
 // Local paths: on Windows they use the custom claudectl:// scheme. VS Code's
 // terminal hijacks file:// links into Quick Open, but it must hand an unknown
@@ -60,10 +66,12 @@ const RUN_AS_PROGRAM = require.main === module;
 // width fitting, row layout, templates, manifest validation) live in ONE file,
 // statusline-contract.js, beside this one. The webapp loads the same file, so
 // its preview cannot drift from what prints here. activate-dashboard deploys
-// both files to ~/.claude.
+// it to ~/.claude beside this file (and dashboard.default.json too).
 // Loaded defensively: if the file is missing, CONTRACT stays null and the
-// legacy bar still prints (the engine must never throw).
+// bar is one line naming the missing file and the fix (CONTRACT_MISSING;
+// the widgets can't render without it, and the engine must never throw).
 let CONTRACT = null;
+const CONTRACT_MISSING = "⚠ statusline-contract.js missing beside statusline.js: run /claude-tui-dashboard:activate-dashboard";
 try {
   CONTRACT = require(path.join(__dirname, "statusline-contract.js"));
 } catch {}
@@ -129,7 +137,7 @@ if (RUN_AS_PROGRAM) {
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => (raw += chunk));
   process.stdin.on("end", () => {
-    let line = "status";
+    let line = CONTRACT ? "status" : CONTRACT_MISSING;   // unparseable stdin still names a missing contract
     try {
       line = render(JSON.parse(raw), raw);
     } catch {
@@ -141,64 +149,47 @@ if (RUN_AS_PROGRAM) {
 
 // --- glyph scales (swap any of these in one place) --------------------------
 
-// Model tier, least → most capable. A podium/medal ladder: the emojis form a
-// self-ordering ranking (bronze → silver → gold → trophy), so the difference
-// between them *is* the relationship — no legend needed. Chosen to stay clear
-// of the circle ramp used for effort so the two badges never blur together.
-const MODEL_ICON = { haiku: "🥉", sonnet: "🥈", opus: "🥇", fable: "🏆" };
-// Unknown/future model: a generic medal — "a ranked model, tier unclassified".
-const MODEL_FALLBACK = "🎖️";
-
-// Reasoning effort, mirroring the model-picker UI: empty → half → full →
-// double → star.
-const EFFORT_ICON = {
-  low: "○",
-  medium: "◐",
-  high: "●",
-  xhigh: "◉", // ultracode reports as xhigh
-  max: "★",
-};
-const EFFORT_FALLBACK = "·";
-
-// Context fill, 0→100% in five steps. A rising bar reads as "filling up"
-// without a legend, and the block characters stay one cell wide everywhere.
-const GAUGE = ["▁", "▃", "▅", "▇", "█"];
+// The medal ladder (model tier), the effort circles and the context gauge
+// blocks live as glyph sets in the contract's CATALOG; the sensors below only
+// report the readings they key on.
 
 // Session buddy, a growth ladder over cumulative session activity (#45596
-// "Bring Back Buddy", the glyph state-machine version). Thresholds are score
-// ceilings over lines-touched + minutes-alive + ktokens-fed. The mood face
-// rides in the tooltip as ASCII kaomoji, because the URI channel only carries
-// bytes 32-126 — the emoji holds the emotion, the tooltip holds the vitals.
-const PET_STAGES = [
-  [5, "🥚"],
-  [25, "🐣"],
-  [75, "🐥"],
-  [200, "🦕"],
-  [Infinity, "🐉"],
-];
+// "Bring Back Buddy", the glyph state-machine version). These are the score
+// ceilings of levels 1-5 over lines-touched + minutes-alive + ktokens-fed;
+// the catalog's "stage" and "face" glyph sets turn the level into 🥚 🐣 🐥 🦕 🐉
+// and the mood into an ASCII kaomoji for the tooltip (the URI channel only carries bytes
+// 32-126 — the emoji holds the emotion, the tooltip holds the vitals).
+const PET_STAGE_CEILINGS = [5, 25, 75, 200, Infinity];
 
-function modelIcon(model) {
+// --- identity sensor (August §7) -----------------------------------------------
+//
+// Which model family is running: the first of fable/opus/sonnet/haiku found
+// in the id or display name (checked most capable first, so "opus" inside a
+// longer name can't be shadowed by a lesser one), else "unknown".
+function modelTier(model) {
   const s = `${model?.id || ""} ${model?.display_name || ""}`.toLowerCase();
-  for (const key of ["fable", "opus", "sonnet", "haiku"]) {
-    if (s.includes(key)) return MODEL_ICON[key];
-  }
-  return MODEL_FALLBACK;
+  return ["fable", "opus", "sonnet", "haiku"].find((key) => s.includes(key)) || "unknown";
+}
+
+// Readings: model.tier, model.name, effort.level (one of EFFORT_LEVELS, else
+// "default"), version. Never absent: there is always a model to name.
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];   // xhigh = ultracode
+
+function identitySensor(d) {
+  return {
+    model: { tier: modelTier(d?.model), name: d?.model?.display_name || d?.model?.id || "unknown" },
+    effort: { level: EFFORT_LEVELS.includes(d?.effort?.level) ? d.effort.level : "default" },
+    version: d?.version || null,
+  };
 }
 
 // --- SGR color helpers -------------------------------------------------------
 
-// Foreground-only coloring (39 restores the default fg without touching other
-// attributes) plus dim. Threshold coloring is per-segment: each meter picks
-// green/yellow/red from its own semantics, so color is never decorative —
-// every hue is a reading.
+// The named colors an atom's `color` may be (sgrPair, in the paint section
+// near the end of this file; "dim" and "256:N" are handled there). Threshold
+// coloring lives in the contract's catalog color sets, so color is never
+// decorative: every hue is a reading.
 const C = { red: "31", green: "32", yellow: "33", magenta: "35", cyan: "36" };
-const col = (c, s) => `\x1b[${c}m${s}\x1b[39m`;
-const dim = (s) => `\x1b[2m${s}\x1b[22m`;
-
-// Dim separator between line-1 meters: quieter than the old "  |  " so the
-// data carries the color and the plumbing recedes — and two cells narrower,
-// which the denser bar needs.
-const SEP = " \x1b[2m|\x1b[22m ";
 
 // --- clickable links (OSC 8) ------------------------------------------------
 
@@ -207,44 +198,10 @@ const SEP = " \x1b[2m|\x1b[22m ";
 // reliably through ConPTY than BEL.
 const ST = "\x1b\\";
 
-// Bare envelope: the text keeps whatever styling it already carries. Tip links
-// use this so a hover affordance never repaints its segment as "clickable".
+// Bare envelope: the text keeps whatever styling it already carries, so a
+// tooltip-only (plain dress) widget never repaints as "clickable".
 function linkWrap(url, text) {
   return `\x1b]8;;${url}${ST}${text}\x1b]8;;${ST}`;
-}
-
-// A visibly clickable link: underlined + cyan so it reads as actionable;
-// 24;39 restores just underline/color, not all SGR.
-function osc8(url, text) {
-  return linkWrap(url, `\x1b[4;36m${text}\x1b[24;39m`);
-}
-
-// A link dressed as a button: dim brackets around the clickable label.
-function button(url, text) {
-  return `\x1b[2m[\x1b[22m${osc8(url, text)}\x1b[2m]\x1b[22m`;
-}
-
-// --- tooltips (claudectl://tip/) --------------------------------------------
-
-// One tooltip word: '%' escaped first so exact percentages read back, every
-// whitespace run collapsed to a single +, anything outside printable ASCII
-// dropped (raw spaces or control bytes would collapse the hover to "Link").
-function tipText(s) {
-  return String(s)
-    .replace(/%/g, "%25")
-    .replace(/\s+/g, "+")
-    .replace(/[^\x21-\x7E]/g, "");
-}
-
-// Designed prose → URI. Windows Terminal truncates the hover at 1024 chars and
-// the schema caps tooltips at 1000, so the joined prose is clipped to match.
-function tipUrl(parts) {
-  return "claudectl://tip/" + parts.map(tipText).filter(Boolean).join("+").slice(0, 1000);
-}
-
-// Wrap a segment so hovering it reveals the prose. Display text unchanged.
-function tip(parts, text) {
-  return linkWrap(tipUrl(parts), text);
 }
 
 // --- state files (~/.claude/dashboard-state/) --------------------------------
@@ -284,96 +241,94 @@ const pad2 = (n) => String(n).padStart(2, "0");
 const hm = (dt) => `${dt.getHours()}:${pad2(dt.getMinutes())}`;          // 15:20
 const mdhm = (dt) => `${dt.getMonth() + 1}/${dt.getDate()} ${hm(dt)}`;   // 7/11 4:37
 
-// One window → "<icon> <remaining>% [<reset>]". Remaining = 100 − consumed,
-// colored by runway (≤20 red · ≤45 yellow · else green) so the number reads
-// as fuel, not trivia; the reset stamp is dimmed to plumbing. The hover
-// carries the exact (unrounded) consumed percentage:
-// "5h+23.4%25+resets+15:20+remaining+77%25".
-function windowSegment(icon, label, win, fmt) {
+// --- windows sensor (rate-limit windows) ----------------------------------------
+//
+// With args.key ("five_hour", "seven_day", or any future key), one window:
+//   key, short (5h · 7d · the key itself), used (the exact consumed %),
+//   remaining (100 − rounded used, floored at 0), resetStamp (15:20 for the
+//   5-hour window, 7/11 4:37 otherwise; null without a reset time), count.
+//   Absent when that window is missing or has no used_percentage.
+// Without a key, the aggregate: { count } = how many windows report a usage
+// figure. Never absent, so a manifest can show "usage n/a" when count is 0.
+const WINDOW_SHORT = { five_hour: "5h", seven_day: "7d" };
+
+function windowsSensor(d, args) {
+  const rl = d?.rate_limits && typeof d.rate_limits === "object" ? d.rate_limits : {};
+  const count = Object.keys(rl).filter((key) => rl[key] && rl[key].used_percentage != null).length;
+  if (!args.key) return { count };
+  const win = rl[args.key];
   if (!win || win.used_percentage == null) return null;
-  const rem = Math.max(0, 100 - Math.round(win.used_percentage));
-  let reset = "";
-  let stamp = null;
-  if (win.resets_at != null) {
-    stamp = fmt(new Date(win.resets_at * 1000));
-    reset = dim(` [${stamp}]`);
-  }
-  const parts = [label, `${win.used_percentage}%`];
-  if (stamp) parts.push("resets", stamp);
-  parts.push("remaining", `${rem}%`);
-  const color = rem <= 20 ? C.red : rem <= 45 ? C.yellow : C.green;
-  return tip(parts, `${icon} ${col(color, `${rem}%`)}${reset}`);
+  const fmt = args.key === "five_hour" ? hm : mdhm;
+  return {
+    count,
+    key: args.key,
+    short: WINDOW_SHORT[args.key] || args.key,
+    used: win.used_percentage,
+    remaining: Math.max(0, 100 - Math.round(win.used_percentage)),
+    resetStamp: win.resets_at != null ? fmt(new Date(win.resets_at * 1000)) : null,
+  };
 }
 
-function usageLine(rl) {
-  if (!rl) return "usage n/a";
-  const parts = [];
-  const five = windowSegment("⌛", "5h", rl.five_hour, hm);
-  const seven = windowSegment("📅", "7d", rl.seven_day, mdhm);
-  if (five) parts.push(five);
-  if (seven) parts.push(seven);
-  // Any future window (e.g. a model-specific cap) renders generically by key.
-  for (const key of Object.keys(rl)) {
-    if (key === "five_hour" || key === "seven_day") continue;
-    const seg = windowSegment(key, key, rl[key], mdhm);
-    if (seg) parts.push(seg);
-  }
-  return parts.length ? parts.join(SEP) : "usage n/a";
-}
-
-// --- session token total -----------------------------------------------------
-
-// Full fidelity — the exact count as raw digits, never abbreviated or grouped:
-// 950 → "950", 162_000 → "162000", 1_234_567 → "1234567". Only the Σ prefix,
-// no separators or unit suffixes. The hover breaks the current turn down by
-// stream — in/out/cache-read/cache-write — plus the cache hit rate, because
-// cache_creation is where cost inflation hides (#46917).
-function tokenSegment(cw) {
+// --- tokens sensor (session token total) ----------------------------------------
+//
+// total = all input + output tokens this session (shown as exact digits).
+// in / out / cacheRead / cacheWrite = the current turn by stream (zeros
+// print: they are real counts). cacheHit = cache reads over all inflow, as
+// "95.6%", or null when there were no cache reads; cache_creation is where
+// cost inflation hides (#46917). Absent when the total is not positive.
+function tokensSensor(d) {
+  const cw = d?.context_window;
   const total = (cw?.total_input_tokens || 0) + (cw?.total_output_tokens || 0);
   if (total <= 0) return null;
   const u = cw?.current_usage || {};
-  const parts = [
-    "in", u.input_tokens || 0,
-    "out", u.output_tokens || 0,
-    "cache-r", u.cache_read_input_tokens || 0,
-    "cache-w", u.cache_creation_input_tokens || 0,
-  ];
-  const inflow =
-    (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-  if (inflow > 0 && (u.cache_read_input_tokens || 0) > 0) {
-    parts.push("cache-hit", `${((u.cache_read_input_tokens / inflow) * 100).toFixed(1)}%`);
-  }
-  return tip(parts, `Σ ${total}`);
+  const inflow = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+  const hit = inflow > 0 && (u.cache_read_input_tokens || 0) > 0;
+  return {
+    total,
+    in: u.input_tokens || 0,
+    out: u.output_tokens || 0,
+    cacheRead: u.cache_read_input_tokens || 0,
+    cacheWrite: u.cache_creation_input_tokens || 0,
+    cacheHit: hit ? `${((u.cache_read_input_tokens / inflow) * 100).toFixed(1)}%` : null,
+  };
 }
 
-// --- context gauge -----------------------------------------------------------
-
-// "▅ 42%" — how full the context window is. Hidden at zero/absent (no noise at
-// session start). The displayed number stays the payload's own percentage
-// (matching CC's /context), but the *color* is driven by the honest
-// autocompact-aware "usable %" — used tokens over (window − 33k reserve) — so
-// the gauge goes yellow/red before autocompact actually looms, not after.
-// Hover: absolute used/size, both percentages, and the usable math.
+// --- context sensor (context gauge + 1M-context trap) ---------------------------
+//
+// used = the payload's own % (matches CC's /context); percent = it rounded
+// (the whole number a value atom prints). usable = used tokens over (window − 33k autocompact reserve),
+// one decimal, so a color ramp can go yellow/red before autocompact looms;
+// usablePct = the same as text ("50.7%"). size/usedTok/usableSize/remaining
+// feed the hover. trap = a [1m] model or a session past 200k tokens, which
+// burns usage credits far faster than the standard window.
+// Absent only when there is neither a usage figure nor a trap; with a trap
+// but no figure, the usage readings are null (a value atom over one prints
+// blank, and a tooltip word filled from one drops).
 const AUTOCOMPACT_RESERVE = 33000;
 
-function gaugeSegment(cw) {
+function contextSensor(d) {
+  const cw = d?.context_window;
+  const trap = String(d?.model?.id || "").toLowerCase().includes("[1m]") || !!d?.exceeds_200k_tokens;
   const pct = Number(cw?.used_percentage);
-  if (!pct || pct < 0) return null;
-  const glyph = GAUGE[Math.max(0, Math.min(GAUGE.length - 1, Math.floor(pct / 20)))];
+  if (!pct || pct < 0) {
+    if (!trap) return null;
+    return { used: null, percent: null, size: null, usedTok: null, usableSize: null, usable: null, usablePct: null, remaining: null, trap };
+  }
   const size = Number(cw?.context_window_size) || 0;
-  const rem = cw?.remaining_percentage != null ? cw.remaining_percentage : Math.max(0, 100 - pct);
   const usedTok = size > 0 ? Math.round((size * pct) / 100) : 0;
   const usableSize = size > AUTOCOMPACT_RESERVE ? size - AUTOCOMPACT_RESERVE : 0;
-  const usablePct = usableSize ? Math.min(100, (usedTok / usableSize) * 100) : pct;
-  const parts = ["ctx"];
-  if (size > 0) parts.push(`${usedTok}/${size}`);
-  parts.push("used", `${pct}%`);
-  if (usableSize) {
-    parts.push("usable", `${usablePct.toFixed(1)}%`, "of", `${usableSize}`, "(autocompact-buffer-33k)");
-  }
-  parts.push("remaining", `${rem}%`);
-  const color = usablePct >= 90 ? C.red : usablePct >= 70 ? C.yellow : C.green;
-  return tip(parts, col(color, `${glyph} ${Math.round(pct)}%`));
+  const usable = Number((usableSize ? Math.min(100, (usedTok / usableSize) * 100) : pct).toFixed(1));
+  return {
+    used: pct,
+    percent: Math.round(pct),
+    size: size || null,
+    usedTok: size > 0 ? usedTok : null,
+    usableSize: usableSize || null,
+    usable,
+    usablePct: usableSize ? `${usable.toFixed(1)}%` : null,
+    remaining: cw?.remaining_percentage != null ? cw.remaining_percentage : Math.max(0, 100 - pct),
+    trap,
+  };
 }
 
 // --- session cost ------------------------------------------------------------
@@ -388,64 +343,43 @@ function fmtDur(ms) {
   return `${s % 60}s`;
 }
 
-// "~$3.42" — the tilde flags it as an estimate, which the hover repeats
-// explicitly along with wall-clock vs time actually spent inside the API.
-function costSegment(cost) {
-  const usd = Number(cost?.total_cost_usd);
-  if (!usd || usd <= 0) return null;
-  return tip(
-    [
-      "estimated", `$${usd.toFixed(2)}`,
-      "wall", fmtDur(cost?.total_duration_ms),
-      "api", fmtDur(cost?.total_api_duration_ms),
-    ],
-    `~$${usd.toFixed(2)}`,
-  );
-}
-
-// --- spend rate (💸) ---------------------------------------------------------
-
-// The money twin of 🔋: session dollars per hour, projected linearly. Only
-// rendered once the session is ≥10 minutes old — earlier rates are noise.
-// Colors: ≥$6/h red · ≥$2.5/h yellow · else green.
-function spendRateSegment(cost) {
-  const usd = Number(cost?.total_cost_usd);
-  const wall = Number(cost?.total_duration_ms);
-  if (!usd || usd <= 0 || !wall || wall < 600000) return null;
-  const rate = usd / (wall / 3600000);
-  const txt = rate >= 10 ? `$${rate.toFixed(0)}/h` : `$${rate.toFixed(2)}/h`;
-  const color = rate >= 6 ? C.red : rate >= 2.5 ? C.yellow : C.green;
-  return tip(
-    ["spend-rate", txt, "session", fmtDur(wall), "spent", `$${usd.toFixed(2)}`, "(estimate)"],
-    `💸 ${col(color, txt)}`,
-  );
-}
-
-// --- session clock (⏱) -------------------------------------------------------
-
-// Wall time, with the "thinking ratio" in the hover: how much of the session
-// was actually inside the API vs waiting on the human. Hidden for the first
-// minute — a 40-second clock is noise.
-function clockSegment(cost) {
-  const wall = Number(cost?.total_duration_ms);
-  if (!wall || wall < 60000) return null;
-  const api = Number(cost?.total_api_duration_ms) || 0;
-  const share = Math.round((api / wall) * 100);
-  return tip(
-    ["session", fmtDur(wall), "api", fmtDur(api), "api-share", `${share}%`],
-    `⏱ ${fmtDur(wall)}`,
-  );
+// --- cost sensor (cost estimate, spend rate, session clock) ---------------------
+//
+// usd = "$3.42" (an estimate; already text, so the catalog adds no ornament), null at zero.
+// wallMs / wall = session wall time ("1h30m"); apiMs / api = time inside
+// the API; apiShare = api over wall, a whole percent (the "thinking ratio").
+// rate = dollars per hour projected linearly (2 decimals); rateText =
+// "$2.28/h" ("$12/h" from $10 up), null until the session is 10 minutes old,
+// since earlier rates are noise. Absent when the payload has no cost object.
+function costSensor(d) {
+  const cost = d?.cost;
+  if (!cost || typeof cost !== "object") return null;
+  const usd = Number(cost.total_cost_usd) || 0;
+  const wallMs = Number(cost.total_duration_ms) || 0;
+  const apiMs = Number(cost.total_api_duration_ms) || 0;
+  const rate = usd > 0 && wallMs > 0 ? Number((usd / (wallMs / 3600000)).toFixed(2)) : null;
+  return {
+    usd: usd > 0 ? `$${usd.toFixed(2)}` : null,
+    wallMs,
+    wall: fmtDur(wallMs),
+    apiMs,
+    api: fmtDur(apiMs),
+    apiShare: wallMs > 0 ? Math.round((apiMs / wallMs) * 100) : null,
+    rate,
+    rateText: rate !== null && wallMs >= 600000 ? (rate >= 10 ? `$${rate.toFixed(0)}/h` : `$${rate.toFixed(2)}/h`) : null,
+  };
 }
 
 // --- cache warmth (🔥/🧊) ----------------------------------------------------
 
 // Prompt-cache countdown, sensed from the transcript tail (claude-powerline's
 // method): the last usage block names the TTL tier (ephemeral_1h vs 5m) and
-// its timestamp anchors the countdown. Warm = 🔥 with m:ss left (yellow in
-// the final minute); expired = a dim 🧊 — the next message pays a fresh cache
-// write. Reads only the last 64KB of the transcript; hidden when there's no
-// transcript, no usage yet, or the transcript is a day cold (dead session).
-function cacheSegment(d) {
+// its timestamp anchors the countdown. Reads only the last 64KB.
+// Readings: state ("warm" | "cold": cold = the next message pays a fresh
+// cache write), ttl ("1h" | "5m"), left ("4:12") and leftMs while warm,
+// expiredAt ("15:20") once cold; the others are null.
+// Absent: no transcript, no usage line yet, or a day cold (dead session).
+function cacheSensor(d) {
   try {
     const tp = d?.transcript_path;
     if (!tp) return null;
@@ -481,111 +415,81 @@ function cacheSegment(d) {
     if (lastTs == null) return null;
     const age = Date.now() - lastTs;
     if (age > 86400000) return null;
-    const ttlTxt = ttlMs === 3600000 ? "1h" : "5m";
+    const ttl = ttlMs === 3600000 ? "1h" : "5m";
     const left = ttlMs - age;
-    if (left <= 0) {
-      return tip(
-        ["cache", "cold", "TTL", ttlTxt, "expired", hm(new Date(lastTs + ttlMs)), "next-msg-rewrites-cache"],
-        dim("🧊"),
-      );
-    }
-    const t = `${Math.floor(left / 60000)}:${pad2(Math.floor((left % 60000) / 1000))}`;
-    const color = left < 60000 ? C.yellow : C.green;
-    return tip(["cache", "warm", t, "left", "TTL", ttlTxt], `🔥 ${col(color, t)}`);
+    if (left <= 0) return { state: "cold", left: null, leftMs: null, ttl, expiredAt: hm(new Date(lastTs + ttlMs)) };
+    const text = `${Math.floor(left / 60000)}:${pad2(Math.floor((left % 60000) / 1000))}`;
+    return { state: "warm", left: text, leftMs: left, ttl, expiredAt: null };
   } catch {
     return null;
   }
-}
-
-// --- 1M-context trap ---------------------------------------------------------
-
-// A [1m] model (or a session already past 200k tokens) burns usage credits far
-// faster than the standard window. Yellow ⚠ so it registers before the bill.
-function trapSegment(d) {
-  const id = String(d?.model?.id || "").toLowerCase();
-  if (!id.includes("[1m]") && !d?.exceeds_200k_tokens) return null;
-  return tip(
-    ["warn", "1M-context-burns-usage-credits-fast", "switch", "via", "/model"],
-    "\x1b[33m⚠\x1b[39m",
-  );
 }
 
 // --- session chip ------------------------------------------------------------
 
 // The session's name (else the id's first 8 chars), tinted by a stable hash of
 // the id so the same session always wears the same color across renders and
-// panes. Hover carries the full id; a click offers to copy it (tip/do compose:
-// the handler confirms, then dispatches claudectl://copy/ via the allowlist).
-function sessionChip(d) {
+// panes. (The widget's hover carries the full id; a click offers to copy it.)
+// Readings: id, name, hue (an ANSI-256 index). Absent without a session_id.
+function sessionSensor(d) {
   const sid = d?.session_id;
   if (!sid) return null;
   const s = String(sid);
-  const name = d?.session_name || s.slice(0, 8);
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   // Map into the 6×6×6 ANSI-256 cube, reflecting away from the near-black
   // corner so every hue stays readable on a dark background.
   let r = h % 6, g = ((h / 6) | 0) % 6, b = ((h / 36) | 0) % 6;
   if (r + g + b < 4) { r = 5 - r; g = 5 - g; b = 5 - b; }
-  const c = 16 + 36 * r + 6 * g + b;
-  const uri =
-    tipUrl(["session", s, "click", "copies", "id"]) +
-    "/do/" + encodeURIComponent("claudectl://copy/" + s);
-  return linkWrap(uri, `\x1b[38;5;${c}m${name}\x1b[39m`);
+  return { id: s, name: d?.session_name || s.slice(0, 8), hue: 16 + 36 * r + 6 * g + b };
 }
 
 // --- churn badge (±lines) ----------------------------------------------------
 
-// Lines added/removed this session, green-on-red, smart-hidden at zero so a
-// read-only session stays quiet. Hover carries the net.
-function churnSegment(cost) {
-  const add = Number(cost?.total_lines_added) || 0;
-  const rem = Number(cost?.total_lines_removed) || 0;
-  if (!add && !rem) return null;
-  // Net rides in one "net=+90" token — a bare "+90" word would collide with
-  // the tooltip's own + separators and read as "net++90".
-  const net = add - rem;
-  return tip(
-    ["lines", "added", add, "removed", rem, `net=${net >= 0 ? "+" : ""}${net}`],
-    `${col(C.green, `+${add}`)}${col(C.red, `-${rem}`)}`,
-  );
+// Lines added/removed this session. Readings: added, removed, net (signed
+// text, "+90" / "-5"; a tooltip writes it as one "net={churn.net}" word, as
+// a bare "+90" would collide with the tooltip's own + separators).
+// Absent when both are zero, so a read-only session stays quiet.
+function churnSensor(d) {
+  const added = Number(d?.cost?.total_lines_added) || 0;
+  const removed = Number(d?.cost?.total_lines_removed) || 0;
+  if (!added && !removed) return null;
+  const net = added - removed;
+  return { added, removed, net: `${net >= 0 ? "+" : ""}${net}` };
 }
 
 // --- small mode chips ---------------------------------------------------------
 
-// Tiny presence indicators, each smart-hidden when its field is absent so the
-// quiet path stays quiet: vim mode (colored by mode — INSERT green, VISUAL
-// magenta, NORMAL dim), 💭 extended thinking, ⚡ fast mode, 🤖 running agent,
-// 🎨 non-default output style, 📂+n added workspace dirs (hover lists them).
-function smallChips(d) {
-  const chips = [];
-  if (d?.vim?.mode) {
-    const mode = String(d.vim.mode).toUpperCase();
-    const dress =
-      mode === "INSERT" ? col(C.green, mode) : mode === "VISUAL" ? col(C.magenta, mode) : dim(mode);
-    chips.push(tip(["vim", mode], dress));
-  }
-  if (d?.thinking?.enabled) chips.push(tip(["thinking", "enabled"], "💭"));
-  if (d?.fast_mode) chips.push(tip(["fast-mode", "on"], "⚡"));
-  if (d?.agent?.name) {
-    chips.push(tip(["agent", d.agent.name], `🤖 ${String(d.agent.name).slice(0, 12)}`));
-  }
+// Tiny presence indicators; each mode-chip widget renders blank when its
+// reading is off, so the quiet path stays quiet. Readings: vim (the mode,
+// upper-cased, e.g. "NORMAL"), thinking, fast (bools), agentName and
+// agentShort (first 12 chars), style (null when "default"), addedDirs (the
+// list), addedCount (null at 0) and addedList (the dirs space-joined, for
+// the hover: the tooltip turns each space into a word break). Never absent.
+function modesSensor(d) {
+  const dirs = Array.isArray(d?.workspace?.added_dirs) ? d.workspace.added_dirs.map(String) : [];
   const style = d?.output_style?.name;
-  if (style && style !== "default") chips.push(tip(["output-style", style], `🎨 ${style}`));
-  const dirs = d?.workspace?.added_dirs;
-  if (Array.isArray(dirs) && dirs.length) {
-    chips.push(tip(["added-dirs", ...dirs], `📂+${dirs.length}`));
-  }
-  return chips;
+  return {
+    vim: d?.vim?.mode ? String(d.vim.mode).toUpperCase() : null,
+    thinking: !!d?.thinking?.enabled,
+    fast: !!d?.fast_mode,
+    agentName: d?.agent?.name ? String(d.agent.name) : null,
+    agentShort: d?.agent?.name ? String(d.agent.name).slice(0, 12) : null,
+    style: style && style !== "default" ? String(style) : null,
+    addedDirs: dirs,
+    addedCount: dirs.length || null,
+    addedList: dirs.length ? dirs.join(" ") : null,
+  };
 }
 
 // --- account chip (👤) -------------------------------------------------------
 
 // Which account is this terminal burning quota on (#20131)? Best-effort read
 // of CC's own config (~/.claude.json — version-fragile by nature), cached six
-// hours in the state dir because that file can be megabytes. Glyph-only in
-// the bar; the identity lives in the hover. Hidden when unknown.
-function accountChip() {
+// hours in the state dir because that file can be megabytes (an unknown
+// answer is cached too). Readings: email, org (null when not set).
+// Absent when the email is unknown.
+function accountSensor() {
   try {
     let acct = readState("account.json");
     if (!acct || Date.now() - (acct.at || 0) > 21600000) {
@@ -600,7 +504,7 @@ function accountChip() {
       writeState("account.json", acct);
     }
     if (!acct.email) return null;
-    return tip(["account", acct.email, acct.org || ""], "👤");
+    return { email: acct.email, org: acct.org || null };
   } catch {
     return null;
   }
@@ -614,7 +518,11 @@ function accountChip() {
 // rate-limit runway). Pure glyph state-machine, zero cost, and honest: a
 // frazzled dragon means your context and quota really are under pressure.
 // CLAUDE_TUI_DASHBOARD_NO_PET=1 for minimalists.
-function petSegment(d) {
+// Readings: score (lines + minutes + ktokens, 2 decimals), level (1-5, by
+// PET_STAGE_CEILINGS; the manifest maps it to 🥚…🐉), mood (cozy · busy ·
+// worried · frazzled; the manifest maps it to a kaomoji), fedK (ktokens,
+// rounded), alive ("1h30m"), lines. Absent when score ≤ 0 or switched off.
+function petSensor(d) {
   try {
     if (process.env.CLAUDE_TUI_DASHBOARD_NO_PET) return null;
     const cost = d?.cost || {};
@@ -624,39 +532,22 @@ function petSegment(d) {
     const ktok = ((cw.total_input_tokens || 0) + (cw.total_output_tokens || 0)) / 1000;
     const score = lines + mins + ktok;
     if (score <= 0) return null;
-    let lvl = PET_STAGES.length;
-    let glyph = PET_STAGES[PET_STAGES.length - 1][1];
-    for (let i = 0; i < PET_STAGES.length; i++) {
-      if (score < PET_STAGES[i][0]) {
-        lvl = i + 1;
-        glyph = PET_STAGES[i][1];
-        break;
-      }
-    }
+    const level = PET_STAGE_CEILINGS.findIndex((ceiling) => score < ceiling) + 1;
     const pct = Number(cw.used_percentage) || 0;
     const rl5 = d?.rate_limits?.five_hour?.used_percentage;
     const rem5 = rl5 != null ? 100 - rl5 : null;
     let mood = "cozy";
-    let face = "(^-^)";
-    if (pct >= 80 || (rem5 != null && rem5 <= 15)) {
-      mood = "frazzled";
-      face = "(x_x)";
-    } else if (pct >= 60 || (rem5 != null && rem5 <= 35)) {
-      mood = "worried";
-      face = "(o_o;)";
-    } else if (lines > 0) {
-      mood = "busy";
-      face = "(>w<)";
-    }
-    return tip(
-      [
-        "buddy", `Lv.${lvl}`, face, mood,
-        "fed", `${Math.round(ktok)}k`, "tokens",
-        "alive", fmtDur(cost.total_duration_ms),
-        "touched", lines, "lines",
-      ],
-      glyph,
-    );
+    if (pct >= 80 || (rem5 != null && rem5 <= 15)) mood = "frazzled";
+    else if (pct >= 60 || (rem5 != null && rem5 <= 35)) mood = "worried";
+    else if (lines > 0) mood = "busy";
+    return {
+      score: Number(score.toFixed(2)),
+      level,
+      mood,
+      fedK: Math.round(ktok),
+      alive: fmtDur(cost.total_duration_ms),
+      lines,
+    };
   } catch {
     return null;
   }
@@ -664,12 +555,18 @@ function petSegment(d) {
 
 // --- staleness clock ---------------------------------------------------------
 
-// "When is this data from?" (#77484) — a dim hh:mm:ss render stamp at the end
-// of the bar. Doubles as a stall detector: the payload hash is remembered per
-// session, and once the same payload has been re-rendering for >2.5 minutes
-// (a long turn — CC freezes the payload mid-turn) the stamp turns yellow with
-// a * and the hover says how long it has been frozen.
-function staleSegment(d, rawJson) {
+// "When is this data from?" (#77484) — the render time, which the shipped
+// default prints dim as hh:mm at the end of the bar (stale.hm). Doubles as a
+// stall detector: the payload hash is remembered per session, and once the
+// same payload has been re-rendering for >2.5 minutes (a long turn — CC
+// freezes the payload mid-turn) `frozen` turns true: the catalog's `mark`
+// color set paints the stamp yellow on it, and the tooltip says for how long.
+// Readings: stamp ("12:05:09", with seconds, for the tooltip), hm ("12:05",
+// the stamp without its seconds: what the showcase prints), frozen (bool),
+// frozenFor ("3m20s", null unless frozen). Never absent. Reads the raw
+// payload from tick.raw.
+function staleSensor(d, args, tick) {
+  const rawJson = tick && tick.raw;
   try {
     const now = Date.now();
     let frozenMs = 0;
@@ -686,13 +583,8 @@ function staleSegment(d, rawJson) {
     }
     const t = new Date(now);
     const stamp = `${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`;
-    const parts = ["rendered", stamp];
-    let text = dim(stamp);
-    if (frozenMs > 150000) {
-      parts.push("payload-frozen", fmtDur(frozenMs), "(long-turn?)");
-      text = col(C.yellow, `${stamp}*`);
-    }
-    return tip(parts, text);
+    const frozen = frozenMs > 150000;
+    return { stamp, hm: stamp.slice(0, 5), frozen, frozenFor: frozen ? fmtDur(frozenMs) : null };
   } catch {
     return null;
   }
@@ -709,7 +601,11 @@ function staleSegment(d, rawJson) {
 // 🪫 red when the tank runs dry BEFORE the reset stamp — the one state that
 // deserves alarm (#16157's exact anxiety). Every fs error is swallowed —
 // telemetry must never cost the statusline.
-function burnSegment(d) {
+// Readings: rate (% per hour, unrounded: color thresholds read it), rateText ("4.2", whole from 10 up), emptyAt
+// ("18:40", the projected empty time), dryBeforeReset (bool), resetAt
+// ("15:20", null without a reset time), sevenDayUsed, samples (history size).
+// The sample is appended even when the result is absent (August §6.1).
+function burnSensor(d) {
   const rl = d?.rate_limits;
   const sid = d?.session_id;
   if (!rl || !sid) return null;
@@ -736,22 +632,22 @@ function burnSegment(d) {
     if (delta <= 0) return null;
     const rate = delta / ((cur.t - base.t) / 3600000); // % per hour
     const empty = new Date(cur.t + ((100 - cur.five_hour_used) / rate) * 3600000);
-    const rateTxt = rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1);
     const resetsAt = rl.five_hour?.resets_at != null ? new Date(rl.five_hour.resets_at * 1000) : null;
-    const dryBeforeReset = !!(resetsAt && empty < resetsAt);
-    const glyph = dryBeforeReset ? "🪫" : "🔋";
-    const color = dryBeforeReset ? C.red : rate >= 15 ? C.yellow : C.green;
-    const parts = ["burn", `${rateTxt}%/h`, "5h-empty", `~${hm(empty)}`];
-    if (dryBeforeReset && resetsAt) parts.push("RUNS-DRY-BEFORE-RESET", hm(resetsAt));
-    if (cur.seven_day_used != null) parts.push("7d", `${cur.seven_day_used}%`, "used");
-    parts.push("samples", hist.length);
-    return tip(parts, `${glyph} ${col(color, `${rateTxt}%/h`)} empty ~${hm(empty)}`);
+    return {
+      rate,
+      rateText: rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1),
+      emptyAt: hm(empty),
+      dryBeforeReset: !!(resetsAt && empty < resetsAt),
+      resetAt: resetsAt ? hm(resetsAt) : null,
+      sevenDayUsed: cur.seven_day_used,
+      samples: hist.length,
+    };
   } catch {
     return null;
   }
 }
 
-// --- git intel (line 2) -------------------------------------------------------
+// --- git intel (the "git" sensor below) ----------------------------------------
 
 // The enriched ⑂: ahead/behind, staged/modified/untracked/conflicts, stash
 // depth, and in-progress operations (MERGE/REBASE/CHERRY-PICK/BISECT — the
@@ -868,23 +764,25 @@ function gitIntel(cwd) {
   }
 }
 
-// Render intel as compact colored counters. Clean tree = a lone green ✔ so
-// "nothing to report" is itself a report. Vocabulary: ↑ahead ↓behind ●staged
-// ✚modified …untracked ✖conflicts ⚑stash + red CAPS operation flag.
-function gitIntelText(gi) {
+// --- git sensor ------------------------------------------------------------------
+//
+// Readings: ahead, behind, staged, modified, untracked, conflicts, stash
+// (each null at zero, so a value atom over it prints blank and a tooltip word
+// filled from it drops), op ("MERGE" · "REBASE" · "CHERRY-PICK" · "BISECT" ·
+// null), clean (nothing to report at all; the catalog's `state` set shows a
+// green ✔ on it, so "nothing to report" is itself a report).
+// Read in the session's current dir (else the worktree). Absent when that
+// is not a repo, or `git status` failed with nothing cached (gitIntel).
+function gitSensor(d) {
+  const cwd = d?.workspace?.current_dir || d?.worktree?.path;
+  const gi = gitIntel(cwd);
   if (!gi) return null;
-  const bits = [];
-  const parts = ["git"];
-  if (gi.ahead) { bits.push(col(C.green, `↑${gi.ahead}`)); parts.push("ahead", gi.ahead); }
-  if (gi.behind) { bits.push(col(C.red, `↓${gi.behind}`)); parts.push("behind", gi.behind); }
-  if (gi.staged) { bits.push(col(C.green, `●${gi.staged}`)); parts.push("staged", gi.staged); }
-  if (gi.modified) { bits.push(col(C.yellow, `✚${gi.modified}`)); parts.push("modified", gi.modified); }
-  if (gi.untracked) { bits.push(dim(`…${gi.untracked}`)); parts.push("untracked", gi.untracked); }
-  if (gi.conflicts) { bits.push(col(C.red, `✖${gi.conflicts}`)); parts.push("conflicts", gi.conflicts); }
-  if (gi.stash) { bits.push(col(C.magenta, `⚑${gi.stash}`)); parts.push("stash", gi.stash); }
-  if (gi.op) { bits.push(col(C.red, gi.op)); parts.push(gi.op, "in-progress"); }
-  if (!bits.length) return tip(["git", "clean"], col(C.green, "✔"));
-  return tip(parts, bits.join(" "));
+  const counts = ["ahead", "behind", "staged", "modified", "untracked", "conflicts", "stash"];
+  const readings = {};
+  for (const name of counts) readings[name] = gi[name] || null;
+  readings.op = gi.op || null;
+  readings.clean = !readings.op && counts.every((name) => !gi[name]);
+  return readings;
 }
 
 // --- PR status + CI (🔗 / 🚦) -------------------------------------------------
@@ -950,84 +848,52 @@ function prIsDone(status) {
   return status?.state === "MERGED" || status?.state === "CLOSED";
 }
 
-// CI label from the prStatus record: the label IS the reading (passed/total,
-// colored) so nothing is lost to the hover, and the click opens the PR's
-// checks page.
-function ciSegment(d, status) {
-  try {
-    const pr = d?.pr;
-    const c = status?.checks;
-    if (!c || !c.total) return null;
-    const color = c.fail > 0 ? C.red : c.pending > 0 ? C.yellow : C.green;
-    const label = `🚦 ${col(color, `${c.pass}/${c.total}`)}`;
-    const checksUrl = pr.url ? String(pr.url).replace(/\/+$/, "") + "/checks" : null;
-    if (checksUrl) return linkWrap(checksUrl, label);
-    const parts = ["CI", `${c.pass}/${c.total}`, "passing"];
-    if (c.fail) parts.push(c.fail, "failing");
-    if (c.pending) parts.push(c.pending, "pending");
-    return tip(parts, label);
-  } catch {
-    return null;
-  }
+// The prStatus record, read (and its refresh maybe spawned) once per tick
+// even though both the pr and ci sensors need it.
+function prStatusOnce(d, tick) {
+  const memo = tick && tick.memo;
+  if (memo && memo.has("prStatus")) return memo.get("prStatus");
+  const status = prStatus(d, d?.workspace?.current_dir || d?.worktree?.path);
+  if (memo) memo.set("prStatus", status);
+  return status;
 }
 
-// --- dashboard row (line 3) ---------------------------------------------------
+const checksUrlOf = (url) => (url ? String(url).replace(/\/+$/, "") + "/checks" : null);
 
-// The webapp exports ~/.claude/dashboard.json (v1: {version, row:[…]}); when
-// it parses and matches, its row renders as a third line. Buttons compose
-// their URI per the shared tip/do contract, dividers render dim, flex items
-// become padding — spread across COLUMNS when the terminal reports a width,
-// else a fixed three-space gap. Anything invalid (missing file, bad JSON,
-// wrong version, junk items) silently yields no row: the statusline must
-// never wear its config file's mistakes.
-function dashboardRow() {
-  try {
-    const file =
-      process.env.DASHBOARD_JSON || path.join(os.homedir(), ".claude", "dashboard.json");
-    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (!doc || doc.version !== 1 || !Array.isArray(doc.row)) return null;
-    const items = [];
-    let flexCount = 0;
-    let plainLen = 0;
-    for (const it of doc.row) {
-      if (!it || typeof it !== "object") continue;
-      if (it.type === "flex") {
-        items.push({ flex: true });
-        flexCount++;
-        continue;
-      }
-      const glyph =
-        typeof it.glyph === "string" && it.glyph ? it.glyph : it.type === "divider" ? "|" : null;
-      if (!glyph) continue;
-      if (it.type === "divider") {
-        items.push({ text: `\x1b[2m${glyph}\x1b[22m` });
-        plainLen += glyph.length;
-        continue;
-      }
-      if (it.type !== "button") continue;
-      // URI composition per the shared contract: tip alone, action alone, or
-      // tip + "/do/" + encoded action. Tooltips are re-sanitized here so a
-      // sloppy exporter can't smuggle a space into the hover.
-      const tooltip = typeof it.tooltip === "string" ? tipText(it.tooltip).slice(0, 1000) : "";
-      const action = typeof it.action === "string" ? it.action : "";
-      let uri = null;
-      if (tooltip && action) uri = "claudectl://tip/" + tooltip + "/do/" + encodeURIComponent(action);
-      else if (tooltip) uri = "claudectl://tip/" + tooltip;
-      else if (action) uri = action;
-      items.push({ text: uri ? osc8(uri, glyph) : glyph });
-      plainLen += glyph.length;
-    }
-    if (!items.length) return null;
-    let gap = "   ";
-    const cols = parseInt(process.env.COLUMNS, 10);
-    if (flexCount && cols > 0) {
-      const spare = cols - plainLen - (items.length - 1);
-      gap = " ".repeat(Math.max(1, Math.floor(spare / flexCount)));
-    }
-    return items.map((i) => (i.flex ? gap : i.text)).join(" ");
-  } catch {
-    return null;
-  }
+// --- pr sensor --------------------------------------------------------------------
+//
+// Readings: number, url, reviewState (approved · changes_requested · draft ·
+// pending · whatever the payload says), checksUrl. Absent with no number or
+// no url, and once the cache says MERGED or CLOSED: Claude Code can keep a
+// long-merged PR in `pr` for the rest of a session (anthropics/claude-code
+// #100360). Until the first refresh lands the state is unknown: shown.
+function prSensor(d, args, tick) {
+  const pr = d?.pr;
+  if (pr?.number == null || !pr?.url) return null;
+  if (prIsDone(prStatusOnce(d, tick))) return null;
+  return { number: pr.number, url: String(pr.url), reviewState: pr.review_state || null, checksUrl: checksUrlOf(pr.url) };
+}
+
+// --- ci sensor --------------------------------------------------------------------
+//
+// The check rollup from the prStatus cache. Readings: tally ("5/5", pass over
+// total as one text), pass, total, fail and
+// pending (null at zero), checksUrl (the PR's checks page; null without a
+// PR url). Absent with no PR number, no cached checks, total 0, or a merged
+// or closed PR.
+function ciSensor(d, args, tick) {
+  if (d?.pr?.number == null) return null;
+  const status = prStatusOnce(d, tick);
+  const checks = status?.checks;
+  if (prIsDone(status) || !checks || !checks.total) return null;
+  return {
+    pass: checks.pass || 0,
+    fail: checks.fail || null,
+    pending: checks.pending || null,
+    total: checks.total,
+    tally: `${checks.pass || 0}/${checks.total}`,   // "5/5": one reading, so a wider atom leaves no gap inside it
+    checksUrl: checksUrlOf(d.pr.url),
+  };
 }
 
 // --- local-path links ---------------------------------------------------------
@@ -1088,159 +954,254 @@ function shortBranch(b) {
   return prefix + words;
 }
 
-// --- render -----------------------------------------------------------------
-
-// The PR link inherits its review state as color — the same 🔗 reads at a
-// glance as merge-ready (green), blocked (red), not-yet-real (dim draft) or
-// waiting (yellow). Unknown states keep the standard cyan link dress.
-const PR_STYLE = {
-  approved: ["4;32", "24;39"],
-  changes_requested: ["4;31", "24;39"],
-  draft: ["2;4", "22;24"],
-  pending: ["4;33", "24;39"],
-};
-
-function render(d, rawJson) {
-  // Identity cluster: medal+effort badge (hover: model/effort/version), then
-  // the context gauge and the 1M-trap warning when they have something to say.
-  // A max-effort star glows yellow — the one effort level worth a glance.
-  const effortGlyph = EFFORT_ICON[d?.effort?.level] || EFFORT_FALLBACK;
-  const badgeText = `${modelIcon(d?.model)}${
-    d?.effort?.level === "max" ? col(C.yellow, effortGlyph) : effortGlyph
-  }`;
-  const badge = tip(
-    [
-      "model", d?.model?.display_name || d?.model?.id || "unknown",
-      "effort", d?.effort?.level || "default",
-      d?.version ? `v${d.version}` : "",
-    ],
-    badgeText,
-  );
-  const head = [badge, gaugeSegment(d?.context_window), trapSegment(d)]
-    .filter(Boolean)
-    .join(" ");
-
-  // Metered cluster: rate windows, burn projection, exact tokens, estimated
-  // cost, spend rate, session clock, cache warmth — every gauge wears its
-  // threshold color, every hover carries the exact numbers.
-  const segs = [usageLine(d?.rate_limits)];
-  for (const seg of [
-    burnSegment(d),
-    tokenSegment(d?.context_window),
-    costSegment(d?.cost),
-    spendRateSegment(d?.cost),
-    clockSegment(d?.cost),
-    cacheSegment(d),
-  ]) {
-    if (seg) segs.push(seg);
-  }
-
-  // Identity tail: hued session chip, churn badge, tiny mode chips, account,
-  // buddy — and the staleness clock dead last: the bar signs its own render.
-  const tail = [
-    sessionChip(d),
-    churnSegment(d?.cost),
-    ...smallChips(d),
-    accountChip(),
-    petSegment(d),
-    staleSegment(d, rawJson),
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const line1 = [head, segs.join(SEP), tail].filter(Boolean).join("   ");
-
-  // Navigation line: branch/worktree → open the folder via the OS handler
-  // (Explorer/Finder in a passthrough terminal); PR → GitHub. The branch link
-  // is followed by the git-intel counters (their own hover unit).
+// --- workspace sensor ----------------------------------------------------------
+//
+// Where the session is. Readings (any may be null; never absent):
+//   path / pathUrl   the worktree path, else the current dir, and its
+//                    clickable form (localUrl: claudectl://open on Windows)
+//   branch / branchShort  the worktree branch (f/first-three-words), only
+//                    with a path to open
+//   basename         the path's last folder
+//   folder           the basename when there is no branch (a bar can show it
+//                    where the branch is absent: exactly one of the two is set)
+//   wtName / wtChip  the worktree's name; wtChip = it is named differently
+//                    from its branch (the catalog's `chip` set is gone; a
+//                    manifest reads wtChip with its own inline set)
+//   repoOwner / repoName / repoUrl  from workspace.repo (github.com unless
+//                    a host is given)
+//   baseBranch / baseTarget  the branch this worktree came from, and the
+//                    link to it (the catalog's open-base action opens it, the
+//                    `workspace-open` set marks it): its GitHub tree
+//                    (<repoUrl>/tree/<branch>), else the trunk folder
+function workspaceSensor(d) {
   const ws = d?.workspace;
   const wt = d?.worktree;
-  const wtPath = wt?.path || ws?.current_dir;
-  const branch = wt?.branch || ws?.git_worktree;
-  const wtName = wt?.name || ws?.git_worktree;
+  const wtPath = wt?.path || ws?.current_dir || null;
+  const rawBranch = wt?.branch || ws?.git_worktree || null;
+  const branch = wtPath ? rawBranch : null;
+  const wtName = wt?.name || ws?.git_worktree || null;
   const repo = ws?.repo;
-  const repoUrl =
-    repo?.owner && repo?.name
-      ? `https://${repo.host || "github.com"}/${repo.owner}/${repo.name}`
-      : null;
-
-  const nav = [];
-  const intelCwd = ws?.current_dir || wtPath;
-  if (branch && wtPath) {
-    const intel = gitIntelText(gitIntel(intelCwd));
-    nav.push(
-      osc8(localUrl(wtPath), `⑂ ${shortBranch(branch)}`) + (intel ? ` ${intel}` : ""),
-    );
-  } else if (wtPath) {
-    const base = wtPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
-    const intel = gitIntelText(gitIntel(intelCwd));
-    nav.push(osc8(localUrl(wtPath), `📂 ${base}`) + (intel ? ` ${intel}` : ""));
-  }
-  if (wt && wtName && branch && wtName !== branch && wtPath) {
-    nav.push(osc8(localUrl(wtPath), `📂 ${wtName}`));
-  }
-  // Claude Code can keep a long-merged PR in `pr` for the rest of a session
-  // (anthropics/claude-code#100360), so a MERGED/CLOSED state from the
-  // prStatus cache (see prStatus above) hides both 🔗 and 🚦. Until the first
-  // refresh lands the state is unknown and the link shows as before.
-  const prState = prStatus(d, intelCwd);
-  if (!prIsDone(prState)) {
-    if (d?.pr?.number != null && d?.pr?.url) {
-      const label = `🔗 PR #${d.pr.number}`;
-      const st = PR_STYLE[d?.pr?.review_state];
-      nav.push(
-        st
-          ? linkWrap(d.pr.url, `\x1b[${st[0]}m${label}\x1b[${st[1]}m`)
-          : osc8(d.pr.url, label),
-      );
-    }
-    const ci = ciSegment(d, prState);
-    if (ci) nav.push(ci);
-  }
-
-  // Pad so line 2 always shows at least two links: repo → issues → cwd.
-  const fallbacks = [];
-  if (repoUrl) {
-    fallbacks.push(osc8(repoUrl, `🌐 ${repo.owner}/${repo.name}`));
-    fallbacks.push(osc8(repoUrl + "/issues", "🐛 issues"));
-  }
-  if (wtPath) fallbacks.push(osc8(localUrl(wtPath), "📁 cwd"));
-  while (nav.length < 2 && fallbacks.length) nav.push(fallbacks.shift());
-
-  // Controls, rendered as clickable emojis in dim brackets: [📒] logs folder →
-  // Explorer (a ledger/logbook, not a wooden log — kept clear of the 🌳 branch
-  // metaphor), [📜] transcript file → OS default app, [🌳] base branch → its
-  // GitHub tree (or the trunk folder when there's no repo).
-  const buttons = [];
-  const tp = d?.transcript_path;
-  if (tp) {
-    const logsDir = dirname(tp);
-    // dirname of a separator-less path returns it unchanged — skip the logs
-    // button rather than duplicating the transcript link.
-    if (logsDir && logsDir !== tp) buttons.push(button(localUrl(logsDir), "📒"));
-    buttons.push(button(localUrl(tp), "📜"));
-  }
-  const baseBranch = wt?.original_branch || branch;
-  if (baseBranch) {
-    const basePath = wt?.original_cwd || ws?.project_dir || wtPath;
-    const target = repoUrl
+  const repoUrl = repo?.owner && repo?.name ? `https://${repo.host || "github.com"}/${repo.owner}/${repo.name}` : null;
+  const basename = wtPath ? wtPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : null;
+  const baseBranch = wt?.original_branch || rawBranch;
+  const basePath = wt?.original_cwd || ws?.project_dir || wtPath;
+  const baseTarget = !baseBranch
+    ? null
+    : repoUrl
       ? `${repoUrl}/tree/${baseBranch.split("/").map(encodeURIComponent).join("/")}`
       : basePath
         ? localUrl(basePath)
         : null;
-    if (target) buttons.push(button(target, "🌳"));
+  return {
+    branch,
+    branchShort: branch ? shortBranch(branch) : null,
+    path: wtPath,
+    pathUrl: wtPath ? localUrl(wtPath) : null,
+    basename,
+    folder: wtPath && !branch ? basename : null,
+    wtName,
+    wtChip: !!(wt && wtName && rawBranch && wtName !== rawBranch && wtPath),
+    repoOwner: repoUrl ? String(repo.owner) : null,
+    repoName: repoUrl ? String(repo.name) : null,
+    repoUrl,
+    baseBranch: baseBranch || null,
+    baseTarget,
+  };
+}
+
+// --- transcript sensor ---------------------------------------------------------
+//
+// Readings: path / pathUrl (the transcript file: the default's [📜] link opens
+// it in the OS default app), logsDir / logsUrl (its folder: its [📒] link opens
+// it; null when the path has no folder part, rather than duplicating the
+// transcript link).
+// Absent without a transcript_path.
+function transcriptSensor(d) {
+  const tp = d?.transcript_path;
+  if (!tp) return null;
+  const logsDir = dirname(tp);
+  const hasDir = !!logsDir && logsDir !== tp;
+  return { path: String(tp), pathUrl: localUrl(tp), logsDir: hasDir ? logsDir : null, logsUrl: hasDir ? localUrl(logsDir) : null };
+}
+
+// --- render -----------------------------------------------------------------
+//
+// The whole bar is the manifest (lean D2/D11): the user's dashboard.json if
+// valid, else dashboard.default.json. No manifest at all -> "status".
+function render(d, rawJson) {
+  if (!CONTRACT) return CONTRACT_MISSING;
+  return renderBar(loadManifest(), d, rawJson, Date.now()) || "status";
+}
+
+// --- widget paint (engine v2) ------------------------------------------------
+//
+// The contract (statusline-contract.js resolveWidget) does everything that
+// is plain text: readings -> catalog sets and templates -> fit each atom to
+// exactly its width, split into colored segments plus trailing padding. This
+// section only adds the escape codes, per August §5.5:
+//
+//   color      plain dress          link dress
+//   none       as-is                \e[4;36m … \e[24;39m   (the classic link look)
+//   red etc.   \e[3Xm … \e[39m      \e[4;3Xm … \e[24;39m
+//   dim        \e[2m … \e[22m       \e[2;4m … \e[22;24m
+//   256:N      \e[38;5;Nm … \e[39m  \e[4;38;5;Nm … \e[24;39m
+//
+//   1. wrap each segment in its color (link look when dress is link)
+//   2. a URI wraps the widget in an OSC 8 envelope (linkWrap); on a plain
+//      widget that envelope is the hover tooltip, unstyled
+//   3. the envelope and the link style (underline, colour) run from the
+//      first non-blank cell to the last non-blank cell of the widget,
+//      continuous across blank gaps between atoms; blank cells before the
+//      first and after the last (a blank leading atom, trailing blank atoms,
+//      the padding) are bare: no envelope, no underline, no colour
+// No bracket dress: brackets, where wanted, are glyph text inside an atom (D21).
+function sgrPair(color, linked) {
+  const c256 = /^256:(\d{1,3})$/.exec(color);
+  if (color === "dim") return linked ? ["2;4", "22;24"] : ["2", "22"];
+  const named = Object.prototype.hasOwnProperty.call(C, color) ? C[color] : undefined; // not "toString" & co.
+  const code = c256 ? "38;5;" + c256[1] : named;
+  if (!code) return linked ? ["4;36", "24;39"] : null;             // none, or a name we don't know
+  return linked ? ["4;" + code, "24;39"] : [code, "39"];
+}
+
+function paint(text, color, linked) {
+  const pair = sgrPair(color, linked);
+  return pair ? `\x1b[${pair[0]}m${text}\x1b[${pair[1]}m` : text;
+}
+
+// paintWidget(widget): a resolved widget (the contract's resolveWidget result)
+// -> its escape-coded string. Never throws: a malformed result prints nothing.
+function paintWidget(widget) {
+  try {
+    const linked = widget.dress !== "plain";
+    const padding = " ".repeat(widget.padding);
+    if (!widget.uri) return widget.segments.map(segment => paint(segment.text, segment.color, linked)).join("") + padding;
+    const text = widget.segments.map(segment => segment.text).join("");
+    const first = text.search(/\S/);
+    if (first < 0) return text + padding;
+    const end = text.trimEnd().length;                                  // one past the last non-blank cell
+    let offset = 0, inner = "";
+    for (const segment of widget.segments) {
+      const from = Math.max(first - offset, 0), to = Math.min(end - offset, segment.text.length);
+      if (to > from) inner += paint(segment.text.slice(from, to), segment.color, linked);
+      offset += segment.text.length;
+    }
+    return text.slice(0, first) + linkWrap(widget.uri, inner) + text.slice(end) + padding;
+  } catch {
+    return "";
   }
+}
 
-  const line2Parts = [...nav];
-  if (buttons.length) line2Parts.push(buttons.join(" "));
+// renderWidget(def, manifest, readings, now): resolve one widget, then paint it.
+// Never throws: a def the contract can't survive (say, a width too big to
+// build as a string) prints nothing rather than taking the bar down.
+function renderWidget(def, manifest, readings, now) {
+  try {
+    return paintWidget(CONTRACT.resolveWidget(def, manifest, readings, now));
+  } catch {
+    return "";
+  }
+}
 
-  const lines = [line1];
-  if (line2Parts.length) lines.push(line2Parts.join("   "));
-  const row3 = dashboardRow();
-  if (row3) lines.push(row3);
-  return lines.join("\n");
+// --- manifest (engine v2, lean D2/D11) ------------------------------------------
+//
+// Where the bar's layout comes from; the first that works wins:
+//   1. the user's file: $DASHBOARD_JSON, else ~/.claude/dashboard.json,
+//      only if it parses AND passes validateManifest (version 2, widths…)
+//   2. the shipped default: $DASHBOARD_DEFAULT_JSON, else
+//      dashboard.default.json beside this file (activate deploys it)
+//   3. null: no manifest at all, and render() prints "status"
+// A v1 file, bad JSON, or a missing file all just fall through. Never throws.
+function readManifest(file) {
+  try {
+    const doc = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")); // Windows editors may add a BOM
+    return CONTRACT.validateManifest(doc).ok ? doc : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadManifest() {
+  if (!CONTRACT) return null;
+  const user = process.env.DASHBOARD_JSON || path.join(os.homedir(), ".claude", "dashboard.json");
+  const fallback = process.env.DASHBOARD_DEFAULT_JSON || path.join(__dirname, "dashboard.default.json");
+  return readManifest(user) || readManifest(fallback);
+}
+
+// --- sensors and the tick (August §6.1) -----------------------------------------
+//
+// SENSORS: sensor id -> (payload, args, tick) => readings object | null.
+// A sensor returns plain readings, never escape codes (the engine colors).
+//
+// One tick = one render. Each sensor runs at most once per tick for each
+// distinct `args` (two widgets on the same window share one run), and a
+// sensor that throws counts as absent (null).
+const SENSORS = {
+  identity: identitySensor,
+  context: contextSensor,
+  windows: windowsSensor,
+  tokens: tokensSensor,
+  cost: costSensor,
+  burn: burnSensor,
+  cache: cacheSensor,
+  stale: staleSensor,
+  pet: petSensor,
+  account: accountSensor,
+  session: sessionSensor,
+  churn: churnSensor,
+  modes: modesSensor,
+  workspace: workspaceSensor,
+  git: gitSensor,
+  pr: prSensor,
+  ci: ciSensor,
+  transcript: transcriptSensor,
+};
+
+// widgetReadings(def, payload, tick) -> { sensorId: readings | null }
+//   for each sensor the widget needs (sensorsOf: its atoms, then its tooltip
+//   and action templates):
+//     unknown sensor id -> skipped (the contract reads a missing id as absent)
+//     args = def.args[id] (per-sensor args, e.g. { windows: { key: "five_hour" } })
+//     run once per tick per (id, args) (tick.memo); a throw or a non-object = null
+function widgetReadings(def, payload, tick) {
+  const readings = {};
+  for (const id of CONTRACT.sensorsOf(def)) {
+    if (!Object.prototype.hasOwnProperty.call(SENSORS, id)) continue;   // unknown sensor -> absent
+    const given = def.args && typeof def.args === "object" ? def.args[id] : null;
+    const args = given && typeof given === "object" ? given : {};
+    const key = id + " " + JSON.stringify(args);
+    if (!tick.memo.has(key)) {
+      let reading = null;
+      try { reading = SENSORS[id](payload, args, tick); } catch {}
+      if (!reading || typeof reading !== "object") reading = null;    // readings are objects; anything else = absent
+      tick.memo.set(key, reading);
+    }
+    readings[id] = tick.memo.get(key);
+  }
+  return readings;
+}
+
+// renderBar(manifest, payload, raw, now) -> the bar's rows joined by "\n" (lean §4, D20):
+//   layoutBar walks every row's items in order and resolves each widget
+//   (the contract owns the walk and every width); here each resolved widget
+//   is painted and each separator printed as its text.
+//   A row with no items prints no line (the same filter as previewRows).
+// Any throw -> "", and the caller (render) then prints "status", so the bar
+// never vanishes.
+function renderBar(manifest, payload, raw, now) {
+  if (!CONTRACT || !manifest) return "";
+  try {
+    const tick = { now, raw, memo: new Map() };
+    return CONTRACT.layoutBar(manifest, def => widgetReadings(def, payload, tick), now)
+      .filter(row => row.items.length > 0)
+      .map(row => row.items.map(item => (item.kind === "widget" ? paintWidget(item.widget) : item.text)).join(""))
+      .join("\n");
+  } catch {
+    return "";
+  }
 }
 
 // For tests/engine.tests.js: when required (not run as a program), hand over
-// the contract functions this engine runs on.
-if (!RUN_AS_PROGRAM) module.exports = CONTRACT || {};
+// the contract functions this engine runs on, plus the engine's own.
+if (!RUN_AS_PROGRAM)
+  module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget, renderBar, loadManifest, SENSORS }) : {};

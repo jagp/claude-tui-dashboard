@@ -37,6 +37,7 @@ substitute it literally in every command. The files used:
 
 - `${CLAUDE_PLUGIN_ROOT}/statusline/statusline.js` — the statusline itself
 - `${CLAUDE_PLUGIN_ROOT}/statusline/statusline-contract.js` — the widget-engine rules it loads (shared with the webapp); always deployed beside it
+- `${CLAUDE_PLUGIN_ROOT}/statusline/dashboard.default.json` — the shipped bar (a v2 manifest), used whenever `~/.claude/dashboard.json` is missing or invalid; always deployed beside it
 - `${CLAUDE_PLUGIN_ROOT}/statusline/claudectl-register.ps1` — Windows protocol installer
 - `${CLAUDE_PLUGIN_ROOT}/statusline/claudectl-unregister.ps1`, `claudectl-handler.ps1`, `claudectl.vbs` — deployed by the register script
 
@@ -46,17 +47,30 @@ If the invocation carries an argument that parses as a JSON object, do NOT
 deploy anything. This is the seam for the future state where activation
 consumes a dashboard config (the web editor's exported artifact):
 
-1. Validate the object against the dashboard.json v1 shape:
-   `{"version": 1, "row": [entry, ...]}` where each entry is
-   `{"type":"button","glyph":"…","tooltip":"…","action":"…","keybind":"…"}`
-   (tooltip/action/keybind optional; tooltip is ASCII 32–126, no raw spaces),
-   `{"type":"flex"}` (optional `"side":"both"|"left"|"right"`), or
-   `{"type":"divider","glyph":"…"}`.
-2. Output ONLY the normalized JSON itself — one fenced code block, no prose
-   before or after, no file writes, no settings changes, nothing executed.
-3. Unknown keys pass through untouched (forward compatibility). If the object
-   is not valid v1, output a JSON object of shape
-   `{"error": "<one-line reason>"}` instead — still JSON only.
+1. Validate the object as a `version: 2` atom manifest (`rows[].items`, each
+   item a widget with `atoms`, or a `{ "sep": … }` separator; the shape is in the
+   repo's `docs/superpowers/specs/2026-11-22-widget-engine-lean.md` §3, and
+   `${CLAUDE_PLUGIN_ROOT}/statusline/dashboard.default.json` is a full
+   example) with the engine's own check, so the reasons match what the
+   statusline would do. Run this in bash exactly as written, pasting the
+   object in place of `<the object>` on its own lines. The quoted heredoc
+   passes it as data on stdin, so no character in it can reach the shell;
+   keep the closing `MANIFEST_EOF` at the start of its line:
+
+```bash
+node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let r;try{r=require(process.argv[1]).validateManifest(JSON.parse(s))}catch(e){r={ok:false,reason:"not valid JSON"}}console.log(JSON.stringify(r))})' "${CLAUDE_PLUGIN_ROOT}/statusline/statusline-contract.js" <<'MANIFEST_EOF'
+<the object>
+MANIFEST_EOF
+```
+
+   It prints `{"ok":true}` or `{"ok":false,"reason":"…"}` (for example
+   `version must be 2`, `widget "a" atom 0 needs a positive integer width`,
+   `duplicate widget id "a"`, `this manifest uses widgets[]; it predates atoms
+   and must be rebuilt in the webapp`, `not valid JSON`).
+2. Output ONLY the object itself — one fenced code block, no prose
+   before or after, no file writes, no settings changes.
+3. Unknown keys pass through untouched (forward compatibility). If the check
+   fails, output `{"error": "<the reason>"}` instead — still JSON only.
 
 Future versions will act on the object (write `~/.claude/dashboard.json`,
 then deploy); today it is echo-only by design.
@@ -94,13 +108,16 @@ then deploy); today it is echo-only by design.
 
 ## Step 2 — Deploy the statusline
 
-Copy both files to `~/.claude/`, overwriting:
+Copy all three files to `~/.claude/`, overwriting:
 
 - `${CLAUDE_PLUGIN_ROOT}/statusline/statusline.js` → `~/.claude/statusline.js`
 - `${CLAUDE_PLUGIN_ROOT}/statusline/statusline-contract.js` → `~/.claude/statusline-contract.js`
+- `${CLAUDE_PLUGIN_ROOT}/statusline/dashboard.default.json` → `~/.claude/dashboard.default.json`
 
-`statusline.js` loads the second file from its own folder. Without it the
-legacy rows still print, but v2 widgets cannot render.
+`statusline.js` loads the other two from its own folder. Without the
+contract file the bar is one line saying so; without the default manifest
+(and no valid `~/.claude/dashboard.json`) it prints `status`. Never write or
+overwrite `~/.claude/dashboard.json`: that file is the user's own design.
 
 ## Step 3 — Wire up settings.json
 
@@ -121,8 +138,11 @@ Windows commands is unreliable.
 
 ## Step 4 — Verify
 
-Pipe a sample payload through the deployed script and confirm two lines render
-(model badge on line 1, at least two links on line 2):
+Pipe a sample payload through the deployed script and confirm the default
+bar's rows render (the model badge first on row 1), and that the output is not the one-line
+"statusline-contract.js missing" message. (If the user already has their own
+`~/.claude/dashboard.json`, the bar is theirs instead: check that it renders
+its rows, which may have no links at all.)
 
 ```bash
 echo '{"model":{"id":"claude-opus-5"},"effort":{"level":"high"},"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":1753500000}},"context_window":{"total_input_tokens":1200,"total_output_tokens":345},"workspace":{"current_dir":"'$HOME'"},"transcript_path":"'$HOME'/.claude/t.jsonl"}' | node ~/.claude/statusline.js

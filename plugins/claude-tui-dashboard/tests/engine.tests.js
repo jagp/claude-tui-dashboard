@@ -59,33 +59,72 @@ cw.vectors.forEach(([text]) => {
       assert.strictEqual(E.cellWidth(E.fitText(E.stripAnsi(text), width)), width));
 });
 
-/* 5. layout vectors: rows of static widgets, three ways
-      - previewRows on the whole manifest
-      - rowWidth from declared widths alone, which must equal the printed width
-      - layoutRow fed pre-fitted labels */
+/* 5. layout vectors: whole rows of static widgets, from the manifest alone
+      - previewRows must equal expectRows
+      - the row's declared `used` (layoutBar) must equal the printed width */
+const widgetOf = (c, index) => E.layoutBar(c.manifest, () => c.readings || {}, c.now || 0)[0].items[index || 0].widget;
 readJson("layout.vectors.json").cases.forEach(c => {
   check("layout " + c.name, () => assert.deepStrictEqual(E.previewRows(c.manifest, {}, 0), c.expectRows));
   check("layout widths " + c.name, () => {
-    const widths = c.manifest.rows.map(r => E.rowWidth(r, c.manifest.widgets.filter(w => w.row === r.row), c.manifest.separators));
-    assert.deepStrictEqual(widths, c.expectWidths);
+    const used = E.layoutBar(c.manifest, () => ({}), 0).filter(row => row.items.length > 0).map(row => row.used);
+    assert.deepStrictEqual(used, c.expectWidths);
     assert.deepStrictEqual(c.expectRows.map(E.cellWidth), c.expectWidths);
   });
-  check("layoutRow " + c.name, () => {
-    const rows = c.manifest.rows.map(r => {
-      const items = c.manifest.widgets
-        .map((def, i) => ({ def, i }))
-        .filter(x => x.def.row === r.row)
-        .sort((a, b) => a.def.slot - b.def.slot || a.i - b.i)
-        .map(x => ({ def: x.def, text: E.fitText(x.def.label, x.def.width) }));
-      return E.layoutRow(r, items, c.manifest.separators);
-    });
-    assert.deepStrictEqual(rows, c.expectRows);
-  });
+  check("layout manifest is valid " + c.name, () => assert.deepStrictEqual(E.validateManifest(c.manifest), { ok: true }));
+});
+check("layoutBar: one entry per row, in order, with budget, used and items", () => {
+  const bar = E.layoutBar({ version: 2, rows: [{ budget: 9, items: [{ id: "a", atoms: [{ label: "a", width: 2 }] }, { sep: "pipe" }] }, { budget: 5, items: [] }] }, () => ({}), 0);
+  assert.deepStrictEqual(bar.map(row => [row.budget, row.used, row.items.length]), [[9, 5, 2], [5, 0, 0]]);
+  assert.deepStrictEqual(bar[0].items.map(item => item.kind), ["widget", "sep"]);
+  assert.deepStrictEqual([bar[0].items[1].type, bar[0].items[1].text], ["pipe", " │ "]);
+  assert.strictEqual(bar[0].items[0].def.id, "a");
+});
+check("layoutBar asks for each widget's readings; a throw there leaves it absent", () => {
+  const asked = [];
+  const bar = E.layoutBar({ version: 2, rows: [{ budget: 9, items: [{ id: "a", atoms: [{ value: "cost.usd", width: 2 }] }, { id: "b", atoms: [{ value: "cost.usd", width: 2 }] }] }] },
+    def => { asked.push(def.id); if (def.id === "b") throw new Error("boom"); return { cost: { usd: "$1" } }; }, 0);
+  assert.deepStrictEqual(asked, ["a", "b"]);
+  assert.deepStrictEqual(bar[0].items.map(item => item.widget.text), ["$1", "◐ "]);
 });
 
-/* 6. render vectors: widgets with sensor readings, placeholders, hiding */
-readJson("render.vectors.json").cases.forEach(c =>
-  check("render " + c.name, () => assert.deepStrictEqual(E.previewRows(c.manifest, c.readings, c.now), c.expectRows)));
+/* 6. render vectors: widgets with sensor readings, placeholders, hiding,
+      glyph sets, colors, links */
+readJson("render.vectors.json").cases.forEach(c => {
+  check("render " + c.name, () => assert.deepStrictEqual(E.previewRows(c.manifest, c.readings, c.now), c.expectRows));
+  check("render manifest is valid " + c.name, () => assert.deepStrictEqual(E.validateManifest(c.manifest), { ok: true }));
+  check("render exact width " + c.name, () => {
+    const shown = widgetOf(c);
+    assert.strictEqual(E.cellWidth(shown.text), E.widgetWidth(c.manifest.rows[0].items[0]));
+    assert.strictEqual(E.stripAnsi(shown.segments.map(segment => segment.text).join("") + " ".repeat(shown.padding)), shown.text);
+  });
+  if (c.expectSegments) check("render segments " + c.name, () =>
+    assert.deepStrictEqual(widgetOf(c).segments.map(segment => [segment.text, segment.color]), c.expectSegments));
+  if (c.expectTooltip !== undefined) check("render tooltip " + c.name, () => assert.strictEqual(widgetOf(c).tooltip, c.expectTooltip));
+  if (c.expectAction !== undefined) check("render action " + c.name, () => assert.strictEqual(widgetOf(c).action, c.expectAction));
+  if (c.expectDress !== undefined) check("render dress " + c.name, () => assert.strictEqual(widgetOf(c).dress, c.expectDress));
+  if (c.expectSensors) check("sensorsOf and widgetWidth " + c.name, () => {
+    assert.deepStrictEqual(E.sensorsOf(c.manifest.rows[0].items[0]), c.expectSensors);
+    assert.strictEqual(E.widgetWidth(c.manifest.rows[0].items[0]), c.expectWidth);
+  });
+});
+check("a widget with a tooltip but no atom reading a sensor is not absent (lean §5)", () =>
+  assert.strictEqual(E.previewRows({ version: 2, rows: [{ budget: 9, items: [{ id: "a", tooltip: ["{git.ahead}"], atoms: [{ label: "hi", width: 2 }] }] }] }, {}, 0)[0], "hi"));
+check("a widget with nothing visible carries no link", () => {
+  const blank = { id: "a", action: "https://x", dress: "link", atoms: [{ glyph: "warn", width: 2 }] };
+  const shown = E.resolveWidget(blank, { version: 2 }, { context: { trap: false } }, 0);
+  assert.deepStrictEqual([shown.text, shown.uri, shown.action], ["  ", "", "https://x"]);
+});
+check("resolveWidget never throws on a throwing reading: the widget is absent", () => {
+  const boom = { cost: { get usd() { throw new Error("boom"); } } };
+  const shown = E.resolveWidget({ id: "a", atoms: [{ value: "cost.usd", width: 3 }] }, { version: 2 }, boom, 0);
+  assert.deepStrictEqual([shown.state, shown.text], ["placeholder", "◐  "]);
+});
+check("resolveWidget states: ok, placeholder, hidden", () => {
+  const def = { id: "a", atoms: [{ value: "cost.usd", width: 3 }] };
+  assert.strictEqual(E.resolveWidget(def, { version: 2 }, { cost: { usd: "$1" } }, 0).state, "ok");
+  assert.strictEqual(E.resolveWidget(def, { version: 2 }, {}, 0).state, "placeholder");
+  assert.strictEqual(E.resolveWidget(def, { version: 2, hideAbsent: true }, {}, 0).state, "hidden");
+});
 
 /* 7. manifest validation: valid, or rejected with this exact reason */
 readJson("manifest.vectors.json").cases.forEach(c =>
@@ -96,33 +135,41 @@ readJson("manifest.vectors.json").cases.forEach(c =>
   }));
 
 /* 8. model round trip: the editor's model <-> the file, unknown fields kept */
-check("defaultManifest is valid", () => assert.deepStrictEqual(E.validateManifest(E.defaultManifest()), { ok: true }));
+check("defaultManifest is valid, two empty rows of 150", () => {
+  const made = E.defaultManifest();
+  assert.deepStrictEqual(E.validateManifest(made), { ok: true });
+  assert.deepStrictEqual([made.separator, made.rows.map(row => [row.budget, row.items.length])], ["space", [[150, 0], [150, 0]]]);
+  assert.deepStrictEqual(made.separators, E.CATALOG.separators);
+});
 check("round trip keeps unknown fields at every level", () => {
   const doc = E.defaultManifest();
   doc.futureTop = { a: 1 };
   doc.rows[0].futureRow = "x";
-  doc.widgets.push({ id: "w1", row: 1, slot: 1, width: 3, glyph: "🔥", futureWidget: [1, 2], meta: { k: "v" } });
+  doc.rows[0].items.push({ id: "w1", atoms: [{ glyph: "medal", width: 2, futureAtom: 1 }], futureWidget: [1, 2], meta: { k: "v" } });
   assert.deepStrictEqual(E.toManifest(E.fromManifest(clone(doc))), doc);
 });
 check("toManifest output is valid", () => {
   const state = E.fromManifest(E.defaultManifest());
   assert.deepStrictEqual(E.validateManifest(E.toManifest(state)), { ok: true });
 });
-check("fromManifest fills missing separators and placeholder", () => {
-  const state = E.fromManifest({ version: 2, rows: [{ row: 1, separator: "space", budget: 78 }], widgets: [] });
+check("fromManifest fills missing separators, placeholder, default separator and row budgets", () => {
+  const state = E.fromManifest({ version: 2, rows: [{ items: [] }, {}] });
   const out = E.toManifest(state);
   assert.deepStrictEqual(out.separators, E.defaultManifest().separators);
   assert.deepStrictEqual(out.placeholder, E.defaultManifest().placeholder);
+  assert.strictEqual(out.separator, "space");
+  assert.deepStrictEqual(out.rows, [{ budget: 150, items: [] }, { budget: 150, items: [] }]);
+  assert.deepStrictEqual(E.validateManifest(out), { ok: true });
 });
 
-/* 9. tooltip sanitising + URI rule (August 5.3, 5.6) */
+/* 9. tooltip sanitising + URI rule (August 5.3, 5.6); names are full */
 check("tooltip words join with +, % becomes %25", () =>
-  assert.strictEqual(E.resolveTooltip(["burn", "{burn.rateText}%/h"], { burn: { rateText: "4.2" } }, ["burn"]), "burn+4.2%25/h"));
+  assert.strictEqual(E.resolveTooltip(["burn", "{burn.rateText}%/h"], { burn: { rateText: "4.2" } }), "burn+4.2%25/h"));
 check("tooltip drops words with an empty placeholder, and whole groups", () =>
-  assert.strictEqual(E.resolveTooltip(["git", ["ahead", "{git.ahead}"], ["behind", "{git.behind}"]], { git: { ahead: 2, behind: null } }, ["git"]), "git+ahead+2"));
+  assert.strictEqual(E.resolveTooltip(["git", ["ahead", "{git.ahead}"], ["behind", "{git.behind}"]], { git: { ahead: 2, behind: null } }), "git+ahead+2"));
 check("tooltip whitespace -> +, non-ASCII dropped, 1000 clip", () => {
-  assert.strictEqual(E.resolveTooltip(["a b", "é!"], {}, []), "a+b+!");
-  assert.strictEqual(E.resolveTooltip(["x".repeat(1200)], {}, []).length, 1000);
+  assert.strictEqual(E.resolveTooltip(["a b", "é!"], {}), "a+b+!");
+  assert.strictEqual(E.resolveTooltip(["x".repeat(1200)], {}).length, 1000);
 });
 check("composeUri rule", () => {
   assert.strictEqual(E.composeUri("hi", ""), "claudectl://tip/hi");
@@ -130,8 +177,105 @@ check("composeUri rule", () => {
   assert.strictEqual(E.composeUri("hi", "claudectl://open/C:/x"), "claudectl://tip/hi/do/" + encodeURIComponent("claudectl://open/C:/x"));
 });
 
+/* 9b. sensorsOf, widgetWidth: what a widget needs and how wide it is */
+check("sensorsOf: atoms, glyph and color sets, tooltip and action, unique, first seen first", () => {
+  const def = { id: "a", tooltip: ["{pr.number}", "{@tank.say}"], action: "{workspace.pathUrl}", atoms: [
+    { label: "x", width: 1 }, { value: "cost.usd", width: 5 }, { glyph: "burn-heat", width: 1 },
+    { value: "session.name", color: "256:{session.hue}", width: 3 }, { value: "tokens.total", color: "fuel", width: 3 },
+    { glyph: { on: "git.ahead", stops: [{ glyph: "x" }] }, width: 1 }] };
+  assert.deepStrictEqual(E.sensorsOf(def), ["cost", "burn", "session", "tokens", "windows", "git", "pr", "workspace"]);
+  assert.deepStrictEqual(E.sensorsOf({ id: "b", atoms: [{ label: "x", width: 1 }] }), []);
+  assert.deepStrictEqual(E.sensorsOf({ id: "c" }), []);
+});
+check("widgetWidth is the sum of the atom widths", () => {
+  assert.strictEqual(E.widgetWidth({ atoms: [{ label: "a", width: 2 }, { value: "cost.usd", width: 7 }] }), 9);
+  assert.strictEqual(E.widgetWidth({}), 0);
+});
+check("the removed pre-atom names are gone from the contract", () =>
+  ["previewLayout", "sortRowWidgets", "separatorBefore", "layoutRow", "rowWidth", "boundSensors", "DEFAULT_SEPARATORS", "DEFAULT_BUDGET"].forEach(name =>
+    assert.ok(!(name in E) || E[name] === undefined, name)));
+
+/* 9c. fix round 1: nothing visible carries no link; the contract never throws;
+       zero-cell atoms; prototype-named sensors; old-shape test; cleaning */
+const SAMPLE_FOR_FIX = readJson("sensors.sample.json");
+const BLANKS = (action, atoms) => E.resolveWidget({ id: "a", action: "https://x", dress: "link", atoms }, { version: 2 }, { context: { trap: false } }, 0);
+check("every atom blank: no link, however many atoms (the interior padding is not content)", () => {
+  [[{ glyph: "warn", width: 2 }], [{ glyph: "warn", width: 2 }, { glyph: "warn", width: 2 }],
+   [{ label: " ", width: 1 }, { glyph: "warn", width: 2 }, { label: "  ", width: 3 }]].forEach(atoms => {
+    const shown = BLANKS("https://x", atoms);
+    assert.deepStrictEqual([shown.uri, shown.dress], ["", "plain"], JSON.stringify(atoms));
+  });
+  assert.strictEqual(BLANKS("https://x", [{ glyph: "warn", width: 2 }, { label: "k", width: 1 }]).uri, "https://x");
+});
+check("the contract never throws, whatever the manifest, widget or width", () => {
+  const HUGE = { id: "a", atoms: [{ label: "x", width: 2 ** 31 }] };
+  assert.doesNotThrow(() => E.resolveWidget(HUGE, { version: 2 }, {}, 0));
+  const huge = E.resolveWidget(HUGE, { version: 2 }, {}, 0);
+  assert.deepStrictEqual([huge.state, huge.text, huge.uri], ["hidden", "", ""]);
+  assert.doesNotThrow(() => E.resolveWidget({ id: "a", atoms: [{ value: "cost.usd", width: 2 ** 31 }] }, { version: 2 }, { cost: { usd: "$1" } }, 0));
+  assert.doesNotThrow(() => E.resolveWidget(null, { version: 2 }, {}, 0));
+  assert.doesNotThrow(() => E.resolveWidget({ id: "a", atoms: [{ label: "a", width: 1 }] }, null, {}, 0));
+  assert.doesNotThrow(() => E.resolveWidget({ id: "a", atoms: [{ value: "cost.usd", width: 2 }] }, null, null, 0));
+  [null, undefined, 5, "x", [], {}, { rows: 5 }, { rows: null }, { rows: [null, 5, {}, { items: 5 }, { items: [null, 5, "x", { sep: null }, { sep: 5 }] }] },
+   { rows: [{ items: [{ sep: "pipe" }] }], separators: { pipe: null } }, { rows: [{ items: [{ sep: "pipe" }] }], separators: { pipe: 5 } },
+   { rows: [{ items: [{ sep: "pipe" }] }], separators: 5 }, { rows: [{ items: [{ sep: "pipe" }] }], separators: null }].forEach(odd => {
+    assert.doesNotThrow(() => E.layoutBar(odd, () => ({}), 0), JSON.stringify(odd));
+    assert.doesNotThrow(() => E.previewRows(odd, {}, 0), JSON.stringify(odd));
+  });
+  [null, undefined, 5, "x", [], {}, { rows: 5 }, { rows: [] }].forEach(odd => assert.deepStrictEqual(E.layoutBar(odd, () => ({}), 0), [], JSON.stringify(odd)));
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "pipe" }] }], separators: { pipe: null } }, {}, 0), [" │ "], "a null entry falls through to the catalog");
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "pipe" }] }], separators: { pipe: 5 } }, {}, 0), [" │ "]);
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "nope" }] }], separators: { nope: null } }, {}, 0), [" "], "no entry anywhere: one space");
+  assert.deepStrictEqual([E.sensorsOf(null), E.sensorsOf(undefined), E.sensorsOf(5), E.widgetWidth(null), E.widgetWidth(5)], [[], [], [], 0, 0]);
+  assert.strictEqual(E.suggestedWidth({ glyph: { stops: [null] } }, SAMPLE_FOR_FIX), 1);
+  assert.strictEqual(E.suggestedWidth(null, SAMPLE_FOR_FIX), 1);
+  assert.deepStrictEqual(E.fromManifest(null), { manifest: E.defaultManifest() });
+  assert.deepStrictEqual(E.fromManifest([]), { manifest: E.defaultManifest() });
+  assert.deepStrictEqual(E.toManifest({}), E.defaultManifest());
+  assert.deepStrictEqual(E.toManifest(null), E.defaultManifest());
+  assert.doesNotThrow(() => E.validateManifest({ version: 2, rows: [null, { budget: 1, items: [] }] }));
+  assert.doesNotThrow(() => E.fromManifest({ version: 2, rows: [null, 5, { items: 3 }] }));
+});
+check("an atom whose width is not a positive integer prints zero cells (printed = widgetWidth = used)", () => {
+  [undefined, 0, -3, 2.5, "3", null, NaN].forEach(width => {
+    const def = { id: "a", atoms: [{ label: "ab", width: 2 }, { label: "cdef", width }, { value: "cost.usd", width }] };
+    const shown = E.resolveWidget(def, { version: 2 }, { cost: { usd: "$1" } }, 0);
+    assert.strictEqual(shown.text, "ab", String(width));
+    assert.strictEqual(E.widgetWidth(def), 2);
+    assert.strictEqual(E.layoutBar({ rows: [{ budget: 9, items: [def] }] }, () => ({ cost: { usd: "$1" } }), 0)[0].used, 2);
+  });
+  assert.strictEqual(E.widgetWidth({ atoms: [{ label: "a", width: -3 }, { label: "b", width: 4 }] }), 4);
+});
+check("a prototype-named sensor is absent like any unknown one", () =>
+  ["constructor", "toString", "__proto__", "hasOwnProperty"].forEach(name => {
+    const shown = E.resolveWidget({ id: "a", atoms: [{ value: name + ".x", width: 3 }] }, { version: 2 }, {}, 0);
+    assert.deepStrictEqual([shown.state, shown.text], ["placeholder", "◐  "], name);
+  }));
+check("old shape: only a real pre-atom file predates atoms; leftover empty widgets do not", () => {
+  const reason = doc => E.validateManifest(doc).reason;
+  const PREDATES = "this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp";
+  assert.deepStrictEqual(E.validateManifest({ version: 2, widgets: [], rows: [] }), { ok: true });
+  assert.deepStrictEqual(E.validateManifest({ version: 2, widgets: [], rows: [{ budget: 150, items: [] }] }), { ok: true });
+  assert.strictEqual(reason({ version: 2, widgets: [{ id: "a" }], rows: [] }), PREDATES);
+  assert.strictEqual(reason({ version: 2, widgets: [], rows: [{ row: 1, separator: "space", budget: 78 }] }), PREDATES);
+  assert.strictEqual(reason({ version: 2, widgets: [{ id: "a" }] }), PREDATES);
+  assert.strictEqual(reason({ version: 2, widgets: [] }), "rows must be an array");
+});
+check("placeholder frames and separator text are cleaned; a non-string frame is blank", () => {
+  const def = { id: "a", atoms: [{ value: "cost.usd", width: 4 }] };
+  const frame = (frames, now) => E.resolveWidget(def, { version: 2, placeholder: { frames } }, {}, now).text;
+  assert.strictEqual(frame(["\u001b[31mX\nY"], 0), "X" + "Y" + "  ");
+  assert.strictEqual(frame([null], 0), "    ");
+  assert.strictEqual(frame([5], 0), "    ");
+  assert.strictEqual(frame(["a", "b"], 1000), "b   ");
+  [NaN, -1000, Infinity, "x", null, undefined].forEach(now => assert.strictEqual(frame(["a", "b"], now), "a   ", String(now)));
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "n" }] }], separators: { n: { text: "\n", width: 1 } } }, {}, 0), [""]);
+  assert.deepStrictEqual(E.previewRows({ rows: [{ items: [{ sep: "n" }, { sep: "e" }] }], separators: { n: { text: "\n", width: 1 }, e: { text: "\u001b[31m|", width: 2 } } }, {}, 0), ["|"]);
+});
+
 /* 10. never throw: deployed without statusline-contract.js beside it, the
-       statusline still prints its bar and exits 0 */
+       statusline exits 0 and prints one line naming the missing file and
+       the fix (the widgets need the contract; there is no bar without it) */
 check("statusline prints without statusline-contract.js", () => {
   const lonely = fs.mkdtempSync(path.join(os.tmpdir(), "statusline-alone-"));
   try {
@@ -141,10 +285,1194 @@ check("statusline prints without statusline-contract.js", () => {
       input: fixture, encoding: "utf8", env: { ...process.env, HOME: lonely, USERPROFILE: lonely, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1" }
     });
     assert.strictEqual(run.status, 0, run.stderr);
-    assert.ok(run.stdout.trim().length > 0 && run.stdout.trim() !== "status", "printed: " + JSON.stringify(run.stdout));
+    assert.ok(run.stdout.includes("statusline-contract.js") && run.stdout.includes("activate-dashboard"), "printed: " + JSON.stringify(run.stdout));
   } finally {
     fs.rmSync(lonely, { recursive: true, force: true });
   }
+});
+
+/* 11. one widget, with color and link dress (plan Task 3; August 5.5, 5.6)
+       renderWidget is the engine's: the contract fits plain text, then
+       statusline.js wraps the fitted text in escape codes. The link envelope
+       (and, under link dress, the underline and colour) runs from the first
+       non-blank cell to the last non-blank cell of the widget, continuous
+       across blank gaps between atoms; blank cells before the first and after
+       the last (a blank leading atom, the padding) are bare: no envelope, no
+       underline, no colour. A plain widget with a tooltip or action follows the
+       same envelope rule, unstyled. Widgets are atom-shaped:
+       `atoms` is a list of { label | value | glyph, color?, width }. */
+const BARE = { version: 2, rows: [] };
+const widget = fields => Object.assign({ id: "w", atoms: [{ label: "x", width: 4 }] }, fields);
+const atom = (kind, text, width, color) => Object.assign({ [kind]: text, width }, color ? { color } : {});
+const link = (uri, text) => "\x1b]8;;" + uri + "\x1b\\" + text + "\x1b]8;;\x1b\\";
+const render = (fields, readings, now, manifest) => E.renderWidget(widget(fields), manifest || BARE, readings || {}, now || 0);
+
+check("overflow with color: cut first, wrapped once", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "abcdef", 4, "red")] }), "\x1b[31mabc…\x1b[39m"));
+check("short text: padding outside the color", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "ab", 4, "green")] }), "\x1b[32mab\x1b[39m  "));
+check("atoms keep their own colors across the cut", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "ab", 2, "green"), atom("label", "cdef", 2, "red")] }),
+    "\x1b[32mab\x1b[39m\x1b[31mc…\x1b[39m"));
+check("neighbouring atoms in one color merge into one wrap", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "a", 1, "yellow"), atom("label", "b", 3, "yellow")] }), "\x1b[33mab\x1b[39m  "));
+check("dim and 256 colors", () => {
+  assert.strictEqual(render({ atoms: [atom("label", "ab", 4, "dim")] }), "\x1b[2mab\x1b[22m  ");
+  assert.strictEqual(render({ atoms: [atom("label", "ab", 4, "256:{s.n}")] }, { s: { n: 208 } }), "\x1b[38;5;208mab\x1b[39m  ");
+});
+check("a color set picks the color from a reading (the needle's color)", () => {
+  const heat = { on: "s.rate", stops: [{ atLeast: 15, color: "yellow" }, { color: "green" }] };
+  assert.strictEqual(render({ atoms: [atom("value", "s.rate", 4, heat)] }, { s: { rate: 20 } }), "\x1b[33m20\x1b[39m  ");
+  assert.strictEqual(render({ atoms: [atom("value", "s.rate", 4, heat)] }, { s: { rate: 2 } }), "\x1b[32m2\x1b[39m   ");
+});
+check("August 5.4 tank: 🪫 when dry before reset, else 🔋", () => {
+  assert.strictEqual(render({ atoms: [atom("glyph", "tank", 2)] }, { burn: { dryBeforeReset: true } }), "🪫");
+  assert.strictEqual(render({ atoms: [atom("glyph", "tank", 2)] }, { burn: { dryBeforeReset: false } }), "🔋");
+});
+check("absent: dim placeholder frame by time; hidden: blank", () => {
+  const absent = { atoms: [atom("value", "s.x", 3)] };
+  assert.strictEqual(render(absent, {}, 0), "\x1b[2m◐\x1b[22m  ");
+  assert.strictEqual(render(absent, {}, 1000), "\x1b[2m◓\x1b[22m  ");
+  assert.strictEqual(render(Object.assign({ hideAbsent: true }, absent), {}, 0), "   ");
+});
+check("link dress: envelope around the fitted text only", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "hi", 5)], action: "https://x", dress: "link" }),
+    link("https://x", "\x1b[4;36mhi\x1b[24;39m") + "   "));
+check("link dress with a color", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "hi", 2, "red")], action: "https://x", dress: "link" }),
+    link("https://x", "\x1b[4;31mhi\x1b[24;39m")));
+check("dress \"button\" is read as link: no brackets, no dim marks (D21)", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "go", 6)], action: "https://x", dress: "button" }),
+    link("https://x", "\x1b[4;36mgo\x1b[24;39m") + "    "));
+check("tooltip on a plain widget: bare envelope, text not restyled", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "hi", 4)], tooltip: ["100%", "two words"] }),
+    link("claudectl://tip/100%25+two+words", "hi") + "  "));
+check("tooltip and action: tip/do URI", () =>
+  assert.strictEqual(render({ atoms: [atom("label", "hi", 2)], tooltip: ["t"], action: "claudectl://copy/abc" }),
+    link("claudectl://tip/t/do/" + encodeURIComponent("claudectl://copy/abc"), "hi")));
+/* the envelope / link-style span (D): first non-blank cell to last non-blank cell, exact strings */
+const BLANK = atom("glyph", { on: "s.x", stops: [{ is: true, glyph: "!" }] }, 3);
+const OFF = { s: { x: false } };
+check("link dress: the underline runs across an interior gap between atoms, and the envelope with it", () => {
+  const two = [atom("label", "ab", 4, "red"), atom("label", "cd", 2, "green")];
+  const printed = render({ atoms: two, action: "https://x", dress: "link" });
+  assert.strictEqual(printed, link("https://x", "\x1b[4;31mab\x1b[24;39m\x1b[4;36m  \x1b[24;39m\x1b[4;32mcd\x1b[24;39m"));
+  assert.strictEqual(E.stripAnsi(printed), "ab  cd");
+  assert.strictEqual(render({ atoms: [atom("label", "ab", 4), atom("label", "cd", 2)], action: "https://x", dress: "link" }),
+    link("https://x", "\x1b[4;36mab  cd\x1b[24;39m"));
+});
+check("link dress: a blank leading atom is bare, the link starts at the first printed cell", () => {
+  const printed = render({ atoms: [BLANK, atom("label", "ok", 2)], action: "https://x", dress: "link" }, OFF);
+  assert.strictEqual(printed, "   " + link("https://x", "\x1b[4;36mok\x1b[24;39m"));
+  assert.strictEqual(E.stripAnsi(printed), "   ok");
+});
+check("link dress: blank atoms after the last printed cell are bare too", () => {
+  const printed = render({ atoms: [atom("label", "ok", 2), BLANK, atom("label", " ", 1)], action: "https://x", dress: "link" }, OFF);
+  assert.strictEqual(printed, link("https://x", "\x1b[4;36mok\x1b[24;39m") + "    ");
+});
+check("plain dress with a tooltip: bare envelope over the printed cells only, blank atoms outside it", () => {
+  const trailing = render({ atoms: [atom("label", "hi", 2), BLANK, atom("glyph", { on: "s.x", stops: [{ is: true, glyph: "!" }] }, 2)], tooltip: ["t"] }, OFF);
+  assert.strictEqual(trailing, link("claudectl://tip/t", "hi") + "     ");
+  assert.strictEqual(E.stripAnsi(trailing), "hi     ");
+  const leading = render({ atoms: [BLANK, atom("label", "hi", 2, "red"), atom("label", "yo", 2)], tooltip: ["t"] }, OFF);
+  assert.strictEqual(leading, "   " + link("claudectl://tip/t", "\x1b[31mhi\x1b[39myo"));
+});
+/* a literal action is the one URI part that reaches the envelope unencoded (composeUri returns it as is when
+   there is no tooltip); the contract strips every C0/C1 control character (ESC, BEL, newline, tab, DEL, 0x80-0x9f)
+   from the resolved URI on every path, so no consumer can be broken out of its row or its OSC 8 envelope */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+check("control characters never reach the URI: action only, tooltip only, both", () => {
+  const dirty = "https://x/\u001b\\evil\u0007\nmore\tend\u007f\u0085\u009b";
+  const resolve = (fields, readings) => E.resolveWidget(widget(Object.assign({ atoms: [atom("label", "hi", 4)] }, fields)), BARE, readings || {}, 0);
+  const onlyAction = resolve({ action: dirty });
+  assert.strictEqual(onlyAction.uri, "https://x/\\evilmoreend");
+  assert.strictEqual(onlyAction.action, "https://x/\\evilmoreend");
+  const onlyTip = resolve({ tooltip: ["a\u001bb", "c\nd", "{s.w}"] }, { s: { w: "x\u0007y" } });
+  assert.ok(!CONTROL.test(onlyTip.uri), JSON.stringify(onlyTip.uri));
+  const both = resolve({ tooltip: ["t"], action: dirty });
+  assert.strictEqual(both.uri, "claudectl://tip/t/do/" + encodeURIComponent("https://x/\\evilmoreend"));
+  assert.ok(!CONTROL.test(both.uri) && !CONTROL.test(both.action));
+  /* a reading filled into the action is cleaned too, and a template that is nothing but control bytes is no action */
+  const filled = E.resolveWidget(widget({ atoms: [atom("label", "hi", 4)], action: "{s.u}" }), BARE, { s: { u: "https://y/\u001b[31m\r\n" } }, 0);
+  assert.ok(!CONTROL.test(filled.uri), JSON.stringify(filled.uri));
+  assert.strictEqual(resolve({ action: "\u001b\u0007\n" }).uri, "");
+});
+check("a link with control bytes in its action: one line, escapes stripped equals the preview", () => {
+  for (const action of ["https://x\n", "https://x/\u001b\\evil\u0007\nmore"]) {
+    const manifest = { version: 2, rows: [{ budget: 20, items: [
+      { id: "a", dress: "link", action, atoms: [{ label: "hi", width: 4 }] }, { sep: "space" }, { id: "b", atoms: [{ label: "next", width: 4 }] }] }] };
+    assert.deepStrictEqual(E.validateManifest(manifest), { ok: true });
+    const raw = E.renderBar(manifest, {}, "", 0);
+    assert.ok(!raw.includes("\n") && !raw.includes("\x07"), JSON.stringify(raw));
+    assert.strictEqual(raw.split("\x1b]8;;").length, 3, "exactly one envelope, opened and closed: " + JSON.stringify(raw));
+    assert.strictEqual(E.stripAnsi(raw), "hi   next");
+    assert.strictEqual(E.stripAnsi(raw), E.previewRows(manifest, {}, 0).join("\n"));
+  }
+});
+check("a glyph set or reading that throws renders as absent", () => {
+  const boom = { s: { get dry() { throw new Error("boom"); } } };
+  const inline = { on: "s.dry", stops: [{ is: true, glyph: "!" }] };
+  assert.strictEqual(render({ atoms: [atom("glyph", inline, 2)] }, boom), "\x1b[2m◐\x1b[22m ");
+  assert.strictEqual(render({ atoms: [atom("value", "s.dry", 2)] }, boom), "\x1b[2m◐\x1b[22m ");
+});
+check("a color named like an Object method is no color", () => {
+  assert.strictEqual(render({ atoms: [atom("label", "ab", 4, "toString")] }), "ab  ");
+  assert.strictEqual(render({ atoms: [atom("label", "ab", 4, "constructor")] }), "ab  ");
+});
+check("renderWidget never throws, even on a width too big to print", () =>
+  assert.doesNotThrow(() => render({ atoms: [atom("label", "ab", 2 ** 30)] })));
+/* sweep: every dress x short / overflow / wide cut / placeholder / hidden
+   prints exactly `width` visible cells */
+["plain", "link", "button"].forEach(dress => {
+  [["short", { label: "ab" }, {}], ["overflow", { label: "abcdefgh" }, {}], ["wide cut", { label: "中文字" }, {}],
+   ["absent", { value: "s.x" }, {}], ["absent, hidden", { value: "s.x" }, { hideAbsent: true }]]
+    .forEach(([name, face, extra]) => {
+      for (let width = 3; width <= 7; width++)
+        check("renderWidget width " + JSON.stringify([dress, name, width]), () => {
+          const fields = Object.assign({ dress, action: "https://x", atoms: [Object.assign({ color: "red", width }, face)] }, extra);
+          const printed = render(fields);
+          assert.strictEqual(E.cellWidth(printed), width);
+          /* the engine prints what the webapp previews, plus escape codes only */
+          assert.strictEqual(E.stripAnsi(printed), E.resolveWidget(widget(fields), BARE, {}, 0).text);
+        });
+    });
+});
+
+/* 12. the whole bar (plan Task 3; lean §4, D20, August §6.1)
+       renderBar(manifest, payload, raw, now) -> rows joined by "\n": the
+       contract's layoutBar resolves every row item, the engine paints it.
+       Sensors come from E.SENSORS; tests add throwaway ones and remove them. */
+const SAMPLE = readJson("sensors.sample.json");
+const DEFAULT_MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "statusline", "dashboard.default.json"), "utf8"));
+const plainBar = (manifest, now) => E.stripAnsi(E.renderBar(manifest, {}, "", now || 0)).split("\n");
+const oneRow = (items, extra) => Object.assign({ version: 2, rows: [{ budget: 150, items }] }, extra || {});
+const labelWidget = (id, text, width) => ({ id, atoms: [{ label: text, width: width || 1 }] });
+const SPACE = { sep: "space" };
+function withSensor(id, fn, body) {
+  E.SENSORS[id] = fn;
+  try { body(); } finally { delete E.SENSORS[id]; }
+}
+/* every real sensor answers from `readings` (the preview's data) for the length of `body` */
+function withSensors(readings, body) {
+  const saved = Object.assign({}, E.SENSORS);
+  for (const id of Object.keys(E.SENSORS)) E.SENSORS[id] = () => (readings[id] ?? null);
+  try { return body(); } finally { Object.assign(E.SENSORS, saved); }
+}
+
+readJson("layout.vectors.json").cases.forEach(c =>
+  check("renderBar layout " + c.name, () => assert.deepStrictEqual(plainBar(c.manifest), c.expectRows)));
+check("engine equals preview", () => {                         // D20
+  const fixtureManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "manifest-v2.json"), "utf8"));   /* the multi-atom coloured link widgets */
+  const manifests = [DEFAULT_MANIFEST, fixtureManifest, ...readJson("layout.vectors.json").cases.map(c => c.manifest), ...readJson("render.vectors.json").cases.map(c => c.manifest)];
+  for (const manifest of manifests)
+    for (const readings of [SAMPLE, {}]) {
+      const engine = withSensors(readings, () => E.stripAnsi(E.renderBar(manifest, {}, "", 0)));
+      assert.strictEqual(engine, E.previewRows(manifest, readings, 0).join("\n"));
+    }
+});
+check("the engine walks rows through layoutBar only: no row loop of its own", () => {
+  const source = fs.readFileSync(STATUSLINE, "utf8");
+  for (const name of ["sortRowWidgets", "layoutRow", "rowWidth", "boundSensors", "separatorBefore", "previewLayout", "DEFAULT_SEPARATORS", "DEFAULT_BUDGET", "manifest.widgets"])
+    assert.ok(!source.includes(name), name);
+  assert.ok(!/\bbutton\b/.test(source.replace(/(?<!:)\/\/.*$/gm, "")), "no button dress code");
+});
+check("unknown sensor: placeholder, rest of the row intact", () =>
+  assert.deepStrictEqual(plainBar(oneRow([
+    labelWidget("a", "a"), SPACE,
+    { id: "b", atoms: [{ value: "no-such-sensor.x", width: 2 }] }, SPACE,
+    labelWidget("c", "c")])), ["a ◐  c"]));
+check("unknown sep type: one space", () =>
+  assert.deepStrictEqual(plainBar(oneRow([labelWidget("a", "a"), { sep: "nope" }, labelWidget("b", "b")])), ["a b"]));
+check("hideAbsent matrix (D5): either level hides, a widget can't un-hide", () => {
+  const absent = hide => ({ id: "x", hideAbsent: hide, atoms: [{ value: "no-such-sensor.x", width: 2 }] });
+  assert.deepStrictEqual(plainBar(oneRow([absent(false)], { hideAbsent: true })), ["  "]);
+  assert.deepStrictEqual(plainBar(oneRow([absent(true)], { hideAbsent: false })), ["  "]);
+  assert.deepStrictEqual(plainBar(oneRow([absent(false)], { hideAbsent: false })), ["◐ "]);
+});
+check("every reading empty: width blank cells, not the placeholder", () =>
+  withSensor("test-modes", () => ({ plan: null, fast: null }), () =>
+    assert.deepStrictEqual(plainBar(oneRow([
+      { id: "m", atoms: [{ value: "test-modes.plan", width: 2 }, { value: "test-modes.fast", width: 1 }] }, SPACE,
+      labelWidget("z", "z")])), ["    z"])));
+check("a sensor runs once per id + args per tick, and sees its own args", () => {
+  const calls = [];
+  withSensor("test-count", (payload, args) => { calls.push(args.key); return { key: args.key }; }, () => {
+    const reader = (id, key) => ({ id, args: { "test-count": { key } }, atoms: [{ value: "test-count.key", width: 1 }] });
+    assert.deepStrictEqual(plainBar(oneRow([reader("a", "x"), SPACE, reader("b", "x"), SPACE, reader("c", "y")])), ["x x y"]);
+  });
+  assert.deepStrictEqual(calls, ["x", "y"]);
+});
+check("the same sensor with no args runs once for two widgets", () => {
+  let calls = 0;
+  withSensor("test-once", () => { calls++; return { v: "v" }; }, () => {
+    const reader = id => ({ id, atoms: [{ value: "test-once.v", width: 1 }] });
+    assert.deepStrictEqual(plainBar(oneRow([reader("a"), SPACE, reader("b")])), ["v v"]);
+  });
+  assert.strictEqual(calls, 1);
+});
+check("a sensor named only by a tooltip or an action still runs", () => {
+  const seen = [];
+  withSensor("test-tip", () => { seen.push("tip"); return { word: "w" }; }, () =>
+    withSensor("test-act", () => { seen.push("act"); return { url: "https://x" }; }, () => {
+      const bar = E.renderBar(oneRow([{ id: "a", tooltip: ["{test-tip.word}"], action: "{test-act.url}", atoms: [{ label: "a", width: 1 }] }]), {}, "", 0);
+      assert.ok(bar.includes("claudectl://tip/w/do/" + encodeURIComponent("https://x")), JSON.stringify(bar));
+    }));
+  assert.deepStrictEqual(seen, ["tip", "act"]);
+});
+check("a sensor that throws is absent; the bar still prints", () =>
+  withSensor("test-boom", () => { throw new Error("boom"); }, () =>
+    assert.deepStrictEqual(plainBar(oneRow([{ id: "a", atoms: [{ value: "test-boom.x", width: 1 }] }])), ["◐"])));
+check("a throwing sensor blanks only its own atom (isolated per sensor, not by the widget's catch)", () =>
+  withSensor("test-boom2", () => { throw new Error("boom"); }, () =>
+    withSensor("test-fine", () => ({ v: "OK" }), () =>
+      assert.deepStrictEqual(plainBar(oneRow([{ id: "a", atoms: [{ value: "test-boom2.x", width: 2 }, { value: "test-fine.v", width: 2 }] }])), ["  OK"]))));
+check("separators print bare on the raw bar: no SGR, no OSC around the text", () => {
+  const colored = (id, text, color) => ({ id, atoms: [{ label: text, width: 1, color }] });
+  const manifest = oneRow([colored("a", "a", "red"), { sep: "pipe" }, { id: "l", dress: "link", action: "https://x", atoms: [{ label: "l", width: 1 }] }, SPACE, colored("b", "b", "green")],
+    { separators: { pipe: { text: " │ ", width: 3 } } });
+  assert.strictEqual(E.renderBar(manifest, {}, "", 0),
+    "\x1b[31ma\x1b[39m │ " + link("https://x", "\x1b[4;36ml\x1b[24;39m") + " \x1b[32mb\x1b[39m");
+});
+check("the bar's own time reaches the placeholder frame (layoutBar gets `now`)", () => {
+  const absent = oneRow([{ id: "a", atoms: [{ value: "no-such-sensor.x", width: 1 }] }]);
+  assert.deepStrictEqual(plainBar(absent, 0), ["◐"]);
+  assert.deepStrictEqual(plainBar(absent, 1000), ["◓"]);
+  assert.deepStrictEqual(plainBar(absent, 2000), ["◑"]);
+});
+check("a sensor gets (payload, args, tick): the payload as given, the tick's now, raw and memo", () => {
+  let got = null;
+  const payload = { marker: 1 };
+  withSensor("test-tick", (...given) => { got = given; return { v: "v" }; }, () =>
+    E.renderBar(oneRow([{ id: "a", args: { "test-tick": { k: 1 } }, atoms: [{ value: "test-tick.v", width: 1 }] }]), payload, "RAW", 1234));
+  assert.strictEqual(got.length, 3);
+  assert.strictEqual(got[0], payload);
+  assert.deepStrictEqual(got[1], { k: 1 });
+  assert.strictEqual(got[2].now, 1234);
+  assert.strictEqual(got[2].raw, "RAW");
+  assert.ok(got[2].memo instanceof Map);
+});
+check("several rows, in rows order", () =>
+
+  assert.deepStrictEqual(plainBar({ version: 2, rows: [
+    { budget: 9, items: [labelWidget("b", "b")] }, { budget: 9, items: [labelWidget("a", "a")] }] }), ["b", "a"]));
+check("separator type names like Object methods fall back, never print undefined", () => {
+  assert.deepStrictEqual(plainBar(oneRow([labelWidget("a", "a"), { sep: "constructor" }, labelWidget("b", "b")])), ["a b"]);
+  assert.deepStrictEqual(plainBar(oneRow([labelWidget("a", "a"), { sep: "toString" }, labelWidget("b", "b")], { separators: { pipe: { text: " │ ", width: 3 } } })), ["a b"]);
+  assert.strictEqual(E.layoutBar(oneRow([labelWidget("a", "a"), { sep: "toString" }, labelWidget("b", "b")]), () => ({}), 0)[0].used, 3);
+});
+check("a row with no items prints no line", () =>
+  assert.deepStrictEqual(plainBar({ version: 2, rows: [
+    { budget: 9, items: [labelWidget("a", "a")] }, { budget: 9, items: [] }, { budget: 9, items: [labelWidget("c", "c")] }] }), ["a", "c"]));
+check("a sensor that returns a non-object is absent", () =>
+  withSensor("test-string", () => "abc", () =>
+    assert.deepStrictEqual(plainBar(oneRow([{ id: "a", atoms: [{ value: "test-string.length", width: 1 }] }])), ["◐"])));
+check("the printed row is exactly its declared width (layoutBar used)", () =>
+  withSensors(SAMPLE, () => {
+    const lines = E.renderBar(DEFAULT_MANIFEST, {}, "", 0).split("\n");
+    const used = E.layoutBar(DEFAULT_MANIFEST, () => SAMPLE, 0).filter(row => row.items.length > 0).map(row => row.used);
+    assert.deepStrictEqual(lines.map(E.cellWidth), used);
+  }));
+check("the shipped default fits every row's budget (declared widths)", () => {
+  for (const row of E.layoutBar(DEFAULT_MANIFEST, () => ({}), 0)) assert.ok(row.used <= row.budget, row.used + " > " + row.budget);
+});
+
+/* loadManifest: the user's file when valid v2, else the shipped default
+   (both paths redirectable for tests), else null. Never throws. */
+check("loadManifest: user file, else default, else null", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "manifest-load-"));
+  const saved = { user: process.env.DASHBOARD_JSON, fallback: process.env.DASHBOARD_DEFAULT_JSON };
+  try {
+    const user = path.join(dir, "dashboard.json"), fallback = path.join(dir, "dashboard.default.json");
+    const good = oneRow([labelWidget("u", "u")]);
+    const shipped = oneRow([labelWidget("d", "d")]);
+    fs.writeFileSync(fallback, JSON.stringify(shipped));
+    process.env.DASHBOARD_JSON = user;
+    process.env.DASHBOARD_DEFAULT_JSON = fallback;
+    fs.writeFileSync(user, JSON.stringify(good));
+    assert.deepStrictEqual(E.loadManifest(), good, "valid v2");
+    fs.writeFileSync(user, "﻿" + JSON.stringify(good));             /* Windows editors add a BOM */
+    assert.deepStrictEqual(E.loadManifest(), good, "valid v2 with a BOM");
+    const oldShape = { version: 2, rows: [{ row: 1, separator: "space", budget: 40 }], widgets: [{ id: "w", row: 1, slot: 1, width: 1, label: "w" }] };
+    const noWidth = oneRow([{ id: "w", atoms: [{ label: "w" }] }]);
+    for (const body of [JSON.stringify({ version: 1, row: [] }), "{nope", JSON.stringify(oldShape), JSON.stringify(noWidth)]) {
+      fs.writeFileSync(user, body);
+      assert.deepStrictEqual(E.loadManifest(), shipped, "fallback for " + body);
+    }
+    fs.rmSync(user);
+    assert.deepStrictEqual(E.loadManifest(), shipped, "missing user file");
+    fs.writeFileSync(fallback, "{nope");
+    assert.strictEqual(E.loadManifest(), null, "a broken default too");
+    fs.rmSync(fallback);
+    assert.strictEqual(E.loadManifest(), null, "no default either");
+  } finally {
+    for (const [key, name] of [["user", "DASHBOARD_JSON"], ["fallback", "DASHBOARD_DEFAULT_JSON"]])
+      if (saved[key] === undefined) delete process.env[name]; else process.env[name] = saved[key];
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+check("the shipped dashboard.default.json is a valid v2 manifest", () =>
+  assert.deepStrictEqual(E.validateManifest(DEFAULT_MANIFEST), { ok: true }));
+check("the v1 row reader is gone", () =>
+  assert.ok(!/dashboardRow/.test(fs.readFileSync(STATUSLINE, "utf8"))));
+
+/* 13. sensors (plan Tasks 5-8; August §7): readings on the two fixtures.
+       A sensor returns plain readings, or null when it has nothing (absent). */
+const FIXTURES = path.join(__dirname, "fixtures");
+const payloadOf = name => JSON.parse(fs.readFileSync(path.join(FIXTURES, name), "utf8"));
+const FULL = payloadOf("full.json"), MINIMAL = payloadOf("minimal.json");
+const sense = (id, payload, args) => E.SENSORS[id](payload, args || {}, { now: Date.now(), raw: "", memo: new Map() });
+
+check("identity readings", () => {
+  assert.deepStrictEqual(sense("identity", FULL), { model: { tier: "fable", name: "Fable 5" }, effort: { level: "high" }, version: "2.0.32" });
+  assert.deepStrictEqual(sense("identity", MINIMAL), { model: { tier: "sonnet", name: "Sonnet 4.5" }, effort: { level: "default" }, version: "2.0.32" });
+  assert.deepStrictEqual(sense("identity", {}).model, { tier: "unknown", name: "unknown" });
+});
+check("context readings (trap rides along: a [1m] model or > 200k tokens)", () => {
+  assert.deepStrictEqual(sense("context", FULL), { used: 42.3, percent: 42, size: 200000, usedTok: 84600, usableSize: 167000,
+    usable: 50.7, usablePct: "50.7%", remaining: 57.7, trap: true });
+  assert.strictEqual(sense("context", MINIMAL), null);
+  const trapOnly = sense("context", { model: { id: "x[1m]" } });
+  assert.strictEqual(trapOnly.trap, true);
+  assert.strictEqual(trapOnly.used, null);
+});
+check("windows readings, per key and in aggregate", () => {
+  const five = sense("windows", FULL, { key: "five_hour" });
+  assert.match(five.resetStamp, /^\d{1,2}:\d{2}$/);
+  assert.deepStrictEqual(Object.assign({}, five, { resetStamp: "*" }),
+    { count: 2, key: "five_hour", short: "5h", used: 23.4, remaining: 77, resetStamp: "*" });
+  const seven = sense("windows", FULL, { key: "seven_day" });
+  assert.match(seven.resetStamp, /^\d{1,2}\/\d{1,2} \d{1,2}:\d{2}$/);
+  assert.strictEqual(seven.remaining, 39);
+  assert.strictEqual(seven.short, "7d");
+  assert.deepStrictEqual(sense("windows", FULL), { count: 2 });
+  assert.deepStrictEqual(sense("windows", MINIMAL), { count: 0 });
+  assert.strictEqual(sense("windows", MINIMAL, { key: "five_hour" }), null);
+  assert.strictEqual(sense("windows", FULL, { key: "nope" }), null);
+});
+check("tokens readings", () => {
+  assert.deepStrictEqual(sense("tokens", FULL), { total: 96310, in: 1200, out: 350, cacheRead: 80210, cacheWrite: 2450, cacheHit: "95.6%" });
+  assert.strictEqual(sense("tokens", MINIMAL), null);
+});
+check("cost readings (rateText only after 10 minutes)", () => {
+  assert.deepStrictEqual(sense("cost", FULL), { usd: "$3.42", wallMs: 5400000, wall: "1h30m", apiMs: 483000, api: "8m3s",
+    apiShare: 9, rate: 2.28, rateText: "$2.28/h" });
+  assert.strictEqual(sense("cost", MINIMAL), null);
+  const young = sense("cost", { cost: { total_cost_usd: 0.5, total_duration_ms: 120000 } });
+  assert.strictEqual(young.rateText, null);
+  assert.strictEqual(sense("cost", { cost: { total_cost_usd: 0 } }).usd, null);
+});
+check("sensor edge cases: zero, negative, clamps, precedence, fallbacks", () => {
+  const ctx = cw => sense("context", { context_window: cw });
+  assert.strictEqual(ctx({ used_percentage: -3 }), null, "negative % is absent");
+  assert.strictEqual(sense("context", { exceeds_200k_tokens: true }).trap, true, "past 200k is a trap");
+  assert.strictEqual(ctx({ used_percentage: 42.5 }).percent, 43, "face rounds");
+  assert.strictEqual(ctx({ used_percentage: 42.3, remaining_percentage: 50 }).remaining, 50, "payload remaining wins");
+  assert.strictEqual(ctx({ used_percentage: 99, context_window_size: 40000 }).usable, 100, "usable caps at 100");
+  const win = w => sense("windows", { rate_limits: { five_hour: w } }, { key: "five_hour" });
+  assert.strictEqual(win({ used_percentage: 0 }).remaining, 100, "0% used is a real reading");
+  assert.strictEqual(win({ used_percentage: 100.6 }).remaining, 0, "remaining floors at 0");
+  assert.strictEqual(win({ used_percentage: 5 }).resetStamp, null, "no reset time, no stamp");
+  assert.deepStrictEqual(sense("windows", { rate_limits: { a: { used_percentage: null }, b: { used_percentage: 5 } } }), { count: 1 });
+  assert.strictEqual(sense("tokens", { context_window: { total_input_tokens: 5, current_usage: { input_tokens: 5 } } }).cacheHit, null);
+  assert.strictEqual(sense("identity", { model: { display_name: "opus vs haiku" } }).model.tier, "opus", "most capable first");
+  assert.strictEqual(sense("identity", { model: { id: "claude-x" } }).model.name, "claude-x", "name falls back to the id");
+  assert.strictEqual(sense("identity", { effort: { level: "turbo" } }).effort.level, "default", "unknown effort -> default (§7)");
+  assert.strictEqual(sense("cost", { cost: { total_cost_usd: 1, total_duration_ms: 600000 } }).rateText, "$6.00/h", "10 minutes exactly is enough");
+});
+
+/* the fixture manifest (tests/fixtures/manifest-v2.json) has a widget for
+   every sensor: face and color, widget by widget, at each threshold.
+   faceOf renders one fixture widget from a crafted payload. */
+const FIXTURE_MANIFEST = payloadOf("manifest-v2.json");
+const fixtureWidget = id => FIXTURE_MANIFEST.rows.flatMap(row => row.items).find(item => item.id === id);
+function faceOf(id, payload) {
+  const def = fixtureWidget(id);
+  const readings = {};
+  E.sensorsOf(def).forEach(sensorId => { readings[sensorId] = sense(sensorId, payload, def.args && def.args[sensorId]); });
+  return E.renderWidget(def, FIXTURE_MANIFEST, readings, 0);
+}
+const SGR = { red: "\x1b[31m", green: "\x1b[32m", yellow: "\x1b[33m" };
+check("gauge: block steps at 20/40/60/80", () =>
+  [[19.9, "▁ 20%"], [20, "▃ 20%"], [40, "▅ 40%"], [60, "▇ 60%"], [80, "█ 80%"]].forEach(([used, face]) =>
+    assert.ok(E.stripAnsi(faceOf("gauge", { context_window: { used_percentage: used } })).startsWith(face), used + " -> " + face)));
+check("gauge: usable 70 turns yellow, 90 red", () =>
+  [[69.9, "green"], [70, "yellow"], [89.9, "yellow"], [90, "red"]].forEach(([used, color]) =>
+    assert.ok(faceOf("gauge", { context_window: { used_percentage: used } }).includes(SGR[color]), used + " -> " + color)));
+check("windows: remaining <= 20 red, <= 45 yellow, else green", () =>
+  [[80, "red"], [79, "yellow"], [55, "yellow"], [54, "green"]].forEach(([used, color]) =>
+    assert.ok(faceOf("window-5h", { rate_limits: { five_hour: { used_percentage: used } } }).includes(SGR[color] + (100 - used) + "%"), used + " -> " + color)));
+check("spend: $2.50/h yellow, $6/h red; the clock shows wall time", () => {
+  [[2.49, "green"], [2.5, "yellow"], [5.99, "yellow"], [6, "red"]].forEach(([usd, color]) =>
+    assert.ok(faceOf("spend", { cost: { total_cost_usd: usd, total_duration_ms: 3600000 } }).includes(SGR[color]), usd + " -> " + color));
+  assert.ok(E.stripAnsi(faceOf("clock", { cost: { total_duration_ms: 60000 } })).startsWith("⏱ 1m0s"));
+});
+check("badge, trap and the pipe between the windows", () => withHome(() => {
+  assert.ok(faceOf("badge", { model: { id: "claude-haiku" }, effort: { level: "max" } }).includes("🥉\x1b[33m★"));
+  const trap = faceOf("trap", { model: { id: "x[1m]" } });
+  assert.ok(trap.includes(SGR.yellow + "⚠") && trap.includes("claudectl://tip/warn+1M-context-burns-usage-credits-fast"));
+  assert.strictEqual(E.resolveWidget(fixtureWidget("trap"), FIXTURE_MANIFEST, {}, 0).state, "hidden");
+  assert.ok(E.stripAnsi(E.renderBar(FIXTURE_MANIFEST, FULL, "", 0)).includes(" │ 7d"));
+}));
+check("cost and tokens fit realistic extremes", () => {
+  const cost = E.stripAnsi(faceOf("cost", { cost: { total_cost_usd: 1234.56 } }));
+  assert.ok(cost.startsWith("~$1234.56") && !cost.includes("…"), JSON.stringify(cost));
+  const tokens = faceOf("tokens", { context_window: { total_input_tokens: 1234567890 } });
+  assert.ok(E.stripAnsi(tokens).startsWith("Σ 1234567890") && !E.stripAnsi(tokens).includes("…"), JSON.stringify(E.stripAnsi(tokens)));
+  assert.ok(tokens.includes("total+1234567890"));
+});
+
+/* Task 6: a stop's `say` is a word list; "{@ramp.say}" as a whole tooltip
+   word expands to it, dropping whole if any of its words drops (August §5.3) */
+check("tooltip {@set.say} expands the needle's words (catalog tank)", () => {
+  const tip = (readings) => E.resolveTooltip(["burn", "{@tank.say}", "x"], { burn: readings });
+  assert.strictEqual(tip({ dryBeforeReset: true, resetAt: "15:20" }), "burn+RUNS-DRY-BEFORE-RESET+15:20+x");
+  assert.strictEqual(tip({ dryBeforeReset: false, resetAt: "15:20" }), "burn+x", "catch-all stop has no say");
+  assert.strictEqual(tip({ dryBeforeReset: true, resetAt: null }), "burn+x", "a say word drops: the whole say drops");
+});
+
+/* stateful sensors write under ~/.claude/dashboard-state: run them with
+   HOME/USERPROFILE pointed at a throwaway directory */
+function withHome(body) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "engine-home-"));
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = home; process.env.USERPROFILE = home;
+  try { body(home, path.join(home, ".claude", "dashboard-state")); }
+  finally {
+    for (const name of Object.keys(saved)) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
+const djb2 = text => { let h = 5381; for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0; return h.toString(36).padStart(7, "0").slice(0, 7); };
+
+check("burn readings, history side effect, absence", () => withHome((home, state) => {
+  const history = path.join(state, FULL.session_id + ".json");
+  assert.strictEqual(sense("burn", FULL), null, "first sample: no trend yet");
+  assert.strictEqual(JSON.parse(fs.readFileSync(history, "utf8")).length, 1, "but the sample is kept");
+  writeJson(history, [{ t: Date.now() - 300000, five_hour_used: 20, seven_day_used: 60 }]);
+  const burn = sense("burn", FULL);
+  assert.strictEqual(burn.rateText, "41");
+  assert.strictEqual(Math.round(burn.rate), 41);
+  assert.match(burn.emptyAt, /^\d{1,2}:\d{2}$/);
+  assert.match(burn.resetAt, /^\d{1,2}:\d{2}$/);
+  assert.strictEqual(burn.dryBeforeReset, false, "the fixture's reset is in the past");
+  assert.strictEqual(burn.sevenDayUsed, 61.2);
+  assert.strictEqual(burn.samples, 2);
+  writeJson(history, [{ t: Date.now() - 300000, five_hour_used: 90, seven_day_used: 60 }]);
+  assert.strictEqual(sense("burn", FULL), null, "usage fell (a reset): absent");
+  const soon = JSON.parse(JSON.stringify(FULL));
+  soon.rate_limits.five_hour.resets_at = Math.floor(Date.now() / 1000) + 4 * 3600;
+  writeJson(history, [{ t: Date.now() - 300000, five_hour_used: 20, seven_day_used: 60 }]);
+  assert.strictEqual(sense("burn", soon).dryBeforeReset, true);
+  assert.strictEqual(JSON.parse(fs.readFileSync(history, "utf8")).length, 2, "history grows each tick");
+  assert.strictEqual(sense("burn", MINIMAL), null, "no rate limits: absent, and nothing to sample");
+}));
+check("cache readings from the transcript tail", () => withHome(home => {
+  const transcript = path.join(home, "t.jsonl");
+  const entry = ageMs => JSON.stringify({ timestamp: new Date(Date.now() - ageMs).toISOString(),
+    message: { usage: { input_tokens: 5, cache_creation: { ephemeral_5m_input_tokens: 100 } } } }) + "\n";
+  fs.writeFileSync(transcript, entry(60000));
+  const warm = sense("cache", { transcript_path: transcript });
+  assert.strictEqual(warm.state, "warm");
+  assert.strictEqual(warm.ttl, "5m");
+  assert.match(warm.left, /^[34]:\d\d$/);
+  assert.ok(warm.leftMs > 230000 && warm.leftMs <= 240000);
+  assert.strictEqual(warm.expiredAt, null);
+  fs.writeFileSync(transcript, entry(600000));
+  const cold = sense("cache", { transcript_path: transcript });
+  assert.deepStrictEqual([cold.state, cold.left, cold.leftMs], ["cold", null, null]);
+  assert.match(cold.expiredAt, /^\d{1,2}:\d{2}$/);
+  fs.writeFileSync(transcript, entry(2 * 86400000));
+  assert.strictEqual(sense("cache", { transcript_path: transcript }), null, "a day cold: dead session");
+  assert.strictEqual(sense("cache", FULL), null, "no transcript file");
+  assert.strictEqual(sense("cache", MINIMAL), null);
+}));
+check("stale readings: render stamp, frozen payload", () => withHome((home, state) => {
+  const fresh = sense("stale", FULL);
+  assert.match(fresh.stamp, /^\d\d:\d\d:\d\d$/);
+  assert.strictEqual(fresh.hm, fresh.stamp.slice(0, 5), "hm is the stamp without its seconds");
+  assert.deepStrictEqual([fresh.frozen, fresh.frozenFor], [false, null]);
+  writeJson(path.join(state, "meta-" + FULL.session_id + ".json"), { h: djb2(""), first: Date.now() - 200000 });
+  const frozen = sense("stale", FULL);
+  assert.strictEqual(frozen.frozen, true);
+  assert.strictEqual(frozen.frozenFor, "3m20s");
+  assert.strictEqual(sense("stale", MINIMAL).frozen, false, "no session id: never frozen, never absent");
+}));
+check("pet readings and the kill switch", () => {
+  assert.deepStrictEqual(sense("pet", FULL), { score: 336.31, level: 5, mood: "busy", fedK: 96, alive: "1h30m", lines: 150 });
+  assert.strictEqual(sense("pet", MINIMAL), null);
+  const worried = JSON.parse(JSON.stringify(FULL));
+  worried.context_window.used_percentage = 65;
+  assert.strictEqual(sense("pet", worried).mood, "worried");
+  worried.rate_limits.five_hour.used_percentage = 90;
+  assert.strictEqual(sense("pet", worried).mood, "frazzled");
+  process.env.CLAUDE_TUI_DASHBOARD_NO_PET = "1";
+  try { assert.strictEqual(sense("pet", FULL), null); } finally { delete process.env.CLAUDE_TUI_DASHBOARD_NO_PET; }
+});
+check("account readings from ~/.claude.json, cached six hours", () => withHome((home, state) => {
+  assert.strictEqual(sense("account", FULL), null, "unknown");
+  fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@b.c", organizationName: "Acme" } }));
+  assert.strictEqual(sense("account", FULL), null, "the cached null holds for six hours");
+  fs.rmSync(path.join(state, "account.json"));
+  assert.deepStrictEqual(sense("account", FULL), { email: "a@b.c", org: "Acme" });
+}));
+
+/* fixture widgets at their thresholds. faceFrom renders one fixture widget
+   from readings directly (the stateful sensors need files otherwise). */
+const faceFrom = (id, readings) => E.renderWidget(fixtureWidget(id), FIXTURE_MANIFEST, readings, 0);
+const burnReadings = (rate, dry) => ({ burn: { rate, rateText: rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1),
+  emptyAt: "23:59", dryBeforeReset: dry, resetAt: "22:00", sevenDayUsed: 50, samples: 3 } });
+check("burn: green under 15 %/h, yellow from 15, red when dry; widest face fits", () => {
+  assert.ok(faceFrom("burn", burnReadings(14.9, false)).includes(SGR.green + "15%/h"), "prints 15 (whole from 10) but is still under 15");
+  assert.ok(faceFrom("burn", burnReadings(15, false)).includes(SGR.yellow + "15%/h"));
+  const dry = faceFrom("burn", burnReadings(3, true));
+  assert.ok(dry.includes("🪫") && dry.includes(SGR.red + "3.0%/h") && dry.includes("RUNS-DRY-BEFORE-RESET+22:00"));
+  for (const rateText of ["10.0", "9999"]) {
+    const readings = burnReadings(50, false); readings.burn.rateText = rateText;
+    assert.ok(!E.stripAnsi(faceFrom("burn", readings)).includes("…"), rateText + "%/h fits");
+  }
+});
+check("cache: yellow under a minute, green above, dim ice when cold", () => {
+  const warm = leftMs => ({ cache: { state: "warm", left: "0:59", leftMs, ttl: "5m", expiredAt: null } });
+  assert.ok(faceFrom("cache", warm(59999)).includes(SGR.yellow + "0:59"));
+  assert.ok(faceFrom("cache", warm(60000)).includes(SGR.green + "0:59"));
+  const cold = faceFrom("cache", { cache: { state: "cold", left: null, leftMs: null, ttl: "1h", expiredAt: "15:20" } });
+  assert.ok(cold.includes("\x1b[2m🧊") && cold.includes("cache+cold+TTL+1h+expired+15:20+next-msg-rewrites-cache"));
+});
+check("stale: dim stamp, yellow stamp* when frozen", () => {
+  assert.ok(faceFrom("stale", { stale: { stamp: "12:05:09", frozen: false, frozenFor: null } }).includes("\x1b[2m12:05:09"));
+  const frozen = faceFrom("stale", { stale: { stamp: "12:05:09", frozen: true, frozenFor: "3m20s" } });
+  assert.ok(frozen.includes(SGR.yellow + "12:05:09*") && frozen.includes("payload-frozen+3m20s+(long-turn?)"));
+});
+check("burn heat reads the unrounded rate", () => withHome((home, state) => {
+  writeJson(path.join(state, FULL.session_id + ".json"), [{ t: Date.now() - 3600000, five_hour_used: 23.4 - 14.96, seven_day_used: 60 }]);
+  assert.ok(sense("burn", FULL).rate < 15);
+}));
+
+/* Task 7: session, churn, modes */
+check("session readings: name else id prefix, a stable readable hue", () => {
+  const full = sense("session", FULL);
+  assert.deepStrictEqual([full.id, full.name], [FULL.session_id, "dashboard-possibility"]);
+  assert.ok(Number.isInteger(full.hue) && full.hue >= 16 && full.hue <= 231);
+  assert.strictEqual(sense("session", FULL).hue, full.hue, "same id, same hue");
+  assert.strictEqual(sense("session", MINIMAL).name, "min00000");
+  assert.strictEqual(sense("session", {}), null);
+});
+check("churn readings: signed net; absent at zero", () => {
+  assert.deepStrictEqual(sense("churn", FULL), { added: 120, removed: 30, net: "+90" });
+  assert.strictEqual(sense("churn", { cost: { total_lines_added: 1, total_lines_removed: 6 } }).net, "-5");
+  assert.strictEqual(sense("churn", MINIMAL), null);
+});
+check("modes readings: never absent; off chips read null/false", () => {
+  assert.deepStrictEqual(sense("modes", FULL), { vim: "NORMAL", thinking: true, fast: true, agentName: "reviewer", agentShort: "reviewer",
+    style: "explanatory", addedDirs: [], addedCount: null, addedList: null });
+  assert.deepStrictEqual(sense("modes", MINIMAL), { vim: null, thinking: false, fast: false, agentName: null, agentShort: null,
+    style: null, addedDirs: [], addedCount: null, addedList: null });
+  const busy = sense("modes", { agent: { name: "a-very-long-agent-name" }, output_style: { name: "default" }, workspace: { added_dirs: ["C:\\one", "C:\\two"] } });
+  assert.deepStrictEqual([busy.agentShort, busy.style, busy.addedCount, busy.addedList], ["a-very-long-", null, 2, "C:\\one C:\\two"]);
+});
+check("session, churn and mode-chip widgets", () => {
+  const session = faceOf("session", FULL);
+  assert.ok(session.includes("\x1b[38;5;" + sense("session", FULL).hue + "mdashboard-possibility"));
+  assert.ok(session.includes("/do/" + encodeURIComponent("claudectl://copy/" + FULL.session_id)));
+  assert.ok(faceOf("churn", FULL).includes(SGR.green + "+120\x1b[39m  " + SGR.red + "-30"));
+  assert.ok(faceOf("churn", FULL).includes("claudectl://tip/lines+added+120+removed+30+net=+90"));
+  const vim = mode => faceOf("vim", { vim: { mode } });
+  assert.ok(vim("insert").includes(SGR.green + "INSERT") && vim("visual").includes("\x1b[35mVISUAL") && vim("normal").includes("\x1b[2mNORMAL"));
+  for (const [id, face] of [["thinking", "💭"], ["fast", "⚡"], ["agent", "🤖 reviewer"], ["style", "🎨 explanatory"]])
+    assert.ok(faceOf(id, FULL).includes(face), id);
+  for (const id of ["vim", "thinking", "fast", "agent", "style", "dirs"])
+    assert.strictEqual(E.stripAnsi(faceOf(id, MINIMAL)), " ".repeat(E.widgetWidth(fixtureWidget(id))), id + " off: blank, no link");
+  for (const id of ["vim", "thinking", "fast", "agent", "style", "dirs"])
+    assert.ok(!faceOf(id, MINIMAL).includes("\x1b]8"), id + " off: no link envelope");
+  const dirs = faceOf("dirs", { workspace: { added_dirs: ["C:\\one", "C:\\two"] } });
+  assert.ok(dirs.includes("📂+2") && dirs.includes("claudectl://tip/added-dirs+C:\\one+C:\\two"));
+});
+
+check("session hue is pinned: the fixture id, and one reflected off near-black", () => {
+  assert.strictEqual(sense("session", FULL).hue, 143);
+  assert.strictEqual(sense("session", { session_id: "a" }).hue, 78);     /* h=97: r1 g4 b2, sum 7 -> 16+36+24+2 */
+  assert.strictEqual(sense("session", { session_id: "abc" }).hue, 213);  /* h=96354: r0 g3 b0, sum 3 < 4 -> reflected r5 g2 b5 -> 16+180+12+5 */
+});
+check("churn: only adds or only removes still show; net at zero is +0", () => {
+  assert.deepStrictEqual(sense("churn", { cost: { total_lines_added: 4 } }), { added: 4, removed: 0, net: "+4" });
+  assert.deepStrictEqual(sense("churn", { cost: { total_lines_removed: 4 } }), { added: 0, removed: 4, net: "-4" });
+  assert.strictEqual(sense("churn", { cost: { total_lines_added: 3, total_lines_removed: 3 } }).net, "+0");
+  assert.strictEqual(E.resolveWidget(fixtureWidget("churn"), FIXTURE_MANIFEST, {}, 0).state, "placeholder", "no churn: absent");
+  assert.ok(!E.stripAnsi(faceOf("churn", { cost: { total_lines_added: 12345, total_lines_removed: 67890 } })).includes("…"));
+});
+check("chip tooltips and faces read the right readings", () => {
+  const long = { agent: { name: "a-very-long-agent-name" }, vim: { mode: "insert" }, thinking: { enabled: true }, fast_mode: true, output_style: { name: "learning" } };
+  const agent = faceOf("agent", long);
+  assert.ok(E.stripAnsi(agent).startsWith("🤖 a-very-long-") && agent.includes("claudectl://tip/agent+a-very-long-agent-name"));
+  assert.ok(faceOf("vim", long).includes("claudectl://tip/vim+INSERT"));
+  assert.ok(faceOf("thinking", long).includes("claudectl://tip/thinking+enabled"));
+  assert.ok(faceOf("fast", { fast_mode: true }).includes("⚡") && !faceOf("fast", { thinking: { enabled: true } }).includes("⚡"));
+  assert.ok(faceOf("fast", { fast_mode: true }).includes("claudectl://tip/fast-mode+on"));
+  assert.ok(faceOf("style", long).includes("claudectl://tip/output-style+learning"));
+  assert.ok(faceOf("session", FULL).includes("claudectl://tip/session+" + FULL.session_id + "+click+copies+id/do/"));
+});
+check("a tooltip word made only of non-ASCII drops whole (no trailing +)", () => {
+  assert.strictEqual(E.resolveTooltip(["agent", "{s.name}"], { s: { name: "审查" } }), "agent");     /* the word fills, then sanitizes to nothing */
+  assert.strictEqual(E.resolveTooltip(["agent", "{s.name}", "x"], { s: { name: "审查" } }), "agent+x");
+  assert.strictEqual(E.resolveTooltip(["agent", "{s.name}"], { s: { name: "ab审" } }), "agent+ab", "a word with some ASCII keeps its ASCII");
+});
+/* the handler splits the tip part on its last "/do/" and runs what follows as an action, so tooltip text (a
+   literal word or a reading) must never leave "/do/" in the tip: only the "/" that begins it is encoded (%2F) */
+const DO = /\/do\//gi;
+const doCount = uri => (uri.match(DO) || []).length;
+check("tooltip text can not make a hover-only link an action: the '/' that begins /do/ is encoded", () => {
+  const attack = "x/do/claudectl://copy/y";
+  const tipOnly = render({ atoms: [atom("label", "hi", 4)], tooltip: ["agent", "{s.name}"] }, { s: { name: attack } });
+  assert.strictEqual(tipOnly, link("claudectl://tip/agent+x%2Fdo/claudectl://copy/y", "hi") + "  ");
+  assert.strictEqual(doCount(tipOnly), 0);
+  assert.strictEqual(E.composeUri(E.resolveTooltip(["agent", "{s.name}"], { s: { name: attack } }), ""), "claudectl://tip/agent+x%2Fdo/claudectl://copy/y");
+  const withAction = render({ atoms: [atom("label", "hi", 4)], tooltip: ["agent", "{s.name}"], action: "claudectl://copy/real" }, { s: { name: attack } });
+  assert.strictEqual(withAction, link("claudectl://tip/agent+x%2Fdo/claudectl://copy/y/do/" + encodeURIComponent("claudectl://copy/real"), "hi") + "  ");
+  assert.strictEqual(doCount(withAction), 1, "the real action stays the only /do/");
+});
+check("tooltip /do/ guard: any case, literal words, adjacent and joined words, a trailing /do, the clip", () => {
+  const tip = (words, readings) => E.resolveTooltip(words, readings || {});
+  assert.strictEqual(tip(["a/DO/b", "c/Do/d"]), "a%2FDO/b+c%2FDo/d");
+  assert.strictEqual(tip(["/do/do/x"]), "%2Fdo%2Fdo/x", "every beginning is encoded, overlapping ones too");
+  assert.strictEqual(tip(["x/do", "/y"]), "x/do+/y", "a word ending /do: the join + keeps it from the next word's /");
+  assert.strictEqual(tip(["x", "a/do"]), "x+a%2Fdo", "a /do at the very end would meet the appended /do/");
+  assert.strictEqual(tip(["x/", "do/y"]), "x/+do/y", "a split across two words is not the sequence");
+  assert.strictEqual(tip(["x/ do/y"]), "x/+do/y");
+  assert.strictEqual(tip(["x/{s.a}"], { s: { a: "do/y" } }), "x%2Fdo/y", "text made by a reading filling a word");
+  const trailing = E.composeUri(tip(["see", "x/do"]), "claudectl://copy/z");
+  assert.strictEqual(doCount(trailing), 1, trailing);
+  /* legitimate slashes are untouched */
+  assert.strictEqual(tip(["C:/a/b", "5/5", "o/n", "dir/done/x", "/d/o/"]), "C:/a/b+5/5+o/n+dir/done/x+/d/o/");
+  /* a clip through an escape drops the stub instead of leaving a broken %2 */
+  const clipped = tip(["x".repeat(998) + "/do/y"]);
+  assert.strictEqual(clipped, "x".repeat(998));
+  assert.strictEqual(tip(["x".repeat(999) + "%"]), "x".repeat(999));
+});
+check("without statusline-contract.js, even unparseable stdin prints the named fix", () => {
+  const lonely = fs.mkdtempSync(path.join(os.tmpdir(), "statusline-alone-"));
+  try {
+    fs.copyFileSync(STATUSLINE, path.join(lonely, "statusline.js"));
+    for (const input of ["", "{", "[1,2", "\x00\x01"]) {
+      const run = spawnSync(process.execPath, [path.join(lonely, "statusline.js")], {
+        input, encoding: "utf8", env: { ...process.env, HOME: lonely, USERPROFILE: lonely, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1" } });
+      assert.strictEqual(run.status, 0);
+      assert.ok(run.stdout.includes("statusline-contract.js"), JSON.stringify(input) + " printed " + JSON.stringify(run.stdout));
+    }
+  } finally {
+    fs.rmSync(lonely, { recursive: true, force: true });
+  }
+});
+
+/* Task 8: workspace, git, pr, ci, transcript; and the legacy bridge is gone */
+const openUrl = p => (process.platform === "win32" ? "claudectl://open/" : "file://") + p.replace(/\\/g, "/");
+check("workspace readings: worktree, branch, chip, base", () => {
+  const wt = FULL.worktree;
+  assert.deepStrictEqual(sense("workspace", FULL), {
+    branch: wt.branch, branchShort: "f/dashboard-possibility-space", path: wt.path, pathUrl: openUrl(wt.path),
+    basename: "dashboard-possibility-space", folder: null, wtName: wt.name, wtChip: true,
+    repoOwner: null, repoName: null, repoUrl: null, baseBranch: "develop", baseTarget: openUrl(wt.original_cwd) });
+  const plain = sense("workspace", { workspace: { current_dir: "C:\\code\\my repo", repo: { owner: "o", name: "n" } } });
+  assert.deepStrictEqual([plain.branch, plain.folder, plain.basename, plain.wtChip], [null, "my repo", "my repo", false]);
+  assert.strictEqual(plain.pathUrl, openUrl("C:/code/my%20repo"));
+  assert.deepStrictEqual([plain.repoUrl, plain.repoOwner, plain.repoName], ["https://github.com/o/n", "o", "n"]);
+  const based = sense("workspace", { workspace: { current_dir: "C:\\x", repo: { owner: "o", name: "n" } }, worktree: { path: "C:\\x", branch: "feature/a b" } });
+  assert.strictEqual(based.baseTarget, "https://github.com/o/n/tree/feature/a%20b");
+  assert.strictEqual(sense("workspace", MINIMAL).path, null, "never absent, readings empty");
+});
+check("git readings from a scratch repo (zeros are null; clean; op)", () => withHome(home => {
+  const repo = path.join(home, "repo");
+  fs.mkdirSync(repo);
+  const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  if (git("init", "-q").status !== 0) return;                              /* no git on PATH: nothing to test */
+  const payload = { workspace: { current_dir: repo } };
+  assert.deepStrictEqual(sense("git", payload), { ahead: null, behind: null, staged: null, modified: null, untracked: null,
+    conflicts: null, stash: null, op: null, clean: true });
+  fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "a.txt");
+  fs.writeFileSync(path.join(repo, "b.txt"), "b\n");
+  fs.rmSync(path.join(home, ".claude", "dashboard-state"), { recursive: true, force: true });   /* drop the 15 s cache */
+  const dirty = sense("git", payload);
+  assert.deepStrictEqual([dirty.staged, dirty.untracked, dirty.clean], [1, 1, false]);
+  fs.writeFileSync(path.join(repo, ".git", "MERGE_HEAD"), "0".repeat(40) + "\n");
+  assert.strictEqual(sense("git", payload).op, "MERGE");
+  assert.strictEqual(sense("git", { workspace: { current_dir: home } }), null, "not a repo");
+  assert.strictEqual(sense("git", MINIMAL), null);
+}));
+check("pr and ci readings; merged or closed counts as absent", () => withHome((home, state) => {
+  assert.deepStrictEqual(sense("pr", FULL), { number: 12, url: FULL.pr.url, reviewState: "approved", checksUrl: FULL.pr.url + "/checks" });
+  assert.strictEqual(sense("ci", FULL), null, "no cache yet");
+  const cache = path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json");
+  writeJson(cache, { at: Date.now(), state: "OPEN", checks: { pass: 2, fail: 1, pending: 0, total: 3 } });
+  assert.deepStrictEqual(sense("ci", FULL), { pass: 2, fail: 1, pending: null, total: 3, tally: "2/3", checksUrl: FULL.pr.url + "/checks" });
+  for (const done of ["MERGED", "CLOSED"]) {
+    writeJson(cache, { at: Date.now(), state: done, checks: { pass: 3, fail: 0, pending: 0, total: 3 } });
+    assert.strictEqual(sense("pr", FULL), null, done);
+    assert.strictEqual(sense("ci", FULL), null, done);
+  }
+  assert.strictEqual(sense("pr", MINIMAL), null);
+  assert.strictEqual(sense("pr", { pr: { number: 3 } }), null, "no url");
+}));
+check("transcript readings", () => {
+  const tp = FULL.transcript_path;
+  assert.deepStrictEqual(sense("transcript", FULL), { path: tp, pathUrl: openUrl(tp), logsDir: path.win32.dirname(tp), logsUrl: openUrl(path.win32.dirname(tp)) });
+  assert.strictEqual(sense("transcript", { transcript_path: "bare.jsonl" }).logsUrl, null, "no folder to open");
+  assert.strictEqual(sense("transcript", MINIMAL), null);
+});
+check("navigation widgets", () => withHome((home, state) => {
+  const where = faceOf("where", FULL);
+  assert.ok(where.includes("⑂ f/dashboard-possibility-space") && where.includes(openUrl(FULL.worktree.path)));
+  assert.ok(E.stripAnsi(faceOf("folder", { workspace: { current_dir: "C:\\code\\proj" } })).startsWith("📂 proj"));
+  assert.ok(E.stripAnsi(faceOf("where", { workspace: { current_dir: "C:\\code\\proj" } })).trim() === "", "no branch: the branch widget is blank");
+  assert.ok(faceOf("pr", FULL).includes("\x1b[4;32m🔗 PR #12"), "approved: green link");
+  writeJson(path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json"), { at: Date.now(), checks: { pass: 2, fail: 1, pending: 0, total: 3 } });
+  const ci = faceOf("ci", FULL);
+  assert.ok(ci.includes(SGR.red + "2/3") && ci.includes("\x1b]8;;" + FULL.pr.url + "/checks\x1b\\"), "red rollup, opens the checks page");
+  const repo = { workspace: { current_dir: "C:\\x", repo: { owner: "o", name: "n" } } };
+  assert.ok(faceOf("repo", repo).includes("🌐 n") && faceOf("issues", repo).includes("https://github.com/o/n/issues"));
+  assert.strictEqual(E.stripAnsi(faceOf("issues", MINIMAL)).trim(), "", "no repo: no issues link");
+  assert.strictEqual(E.stripAnsi(faceOf("logs", FULL)).trim(), "[📒]");
+  assert.strictEqual(E.stripAnsi(faceOf("transcript", FULL)).trim(), "[📜]");
+  assert.strictEqual(E.stripAnsi(faceOf("base", FULL)).trim(), "[🌳]");
+}));
+check("workspace edge cases: chip only when names differ, host, branch needs a path", () => {
+  const same = sense("workspace", { worktree: { path: "C:\\w", branch: "wt", name: "wt" } });
+  assert.strictEqual(same.wtChip, false, "worktree named like its branch: no chip");
+  assert.strictEqual(sense("workspace", { workspace: { repo: { owner: "o", name: "n", host: "git.example.com" } } }).repoUrl, "https://git.example.com/o/n");
+  assert.deepStrictEqual([sense("workspace", { workspace: { git_worktree: "b" } }).branch, sense("workspace", { workspace: { git_worktree: "b" } }).branchShort], [null, null]);
+  assert.ok(faceOf("where", FULL).includes("\x1b[4;36m⑂"), "where is a link");
+});
+check("git: an op is never clean, and leads the face so it is never cut", () => withHome(home => {
+  const repo = path.join(home, "repo");
+  fs.mkdirSync(repo);
+  if (spawnSync("git", ["init", "-q"], { cwd: repo }).status !== 0) return;
+  fs.writeFileSync(path.join(repo, ".git", "MERGE_HEAD"), "0".repeat(40) + "\n");
+  assert.strictEqual(sense("git", { workspace: { current_dir: repo } }).clean, false);
+  const busy = { git: { ahead: 2, behind: 1, staged: 3, modified: 12, untracked: 9, conflicts: 1, stash: 1, op: "CHERRY-PICK", clean: false } };
+  assert.ok(E.stripAnsi(faceFrom("git", busy)).startsWith("CHERRY-PICK"));
+  /* both directions, on the same readings: the op is the face's first 11 cells when set, blank when not */
+  const calm = faceFrom("git", { git: Object.assign({}, busy.git, { op: null }) });
+  assert.strictEqual(E.stripAnsi(calm).slice(0, 11), " ".repeat(11), "no op: its cells stay blank");
+  assert.ok(!E.stripAnsi(calm).includes("CHERRY") && !calm.includes("CHERRY"), "no op: nothing of the old one");
+  const rebase = faceFrom("git", { git: { clean: true, op: "REBASE" } });
+  assert.ok(E.stripAnsi(rebase).startsWith("REBASE     "), "op on otherwise empty readings");
+  assert.ok(rebase.includes("claudectl://tip/git+REBASE"), "and in the tooltip");
+}));
+check("pr colors per review state; ci color order; total 0 absent", () => withHome((home, state) => {
+  const pr = review => faceOf("pr", Object.assign({}, FULL, { pr: Object.assign({}, FULL.pr, { review_state: review }) }));
+  assert.ok(pr("changes_requested").includes("\x1b[4;31m"));
+  assert.ok(pr("draft").includes("\x1b[2;4m"));
+  assert.ok(pr("pending").includes("\x1b[4;33m"));
+  assert.ok(pr("other").includes("\x1b[4;36m"), "unknown state: the plain link look");
+  assert.ok(!E.stripAnsi(faceOf("pr", Object.assign({}, FULL, { pr: { number: 100360, url: "https://x/pull/100360" } }))).includes("…"));
+  const ci = checks => faceFrom("ci", { ci: Object.assign({ checksUrl: "https://x/checks" }, checks) });
+  assert.ok(ci({ pass: 1, fail: 1, pending: 1, total: 3 }).includes(SGR.red + "1/3"), "a failure beats pending");
+  assert.ok(ci({ pass: 1, fail: null, pending: 2, total: 3 }).includes(SGR.yellow + "1/3"));
+  assert.ok(ci({ pass: 3, fail: null, pending: null, total: 3 }).includes(SGR.green + "3/3"));
+  writeJson(path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json"), { at: Date.now(), checks: { pass: 0, fail: 0, pending: 0, total: 0 } });
+  assert.strictEqual(sense("ci", FULL), null, "no checks at all");
+}));
+check("a broken manifest still prints the default bar, exit 0 (D11)", () => withHome(() => {
+  const broken = path.join(FIXTURES, "..", "..", "statusline", "no-such-user-file.json");
+  const run = spawnSync(process.execPath, [STATUSLINE], { input: JSON.stringify(FULL), encoding: "utf8",
+    env: { ...process.env, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1", DASHBOARD_JSON: broken, DASHBOARD_DEFAULT_JSON: "" } });
+  assert.strictEqual(run.status, 0, run.stderr);
+  assert.ok(E.stripAnsi(run.stdout).trim().length > 0 && E.stripAnsi(run.stdout).includes("42%"), JSON.stringify(run.stdout));
+}));
+check("the legacy bridge is gone: the bar is the manifest", () => {
+  const source = fs.readFileSync(STATUSLINE, "utf8");
+  for (const name of ["gitIntelText", "ciSegment", "PR_STYLE", "line2Parts", "function tip("]) assert.ok(!source.includes(name), name);
+  withHome(home => {
+    const oneRowFile = path.join(home, "one-row.json");
+    fs.writeFileSync(oneRowFile, JSON.stringify(oneRow([labelWidget("a", "a")])));
+    const run = spawnSync(process.execPath, [STATUSLINE], { input: JSON.stringify(FULL), encoding: "utf8",
+      env: { ...process.env, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1", DASHBOARD_JSON: oneRowFile } });
+    assert.strictEqual(run.stdout.trim().split("\n").length, 1, "a one-row manifest prints one line");
+  });
+});
+
+/* Task 9: the shipped default prints exactly its declared row widths on a
+   real payload, and is deployed and removed with the engine */
+check("shipped default on full.json: each line is exactly its row's declared width", () => withHome(() => {
+  const lines = E.renderBar(DEFAULT_MANIFEST, FULL, JSON.stringify(FULL), Date.now()).split("\n");
+  const widths = E.layoutBar(DEFAULT_MANIFEST, () => ({}), 0).filter(row => row.items.length > 0).map(row => row.used);
+  assert.deepStrictEqual(lines.map(E.cellWidth), widths);
+}));
+check("the fixture manifest is valid and prints every row on full.json", () => withHome(() => {
+  assert.deepStrictEqual(E.validateManifest(FIXTURE_MANIFEST), { ok: true });
+  const lines = E.renderBar(FIXTURE_MANIFEST, FULL, JSON.stringify(FULL), Date.now()).split("\n");
+  assert.deepStrictEqual(lines.map(E.cellWidth), E.layoutBar(FIXTURE_MANIFEST, () => ({}), 0).map(row => row.used));
+}));
+check("sensors.sample.json keys match git and ci", () => withHome((home, state) => {
+  writeJson(path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json"), { at: Date.now(), checks: { pass: 1, fail: 0, pending: 0, total: 1 } });
+  assert.deepStrictEqual(Object.keys(SAMPLE.ci).sort(), Object.keys(sense("ci", FULL)).sort());
+  const repo = path.join(home, "repo");
+  fs.mkdirSync(repo);
+  if (spawnSync("git", ["init", "-q"], { cwd: repo }).status !== 0) return;
+  assert.deepStrictEqual(Object.keys(SAMPLE.git).sort(), Object.keys(sense("git", { workspace: { current_dir: repo } })).sort());
+}));
+check("every sensor id has a sample, and every sample a sensor", () => {
+  const sampleIds = Object.keys(SAMPLE).filter(id => id !== "$comment").sort();
+  assert.deepStrictEqual(sampleIds, Object.keys(E.SENSORS).sort());
+});
+check("activate deploys dashboard.default.json; unregister and deactivate remove it", () => {
+  const read = rel => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+  assert.ok(read("skills/activate-dashboard/SKILL.md").includes("statusline/dashboard.default.json` → `~/.claude/dashboard.default.json"));
+  assert.ok(read("statusline/claudectl-unregister.ps1").includes("dashboard.default.json"));
+  assert.ok(read("skills/deactivate-dashboard/SKILL.md").includes("~/.claude/dashboard.default.json"));
+  assert.ok(!/\bv1\b|row 3/.test(read("skills/diagnose/SKILL.md")), "diagnose no longer mentions v1 or row 3");
+});
+
+/* activate's JSON-argument mode: run the skill's own bash block, as an agent
+   following it would, on the shipped default (it contains apostrophes), a
+   bad manifest, bad JSON, and an object that tries to inject a command */
+check("activate config-mode command: safe quoting, engine reasons", () => {
+  if (spawnSync("bash", ["-c", "true"]).status !== 0) return;              /* no bash here: nothing to test */
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "activate-dashboard", "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
+  const block = (skill.match(/```bash\n([\s\S]*?validateManifest[\s\S]*?)```/) || [])[1];
+  assert.ok(block && block.includes("<the object>"), "the command block with its <the object> placeholder");
+  const root = path.join(__dirname, "..").replace(/\\/g, "/");
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "config-mode-"));
+  /* as a script file: Windows mangles non-ASCII (the emoji) in a bash -c argument */
+  const runWith = object => {
+    fs.writeFileSync(path.join(cwd, "step.sh"), block.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, root).replace("<the object>", () => object));
+    return spawnSync("bash", ["step.sh"], { encoding: "utf8", cwd });
+  };
+  /* LF, as an agent pastes it (a CRLF checkout would hide the heredoc's end marker from bash) */
+  const shipped = fs.readFileSync(path.join(__dirname, "..", "statusline", "dashboard.default.json"), "utf8").replace(/\r\n/g, "\n");
+  assert.deepStrictEqual(JSON.parse(runWith(shipped).stdout), { ok: true });
+  assert.deepStrictEqual(JSON.parse(runWith('{"version":1,"row":[]}').stdout), { ok: false, reason: "version must be 2" });
+  assert.strictEqual(JSON.parse(runWith("{nope").stdout).ok, false, "bad JSON is a reason, not a stack trace");
+  const injected = runWith(`{"version":2,"rows":[],"widgets":[],"note":"a'; echo INJECTED > injected.txt; echo '"}`);
+  assert.deepStrictEqual(JSON.parse(injected.stdout), { ok: true });
+  assert.ok(!fs.existsSync(path.join(cwd, "injected.txt")), "the object is data, never shell");
+  fs.rmSync(cwd, { recursive: true, force: true });
+});
+
+/* the webapp previews with sensors.sample.json, so its keys must be the
+   engine's real reading keys (plan Task 9, checked per sensor as it lands) */
+[["identity", FULL], ["context", FULL], ["windows", FULL, { key: "five_hour" }], ["tokens", FULL], ["cost", FULL], ["pet", FULL],
+ ["session", FULL], ["churn", FULL], ["modes", FULL], ["workspace", FULL], ["pr", FULL], ["transcript", FULL]]
+  .forEach(([id, payload, args]) =>
+    check("sensors.sample.json keys match the " + id + " sensor", () =>
+      assert.deepStrictEqual(Object.keys(SAMPLE[id]).sort(), Object.keys(sense(id, payload, args)).sort())));
+/* the stateful ones need a seeded home to be present at all */
+check("sensors.sample.json keys match burn, cache, stale, account", () => withHome((home, state) => {
+  writeJson(path.join(state, FULL.session_id + ".json"), [{ t: Date.now() - 300000, five_hour_used: 20, seven_day_used: 60 }]);
+  const transcript = path.join(home, "t.jsonl");
+  fs.writeFileSync(transcript, JSON.stringify({ timestamp: new Date().toISOString(), message: { usage: { input_tokens: 1 } } }) + "\n");
+  fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@b.c" } }));
+  const live = { burn: sense("burn", FULL), cache: sense("cache", { transcript_path: transcript }), stale: sense("stale", FULL), account: sense("account", FULL) };
+  for (const id of Object.keys(live)) assert.deepStrictEqual(Object.keys(SAMPLE[id]).sort(), Object.keys(live[id]).sort(), id);
+}));
+
+/* ---------- catalog (atoms plan Task 1; lean D14, D15, D18) ---------- */
+check("formatValue adds the catalog ornament", () => {
+  assert.strictEqual(E.formatValue("context.percent", SAMPLE), "42%");
+  assert.strictEqual(E.formatValue("cost.usd", SAMPLE), "$3.42");          // already text: no ornament
+});
+check("formatValue is empty, ornament too, for an empty reading", () => {
+  assert.strictEqual(E.formatValue("git.behind", SAMPLE), "");             // null in the sample
+  assert.strictEqual(E.formatValue("nope.nothing", SAMPLE), "");
+});
+check("no ornamented reading already carries its mark", () => {
+  for (const [ref, mark] of Object.entries(E.CATALOG.ornaments)) {
+    const text = String(E.readingOf(ref, SAMPLE));
+    assert.ok(text !== "undefined", ref + " is not in the sample");
+    if (mark.before) assert.ok(!text.startsWith(mark.before), ref);        // "$3.42" + "$" would print "$$3.42"
+    if (mark.after) assert.ok(!text.endsWith(mark.after), ref);
+  }
+});
+check("every glyph set reads a reading the sample has", () => {
+  for (const [id, set] of Object.entries(E.CATALOG.glyphSets))
+    for (const ref of [set.on, ...set.stops.map(stop => stop.on).filter(Boolean)])
+      assert.ok(E.readingOf(ref, SAMPLE) !== undefined, id + " reads " + ref);   // the full ref: 24 sets were rewritten by hand
+});
+check("suggested width holds 100%", () => {
+  assert.ok(E.suggestedWidth({ value: "context.percent" }, SAMPLE) >= 4);
+});
+check("suggested widths for label and glyph", () => {
+  assert.strictEqual(E.suggestedWidth({ label: "Σ " }, SAMPLE), 2);
+  assert.strictEqual(E.suggestedWidth({ glyph: "medal" }, SAMPLE), 2);
+  assert.strictEqual(E.suggestedWidth({ glyph: "no-such-set" }, SAMPLE), 1, "an unknown set prints blank: one cell, not the length of its name");
+});
+
+check("glyphSetOf resolves ids and inline sets, else null", () => {
+  assert.strictEqual(E.glyphSetOf("medal"), E.CATALOG.glyphSets.medal);
+  const inline = { on: "cost.rate", stops: [{ glyph: "x" }] };
+  assert.strictEqual(E.glyphSetOf(inline), inline);
+  assert.strictEqual(E.glyphSetOf("nope"), null);
+  assert.strictEqual(E.glyphSetOf(42), null);
+  assert.strictEqual(E.glyphSetOf({}), null);
+});
+check("every catalog width and ornament names a reading the sample has", () => {
+  for (const ref of [...Object.keys(E.CATALOG.widths), ...Object.keys(E.CATALOG.ornaments)])
+    assert.ok(E.readingOf(ref, SAMPLE) !== undefined, ref + " is not in the sample");
+});
+check("suggested width of a percent reading holds 100%, and the unrounded ones 100.0%", () => {
+  for (const ref of ["context.used", "context.remaining", "windows.used", "burn.sevenDayUsed", "context.usablePct", "tokens.cacheHit"])
+    assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) >= E.cellWidth("100.0%"), ref);
+  for (const ref of ["context.percent", "windows.remaining", "cost.apiShare"])      /* whole numbers */
+    assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) >= E.cellWidth("100%"), ref);
+});
+/* every reading the sample holds, as a dotted id (objects descend; a list is one reading) */
+const sampleReadingIds = (object, prefix) => Object.entries(object).flatMap(([key, value]) =>
+  key === "$comment" ? [] : value && typeof value === "object" && !Array.isArray(value)
+    ? sampleReadingIds(value, prefix + key + ".") : [prefix + key]);
+check("every sample reading, printed as a value atom, fits its suggested width with no ellipsis", () => {
+  const ids = sampleReadingIds(SAMPLE, "");
+  assert.ok(ids.length > 100, "the sample is walked: " + ids.length);
+  for (const ref of ids) {
+    const text = E.formatValue(ref, SAMPLE);
+    const width = E.suggestedWidth({ value: ref }, SAMPLE);
+    assert.ok(E.cellWidth(text) <= width, ref + " prints " + JSON.stringify(text) + " in " + width);
+    assert.strictEqual(E.fitText(text, width).trimEnd(), text, ref);
+  }
+});
+check("a reading that is null in the sample still gets a usable suggested width", () => {
+  for (const ref of sampleReadingIds(SAMPLE, "").filter(id => E.readingOf(id, SAMPLE) === null))
+    assert.ok(E.suggestedWidth({ value: ref }, SAMPLE) > 1, ref + " proposes 1 cell");
+  assert.ok(E.suggestedWidth({ value: "git.op" }, SAMPLE) >= E.cellWidth("CHERRY-PICK"));
+});
+/* the shipped default is the showcase: where a value atom reads a reading the catalog sizes, the two agree.
+   Deliberate exceptions, each with its reason. */
+const DEFAULT_WIDTH_EXCEPTIONS = {
+  "windows.resetStamp": "the default's 5h widget shows only the H:MM stamp (5 cells); the catalog width holds the 7-day M/D H:MM stamp too"
+};
+check("the shipped default's value atoms have the catalog's suggested width (listed exceptions aside)", () => {
+  let compared = 0;
+  for (const item of DEFAULT_MANIFEST.rows.flatMap(row => row.items))
+    for (const atom of item.atoms || []) {
+      if (typeof atom.value !== "string" || !Object.prototype.hasOwnProperty.call(E.CATALOG.widths, atom.value)) continue;
+      if (DEFAULT_WIDTH_EXCEPTIONS[atom.value]) { assert.ok(atom.width <= E.CATALOG.widths[atom.value], atom.value); continue; }
+      assert.strictEqual(E.CATALOG.widths[atom.value], atom.width, item.id + " " + atom.value);
+      compared++;
+    }
+  assert.ok(compared >= 15, "compared " + compared);
+});
+
+/* 13. the showcase default (plan Task 4; lean §3.1, D19)
+       The shipped dashboard.default.json is a marquee example, not a limit:
+       these checks pin the showcase's faces, so a change to the showcase
+       changes them on purpose. Every expected string is spec §3.1, rendered
+       from sensors.sample.json (trailing pad cells are trimmed). */
+const SHOWCASE_ROWS = [
+  "🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐉 +120  -30",
+  "NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory │ ⑂ f/dashboard-possibility-space   ↑2  ●3  ✚1     │ 🔗 PR #12     🚦 5/5    │ 📁 [📒] [📜] 12:05"
+];
+/* the face of the items from widget `first` to widget `last` (inclusive, separators between kept) */
+function showcaseFace(first, last, readings) {
+  const items = DEFAULT_MANIFEST.rows.flatMap(row => row.items);
+  const ids = items.map(item => item.id);
+  const from = ids.indexOf(first), to = ids.indexOf(last);
+  assert.ok(from >= 0 && to >= from, first + ".." + last + " not in the showcase");
+  return E.previewRows(oneRow(items.slice(from, to + 1), { separators: DEFAULT_MANIFEST.separators }), readings, 0)[0].trimEnd();
+}
+/* a clean repo with no agent: the git sensor reports each count as null at zero
+   (gitSensor), and the agent reading is null */
+const CLEAN_REPO = Object.assign({}, SAMPLE, {
+  git: { ahead: null, behind: null, staged: null, modified: null, untracked: null, conflicts: null, stash: null, op: null, clean: true },
+  modes: Object.assign({}, SAMPLE.modes, { agentName: null, agentShort: null })
+});
+
+/* each printed row must fit the budget its own manifest row declares (not a copied 150) */
+check("showcase is two rows within budget", () => {
+  const rows = E.previewRows(DEFAULT_MANIFEST, SAMPLE, 0);
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(DEFAULT_MANIFEST.rows.length, 2);
+  rows.forEach((row, index) => {
+    const budget = DEFAULT_MANIFEST.rows[index].budget;
+    assert.ok(Number.isInteger(budget) && budget > 0, "row " + index + " declares a budget");
+    assert.ok(E.cellWidth(row) <= budget, "row " + index + ": " + E.cellWidth(row) + " cells > " + budget);
+  });
+});
+check("showcase passes validation", () => assert.deepStrictEqual(E.validateManifest(DEFAULT_MANIFEST), { ok: true }));
+check("showcase face: the model (badge, gauge, trap)", () =>
+  assert.strictEqual(showcaseFace("badge", "trap", SAMPLE), "🏆● ▅ 42%  ⚠"));
+check("showcase face: the usage windows", () =>
+  assert.strictEqual(showcaseFace("window-5h", "window-7d", SAMPLE), "5h 77% 14:40 7d 77%"));
+check("showcase face: the burn", () =>
+  assert.strictEqual(showcaseFace("burn", "burn", SAMPLE), "🔋 4.2%/h → 18:40"));
+check("showcase face: tokens, cost, spend, clock, cache", () =>
+  assert.strictEqual(showcaseFace("tokens", "cache", SAMPLE), "Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12"));
+check("showcase face: the session, the pet, the churn", () =>
+  assert.strictEqual(showcaseFace("session", "churn", SAMPLE), "dashboard-possibility  🐉 +120  -30"));
+check("showcase face: the modes", () =>
+  assert.strictEqual(showcaseFace("vim", "style", SAMPLE), "NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory"));
+check("showcase face: the branch and the git counts", () =>
+  assert.strictEqual(showcaseFace("branch", "git", SAMPLE), "⑂ f/dashboard-possibility-space   ↑2  ●3  ✚1"));
+check("showcase face: the pull request and CI", () =>
+  assert.strictEqual(showcaseFace("pr", "ci", SAMPLE), "🔗 PR #12     🚦 5/5"));
+check("showcase face: the links and the stale stamp", () =>
+  assert.strictEqual(showcaseFace("cwd", "stale", SAMPLE), "📁 [📒] [📜] 12:05"));
+check("showcase stale stamp fits a live reading: hours and minutes, never cut", () => {
+  const live = Object.assign({}, SAMPLE, { stale: { stamp: "23:59:59", hm: "23:59", frozen: false, frozenFor: null } });
+  assert.strictEqual(showcaseFace("stale", "stale", live), "23:59");
+});
+check("showcase: the two whole rows equal spec 3.1", () =>
+  assert.deepStrictEqual(E.previewRows(DEFAULT_MANIFEST, SAMPLE, 0).map(row => row.trimEnd()), SHOWCASE_ROWS));
+/* With every sensor absent, each widget prints the placeholder frame (◐ at tick 0)
+   in its first cell and pads to its own width; separators stay. Exact rows pin
+   every widget's width and that none of them goes blank or hides. */
+check("showcase with no readings shows placeholders, not blank rows", () => {
+  assert.deepStrictEqual(E.previewRows(DEFAULT_MANIFEST, {}, 0).map(row => row.trimEnd()), [
+    "◐   ◐      ◐ │ ◐            ◐       │ ◐                  │ ◐           ◐        ◐         ◐         ◐        │ ◐                      ◐  ◐",
+    "◐      ◐  ◐  ◐               ◐              │ ◐                                ◐               │ ◐             ◐         │ ◐  ◐    ◐    ◐"
+  ]);
+});
+/* The real path: real sensors on an empty payload (what a first render with no
+   session data sees). Real sensors are not all absent here: the model badge falls
+   back to the plain medal and the effort dot, the modes and the stale clock
+   answer, and the workspace link widget goes blank. The clock (HH:MM, the last
+   five cells) is the only moving part, so it is matched by pattern. HOME points
+   at a throwaway directory so no real settings or state leak in. */
+check("showcase through the real engine on an empty payload", () => withHome(() => {
+  const rows = E.stripAnsi(E.renderBar(DEFAULT_MANIFEST, {}, "", 0)).split("\n");
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].trimEnd(),
+    "🎖️· ◐      ◐ │ ◐            ◐       │ ◐                  │ ◐           ◐        ◐         ◐         ◐        │ ◐                      ◐  ◐");
+  assert.match(rows[1], /\d\d:\d\d$/, "the row ends on the stale clock");
+  assert.strictEqual(rows[1].replace(/\d\d:\d\d$/, "HH:MM"),
+    "                                            │                                  ◐               │ ◐             ◐         │    ◐    ◐    HH:MM");
+}));
+check("showcase on a clean repo shows no stray marks", () => {
+  for (const id of ["git", "agent"])
+    assert.strictEqual(showcaseFace(id, id, CLEAN_REPO), id === "git" ? "✔" : "", id + ": the clean mark alone for git, only blanks otherwise");
+  const row = E.previewRows(DEFAULT_MANIFEST, CLEAN_REPO, 0)[1];
+  for (const mark of ["↑", "●", "✚", "🤖"]) assert.ok(!row.includes(mark), mark);
+  /* and the blank widgets carry no link: the engine prints no OSC 8 envelope for them */
+  const painted = id => withSensors(CLEAN_REPO, () => {
+    const item = DEFAULT_MANIFEST.rows.flatMap(r => r.items).find(i => i.id === id);
+    return E.renderBar(oneRow([item], { separators: DEFAULT_MANIFEST.separators }), {}, "", 0);
+  });
+  assert.ok(!painted("agent").includes("\x1b]8;"), "agent must carry no link");
+  /* the clean mark keeps the git tooltip reachable on a clean repo (user, 2026-12-10) */
+  assert.ok(painted("git").includes("\x1b]8;;claudectl://tip/git") && painted("git").includes("clean"), "git on a clean repo carries its tooltip");
+});
+/* The vanishing-marks rule for the other marks: with the output style, the
+   branch, the workspace path and the transcript readings empty, 🎨 ⑂ 📁 [📒] [📜]
+   must not appear and those widgets print only blanks. This catches a mark
+   turned into a fixed label atom, which would print with no reading behind it. */
+check("showcase: marks tied to a reading vanish with it (🎨 ⑂ 📁 [📒] [📜])", () => {
+  const EMPTY_MARKS = clone(SAMPLE);
+  EMPTY_MARKS.modes.style = null;
+  Object.assign(EMPTY_MARKS.workspace, { branch: null, branchShort: null, path: null, pathUrl: null });
+  Object.assign(EMPTY_MARKS.transcript, { path: null, pathUrl: null, logsDir: null, logsUrl: null });
+  const row = E.previewRows(DEFAULT_MANIFEST, EMPTY_MARKS, 0)[1];
+  for (const mark of ["🎨", "⑂", "📁", "[📒]", "[📜]"]) assert.ok(!row.includes(mark), mark + " on " + JSON.stringify(row));
+  for (const id of ["style", "branch", "cwd", "logs", "transcript"])
+    assert.strictEqual(showcaseFace(id, id, EMPTY_MARKS), "", id + " prints only blanks");
+});
+
+/* Every {sensor.reading} in a tooltip, an action or a colour template must be a
+   key sensors.sample.json has (a null value counts: the key exists), and every
+   {@set} / {@set.field} must name a catalog glyph set whose stops carry that field
+   (`say` is a word list, `glyph` the default). A typo such as {stale.nope} would
+   otherwise drop its tooltip word or action silently at run time. */
+const templateRefs = text => [...String(text).matchAll(/\{([^{}]+)\}/g)].map(match => match[1].trim());
+const flatStrings = value => (Array.isArray(value) ? value.flatMap(flatStrings) : typeof value === "string" ? [value] : []);
+const hasKeyPath = (root, keys) => keys.every(key => {
+  const found = root !== null && typeof root === "object" && Object.prototype.hasOwnProperty.call(root, key);
+  if (found) root = root[key];
+  return found;
+});
+/* a colour is a catalog set id (colour comes from a stop) or a plain name / template */
+const isColorSetId = color => Object.prototype.hasOwnProperty.call(E.CATALOG.glyphSets, color);
+const showcaseTemplates = () => DEFAULT_MANIFEST.rows.flatMap(row => row.items).filter(item => item.id).flatMap(item => [
+  ...flatStrings(item.tooltip).map(text => ({ id: item.id, where: "tooltip", text })),
+  ...(typeof item.action === "string" ? [{ id: item.id, where: "action", text: item.action }] : []),
+  ...item.atoms.filter(atom => typeof atom.color === "string" && !isColorSetId(atom.color)).map(atom => ({ id: item.id, where: "color", text: atom.color }))
+]);
+check("showcase: every template reference resolves to a sample reading or a catalog set", () => {
+  const templates = showcaseTemplates();
+  assert.ok(templates.length > 40, "the showcase carries many templates: " + templates.length);
+  for (const { id, where, text } of templates) for (const ref of templateRefs(text)) {
+    const label = id + " " + where + " {" + ref + "}";
+    if (ref.charAt(0) === "@") {
+      const [setId, field = "glyph"] = ref.slice(1).split(".");
+      assert.ok(isColorSetId(setId), label + ": no such catalog set");
+      const stops = E.CATALOG.glyphSets[setId].stops;
+      assert.ok(stops.some(stop => field === "say" ? Array.isArray(stop.say) : typeof stop[field] === "string"), label + ": no stop carries that field");
+    } else assert.ok(hasKeyPath(SAMPLE, ref.split(".")), label + ": not in sensors.sample.json");
+  }
+});
+
+/* Which widgets carry a tooltip and which an action is a design decision: the
+   lists are explicit, so dropping or adding either one is a visible change. */
+check("showcase: which widgets carry a tooltip, which an action", () => {
+  const items = DEFAULT_MANIFEST.rows.flatMap(row => row.items).filter(item => item.id);
+  assert.deepStrictEqual(items.filter(item => item.tooltip !== undefined).map(item => item.id), [
+    "badge", "gauge", "trap", "window-5h", "window-7d", "burn", "tokens", "cost", "spend", "clock", "cache", "session", "pet", "churn",
+    "vim", "thinking", "fast", "agent", "style", "git", "stale"
+  ]);
+  assert.deepStrictEqual(items.filter(item => item.action !== undefined).map(item => item.id),
+    ["session", "branch", "pr", "ci", "cwd", "logs", "transcript"]);
+});
+
+/* The exact link each kind of widget resolves to with the sample readings:
+   a tooltip alone is claudectl://tip/<words>, an action alone is the action, both
+   is tip + "/do/" + the encoded action. */
+check("showcase: resolved links for a tooltip, an action, and both", () => {
+  const uriOf = id => E.resolveWidget(DEFAULT_MANIFEST.rows.flatMap(row => row.items).find(item => item.id === id), DEFAULT_MANIFEST, SAMPLE, 0).uri;
+  assert.strictEqual(uriOf("badge"), "claudectl://tip/model+Fable+5+effort+high+v2.0.32");
+  assert.strictEqual(uriOf("pr"), "https://github.com/you/my-repo/pull/12");
+  assert.strictEqual(uriOf("session"),
+    "claudectl://tip/session+0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b+click+copies+id/do/claudectl%3A%2F%2Fcopy%2F0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b");
+});
+
+/* Link dress (underline, link colour) is a per-widget choice: pinned as a list. */
+check("showcase: which widgets wear the link dress", () =>
+  assert.deepStrictEqual(DEFAULT_MANIFEST.rows.flatMap(row => row.items).filter(item => item.dress === "link").map(item => item.id),
+    ["branch", "pr", "cwd", "logs", "transcript"]));
+
+/* Every atom colour must be something the engine can paint: a catalog set with a
+   stop that carries a colour, a "256:N" template that fills to a valid index, or a
+   colour name the engine turns into an escape code (asked of the engine itself:
+   a name it does not know prints bare). */
+check("showcase: every atom colour is a known name, a 256: form, or a colour set", () => {
+  const colors = DEFAULT_MANIFEST.rows.flatMap(row => row.items).filter(item => item.id).flatMap(item => item.atoms.filter(atom => atom.color !== undefined).map(atom => ({ id: item.id, color: atom.color })));
+  assert.ok(colors.length > 15, "the showcase colours many atoms: " + colors.length);
+  const colorOf = (color) => E.resolveWidget({ id: "probe", atoms: [{ label: "x", color, width: 1 }] }, DEFAULT_MANIFEST, SAMPLE, 0).segments[0].color;
+  for (const { id, color } of colors) {
+    assert.strictEqual(typeof color, "string", id + ": colour is a string");
+    if (isColorSetId(color)) assert.ok(E.CATALOG.glyphSets[color].stops.some(stop => typeof stop.color === "string"), id + ": set " + color + " has no colour stop");
+    else if (/^256:/.test(color)) assert.match(colorOf(color), /^256:\d{1,3}$/, id + ": " + color + " fills to a 256 index");
+    else assert.ok(E.renderBar(oneRow([{ id: "probe", atoms: [{ label: "x", color, width: 1 }] }]), {}, "", 0).includes("\x1b["), id + ": unknown colour name " + color);
+  }
+});
+
+/* The painted escape codes of three representative widgets (the link envelope is
+   stripped; the codes are what is pinned): plain named colours, a link-dress set
+   colour, and a 256 index filled from the session's hue. */
+check("showcase: painted codes for churn, pr and session", () => {
+  const withoutLinks = text => text.replace(/\x1b\]8;[^\x07\x1b]*(?:\x1b\\|\x07)/g, "");
+  const painted = id => withSensors(SAMPLE, () => withoutLinks(E.renderBar(oneRow([DEFAULT_MANIFEST.rows.flatMap(row => row.items).find(item => item.id === id)], { separators: DEFAULT_MANIFEST.separators }), {}, "", 0)));
+  assert.strictEqual(painted("churn"), "\x1b[32m+120\x1b[39m  \x1b[31m-30\x1b[39m    ");
+  assert.strictEqual(painted("pr"), "\x1b[4;32m🔗 PR #12\x1b[24;39m    ");
+  assert.strictEqual(painted("session"), "\x1b[38;5;143mdashboard-possibility\x1b[39m ");
+});
+
+/* Declared widths, widget by widget (spec 3.1). The face checks above trim the
+   row's end, so without this a row-final width could change unnoticed. */
+check("showcase: every widget's declared width is the one in spec 3.1", () => {
+  const declared = DEFAULT_MANIFEST.rows.map(row => row.items.filter(item => item.id).map(item => item.id + " " + E.widgetWidth(item)).join(", "));
+  assert.deepStrictEqual(declared, [
+    "badge 3, gauge 6, trap 1, window-5h 12, window-7d 7, burn 18, tokens 11, cost 8, spend 9, clock 9, cache 8, session 22, pet 2, churn 13",
+    "vim 6, thinking 2, fast 2, agent 15, style 14, branch 32, git 15, pr 13, ci 9, cwd 2, logs 4, transcript 4, stale 5"
+  ]);
+});
+/* The widths were widened so ordinary large values print whole (user, 2026-12-10):
+   no ellipsis anywhere on the bar for these readings. */
+check("showcase: realistic large values print uncut", () => {
+  const large = JSON.parse(JSON.stringify(SAMPLE));
+  Object.assign(large.git, { ahead: 105, staged: 123, modified: 14 });
+  large.pr.number = 1234; large.ci.tally = "99/100";
+  large.churn = { added: 1000, removed: 10000 }; large.cache.left = "59:59";
+  large.modes.agentShort = "code-reviewe"; large.tokens.total = 12345678; large.cost.usd = "$1234.56";
+  const rows = E.previewRows(DEFAULT_MANIFEST, large, 0);
+  for (const row of rows) assert.ok(!row.includes("…"), JSON.stringify(row));
+  for (const text of ["Σ 12345678", "$1234.56", "🔥 59:59", "+1000 -10000", "🤖 code-reviewe", "↑105●123✚14", "PR #1234", "🚦 99/100"])
+    assert.ok(rows.join("\n").includes(text), text);
+  for (const row of rows) assert.ok(E.cellWidth(row) <= 150, "within the 150 budget");
 });
 
 console.log(pass + " passed, " + fail + " failed");
