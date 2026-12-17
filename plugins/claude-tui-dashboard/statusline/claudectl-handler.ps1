@@ -40,10 +40,14 @@
 #           ";" (Windows Terminal splits on it), a prompt with ; & | ` or a
 #           line break, a prompt starting with "-" (it would be a claude
 #           flag), a prompt over $script:SpawnPromptMax chars (the dialog
-#           could not show it all). Arguments are passed as arrays (never
-#           string-interpolated command lines) and what is left of the
-#           prompt is stripped of quotes/control chars so it cannot break out
-#           of its quoted argument.
+#           could not show it all). What is left of the prompt is stripped of
+#           quotes (ASCII and curly) and control chars, and Get-SpawnLaunch
+#           builds the one argument string Start-Process gets: for wt every
+#           argument is double-quoted by ConvertTo-QuotedArg (Windows argv
+#           rules, a trailing backslash run doubled); for the PowerShell
+#           fallback the prompt is one single-quoted string, quotes doubled.
+#           The dryrun prints that exact string (launch=…), and
+#           CLAUDECTL_LAUNCHER=wt|powershell forces a launcher for tests.
 #   The verb list itself ($script:ClaudectlVerbs) is shared with
 #   statusline-contract.js, which never prints a link to any other verb.
 # Nothing here may ever delete, write files, or execute attacker-controlled
