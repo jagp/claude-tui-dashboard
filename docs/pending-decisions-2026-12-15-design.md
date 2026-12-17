@@ -249,10 +249,12 @@ the decision is **one always-latest page that states its version**.
 - **Q6 — vsexplorer behaviour: A.** Reuse the current window (`code -r
   <path>`). A folder is added to the Explorer view. A file opens in a tab and
   is revealed in Explorer. A nonexistent path does nothing, as with `open`.
-  *Built 2026-12-17 (8bd567c):* `code -r` on a folder would replace the
-  window's workspace, which reloads the window and ends its terminals, so a
-  folder uses `code -a` (adds it to the window, as option A says) and a file
-  uses `code -r`. A path with `%` is refused, because `code` is `code.cmd` and
+  *Built 2026-12-17 (8bd567c):* a folder uses `code -a` and a file uses
+  `code -r`. `code --help` says `-a` adds a folder to the last active window
+  (what option A describes), while `-r` on a folder opens it *as* that
+  window's workspace, likely reloading the window and its terminals. Neither
+  was run against a live window: whether `-a` also reloads a single-folder
+  window is **not yet checked**. A path with `%` is refused, because `code` is `code.cmd` and
   cmd expands `%NAME%` even inside quotes. With no `code` on PATH the handler
   shows one OK dialog.
 - **Q7 — Activating twice: A.** Activate recognises its own deployed
