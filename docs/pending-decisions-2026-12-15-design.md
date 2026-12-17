@@ -97,8 +97,23 @@ closed: nothing runs, and the handler says why.
 - **C lost**: it throws away a working feature, including the skill-launch
   buttons the August docs wanted (for example, spawn with `/security-review`).
 
-Implementation notes: the dialog must truncate very long prompts, so the
-person may still not see all of a very long prompt. The two rules (what the
+Implementation notes: the dialog never truncates. A prompt over 500
+characters is refused instead, so the person always sees the whole prompt.
+
+**Built 2026-12-16 (feature/security-allowlist), with three refusals added
+beyond the decision. Each can be overridden:** a prompt over 500 characters,
+a prompt starting with `-` once quotes and control characters are cleaned
+away (`claude` would read it as a flag, for example
+`--dangerously-skip-permissions`), and a folder containing `;` (Windows
+Terminal splits there too). The review also found and fixed two quoting
+holes in the launch itself:
+- a drive-root folder (`"C:\"`) or a prompt ending in `\` escaped its own
+  closing quote under the Windows argv rules;
+- the PowerShell fallback treated curly single quotes as quotes, so
+  `x’ $(calc) ‘` could close the string.
+
+Tests split the exact command line the way `wt` (CommandLineToArgvW) and
+PowerShell (PSParser) do. The two rules (what the
 dialog shows and what the filter refuses) live in the handler and must stay
 in step.
 

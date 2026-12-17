@@ -1475,5 +1475,104 @@ check("showcase: realistic large values print uncut", () => {
   for (const row of rows) assert.ok(E.cellWidth(row) <= 150, "within the 150 budget");
 });
 
+/* ---------- which actions may be links (grill 2026-12-16 Q1, Q4) ----------
+   statusline-contract.js isAllowedAction: claudectl://<handler verb>/ on
+   Windows, file:/// (no host) elsewhere, https://<host> everywhere. */
+check("allowlist: the shapes each platform accepts", () => {
+  const cases = [
+    /* action                                   windows  other */
+    ["https://github.com/o/r/pull/1",             true,    true],
+    ["HTTPS://GitHub.com/o/r",                     true,    true],
+    ["claudectl://open/C:/Users/x",                true,    false],
+    ["claudectl://copy/abc",                       true,    false],
+    ["claudectl://spawn/C:/x/prompt/hi",           true,    false],
+    ["claudectl://tip/t/do/x",                     true,    false],
+    ["CLAUDECTL://Open/C:/x",                      true,    false],
+    ["file:///home/u/x",                           false,   true],
+    ["file://evil-host/share",                     false,   false],   /* a host: SMB / NTLM on Windows */
+    ["file://C:/x",                                false,   false],
+    ["claudectl://delete/C:/x",                    false,   false],   /* a verb the handler lacks */
+    ["claudectl://vsexplorer/C:/x",                false,   false],   /* not built yet: joins the list when it is */
+    ["claudectl:open/C:/x",                        false,   false],
+    ["claudectl://open",                           false,   false],
+    ["http://example.com",                         false,   false],
+    ["https://",                                   false,   false],
+    ["https:///x",                                 false,   false],
+    ["https://good.com@evil.com/x",                false,   false],   /* userinfo hides the real host */
+    ["https:example.com",                          false,   false],
+    ["search-ms:query=x",                          false,   false],
+    ["vscode://ext.id/run",                        false,   false],
+    ["javascript:alert(1)",                        false,   false],
+    [" https://x.com",                             false,   false],   /* anchored: nothing in front */
+    ["",                                           false,   false]
+  ];
+  for (const [action, windows, other] of cases) {
+    assert.strictEqual(E.isAllowedAction(action, "windows"), windows, "windows: " + JSON.stringify(action));
+    assert.strictEqual(E.isAllowedAction(action, "other"), other, "other: " + JSON.stringify(action));
+    assert.strictEqual(E.isAllowedAction(action), windows, "default is windows: " + JSON.stringify(action));
+  }
+});
+
+check("allowlist: a disallowed action prints its atoms but makes no link", () => {
+  const def = { id: "a", dress: "link", action: "search-ms:query=x", atoms: [{ label: "hi", width: 2 }] };
+  const shown = E.resolveWidget(def, { version: 2 }, {}, 0, "windows");
+  assert.deepStrictEqual([shown.text, shown.uri, shown.action, shown.dress], ["hi", "", "", "plain"]);
+  /* with a tooltip the link stays, as a pure tip: no /do/ part */
+  const tipped = E.resolveWidget(Object.assign({ tooltip: ["t"] }, def), { version: 2 }, {}, 0, "windows");
+  assert.strictEqual(tipped.uri, "claudectl://tip/t");
+});
+
+check("allowlist: a filled reading is judged, not the template", () => {
+  const def = { id: "a", dress: "link", action: "{s.u}", atoms: [{ label: "hi", width: 2 }] };
+  const bad = E.resolveWidget(def, { version: 2 }, { s: { u: "ms-settings:" } }, 0, "windows");
+  const good = E.resolveWidget(def, { version: 2 }, { s: { u: "https://x.com/p" } }, 0, "windows");
+  assert.deepStrictEqual([bad.uri, good.uri], ["", "https://x.com/p"]);
+});
+
+check("allowlist: the platform decides claudectl:// vs file:///", () => {
+  const def = action => ({ id: "a", dress: "link", action, atoms: [{ label: "hi", width: 2 }] });
+  assert.strictEqual(E.resolveWidget(def("claudectl://open/C:/x"), { version: 2 }, {}, 0, "other").uri, "");
+  assert.strictEqual(E.resolveWidget(def("file:///home/x"), { version: 2 }, {}, 0, "other").uri, "file:///home/x");
+  assert.strictEqual(E.resolveWidget(def("file:///C:/x.bat"), { version: 2 }, {}, 0, "windows").uri, "");
+  /* layoutBar passes it through to every widget */
+  const manifest = { version: 2, rows: [{ budget: 10, items: [def("file:///home/x")] }] };
+  assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "other")[0].items[0].widget.uri, "file:///home/x");
+  assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "windows")[0].items[0].widget.uri, "");
+});
+
+check("allowlist: every catalog action and the shipped default pass on their own platform", () => {
+  const sample = { pr: { url: "https://github.com/o/r/pull/1" }, ci: { checksUrl: "https://github.com/o/r/pull/1/checks" },
+    workspace: { pathUrl: "claudectl://open/C:/x", repoUrl: "https://github.com/o/r", baseTarget: "https://github.com/o/r/tree/develop" },
+    transcript: { logsUrl: "claudectl://open/C:/logs" }, session: { id: "abc" } };
+  for (const entry of E.CATALOG.actions) {
+    const def = { id: "a", action: entry.template, atoms: [{ label: "hi", width: 2 }] };
+    assert.notStrictEqual(E.resolveWidget(def, { version: 2 }, sample, 0, "windows").action, "", entry.id);
+  }
+  assert.deepStrictEqual(E.disallowedActions(DEFAULT_MANIFEST), []);
+});
+
+check("allowlist: disallowedActions names literal bad actions, skips placeholders", () => {
+  const widget = (id, action) => ({ id, action, atoms: [{ label: "x", width: 1 }] });
+  const manifest = { version: 2, rows: [{ budget: 50, items: [
+    widget("a", "search-ms:query=x"), { sep: "space" }, widget("b", "{pr.url}"), widget("c", "https://x.com/{pr.number}"),
+    widget("d", "claudectl://delete/C:/x"), widget("e", "file:///home/{u.name}"), widget("f", "")] }] };
+  assert.deepStrictEqual(E.disallowedActions(manifest),
+    [{ id: "a", action: "search-ms:query=x" }, { id: "d", action: "claudectl://delete/C:/x" }]);
+  assert.deepStrictEqual(E.disallowedActions(null), []);
+});
+
+/* Q4-B: one list both read. The handler is PowerShell, so the test reads its
+   $script:ClaudectlVerbs line and its switch branches, and compares both to
+   the contract's CLAUDECTL_VERBS. */
+check("allowlist: the contract's verbs are exactly the handler's", () => {
+  const handler = fs.readFileSync(path.join(__dirname, "..", "statusline", "claudectl-handler.ps1"), "utf8");
+  const listed = /\$script:ClaudectlVerbs\s*=\s*@\(([^)]*)\)/.exec(handler);
+  assert.ok(listed, "handler declares $script:ClaudectlVerbs");
+  const verbs = [...listed[1].matchAll(/'([a-z]+)'/g)].map(match => match[1]);
+  assert.deepStrictEqual(verbs, E.CLAUDECTL_VERBS);
+  const branches = [...handler.matchAll(/^\s{4}'([a-z]+)'\s*\{/gm)].map(match => match[1]);
+  assert.deepStrictEqual(branches.slice().sort(), E.CLAUDECTL_VERBS.slice().sort());   /* the switch keeps its own order */
+});
+
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

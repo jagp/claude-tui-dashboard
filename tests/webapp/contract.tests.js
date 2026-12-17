@@ -554,6 +554,20 @@ check("import, replace mode: the file becomes the bar; a bad file changes nothin
   assert.match(pageValue(page, "importManifest(args[0], args[1], false)", bar, JSON.stringify({ version: 1, rows: [] })).message, /version must be 2/);
 });
 
+/* Q1 (grill 2026-12-16): an action outside the allowlist still imports, but
+   the import result names it so the page can warn; the showcase has none */
+check("import: actions that can never be links are reported, not rejected", () => {
+  const page = bootPage();
+  const bar = C.defaultManifest();
+  assert.deepStrictEqual(pageValue(page, "importManifest(args[0], args[1], true)", bar, JSON.stringify(SHOWCASE)).dropped, []);
+  const file = { version: 2, rows: [{ budget: 20, items: [
+    { id: "evil", action: "search-ms:query=x", atoms: [{ label: "x", width: 1 }] },
+    { id: "fine", action: "https://x.com", atoms: [{ label: "y", width: 1 }] }] }] };
+  const result = pageValue(page, "importManifest(args[0], args[1], true)", bar, JSON.stringify(file));
+  assert.strictEqual(result.ok, true);
+  assert.deepStrictEqual(result.dropped, [{ id: "evil", action: "search-ms:query=x" }]);
+});
+
 /* import, add mode (the page's addRowsBelow): the bar's rows and the imported
    rows must each print exactly as they did on their own */
 const withTypes = (manifest, separators) => Object.assign(manifest, { separators });
