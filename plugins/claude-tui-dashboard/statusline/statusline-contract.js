@@ -16,6 +16,9 @@
      layoutBar / previewRows .. lean §4, D17, D20 (the one row walk)
      resolveWidget / sensorsOf  lean §5, D4, D14 + August §5.3 templates
      validateManifest ......... manifest.vectors.json reasons
+     CLAUDECTL_VERBS / isAllowedAction / disallowedActions
+                               which actions may be links (grill 2026-12-16
+                               Q1, Q4: docs/pending-decisions-2026-12-15-design.md)
      toManifest / fromManifest  the editor's model <-> the file
      CATALOG / readingOf / formatValue / suggestedWidth / glyphSetOf
                                lean D14, D15, D18 (atoms)
@@ -503,6 +506,51 @@ function cleanUri(text) {
   return String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 }
 
+/* ---------- which actions may become a link (grill 2026-12-16, Q1 + Q4) ----------
+   A manifest can come from anyone (the webapp imports pasted files), and a
+   link a terminal opens can be any scheme the OS knows: search-ms:, ms-*,
+   vscode://<extension>/… So a filled action becomes a link only when it is
+   one of three shapes; anything else is dropped (action ""), and the atoms
+   still print, just not as a link:
+     1. claudectl://<verb>/…  Windows only: the handler (claudectl-handler.ps1)
+        receives it. <verb> must be one the handler implements; the list
+        below is compared against the handler's own list by
+        tests/engine.tests.js, so the two cannot drift.
+     2. file:///…  other OSes only, and only with an empty host: file://host/…
+        would reach out to another machine (on Windows, an SMB connection that
+        sends the user's NTLM hash), and on Windows a file:// click RUNS a .bat
+        or .exe, which is why Windows paths go through claudectl://open instead.
+     3. https://<host>…  everywhere; opening a web page is nothing a web page
+        cannot already do.
+   platform: "windows" (the default, the stricter one for file://) or "other";
+   the engine passes its own, the webapp passes the browser's. */
+const CLAUDECTL_VERBS = ["open", "copy", "spawn", "tip"];
+
+function isAllowedAction(action, platform) {
+  const text = String(action);
+  /* a host, then the end or a path / query / fragment: so no userinfo trick (https://good.com@evil.com) */
+  if (/^https:\/\/[^\/?#\s@]+(?:[\/?#]|$)/i.test(text)) return true;
+  if (platform === "other") return /^file:\/\/\//i.test(text);
+  const verb = /^claudectl:\/\/([a-z]+)\//i.exec(text);
+  return Boolean(verb) && CLAUDECTL_VERBS.includes(verb[1].toLowerCase());
+}
+
+/* the import warning (Q1): every widget whose action template is literal text
+   (no {placeholder} in front) and could never pass isAllowedAction on either
+   platform. A template that starts with a placeholder is judged only once it
+   is filled, in resolveWidget. -> [{ id, action }] in manifest order. */
+function disallowedActions(manifest) {
+  const found = [];
+  (manifest && Array.isArray(manifest.rows) ? manifest.rows : []).forEach(rowDef =>
+    (rowDef && Array.isArray(rowDef.items) ? rowDef.items : []).forEach(item => {
+      if (!item || typeof item !== "object" || typeof item.action !== "string" || !item.action) return;
+      if (item.action.charAt(0) === "{") return;
+      const probe = item.action.replace(/\{[^{}]*\}/g, "x");          /* a placeholder later in the text reads as a word */
+      if (!isAllowedAction(probe, "windows") && !isAllowedAction(probe, "other")) found.push({ id: item.id, action: item.action });
+    }));
+  return found;
+}
+
 /* URI composition rule (August §5.6): statusline and handler MUST agree. */
 function composeUri(tooltip, action) {
   const tip = tooltip || "", act = action || "";
@@ -585,7 +633,7 @@ function absentWidget(def, manifest, now) {
   });
 }
 
-function resolveWidget(def, manifest, readings, now) {
+function resolveWidget(def, manifest, readings, now, platform) {
   def = def && typeof def === "object" ? def : {};
   manifest = manifest && typeof manifest === "object" ? manifest : {};
   try {
@@ -611,7 +659,8 @@ function resolveWidget(def, manifest, readings, now) {
     });
     const padding = pieces.length ? pieces[pieces.length - 1].padding : 0;
     const tooltip = resolveTooltip(def.tooltip, known);
-    const action = typeof def.action === "string" ? cleanUri(fillTemplate(def.action, { data: known }) || "") : "";
+    const filled = typeof def.action === "string" ? cleanUri(fillTemplate(def.action, { data: known }) || "") : "";
+    const action = filled && isAllowedAction(filled, platform) ? filled : "";   /* a scheme outside the list: no link */
     const visible = pieces.some(piece => piece.content.trim() !== "");      /* a blank atom is not something to click */
     const uri = visible && (tooltip || action) ? cleanUri(composeUri(tooltip, action)) : "";
     const dress = uri && (def.dress === "link" || def.dress === "button") ? "link" : "plain";
@@ -638,7 +687,7 @@ function separatorOf(type, manifest) {
   return hasOwn(CATALOG.separators, type) && usable(CATALOG.separators[type]) ? CATALOG.separators[type] : FALLBACK_SEPARATOR;
 }
 
-function layoutBar(manifest, readingsFor, now) {
+function layoutBar(manifest, readingsFor, now, platform) {
   if (!manifest || typeof manifest !== "object" || !Array.isArray(manifest.rows)) return [];
   return manifest.rows.map(rowDef => {
     const items = [];
@@ -651,7 +700,7 @@ function layoutBar(manifest, readingsFor, now) {
       } else if (item && typeof item === "object") {
         let readings = {};
         try { readings = readingsFor(item) || {}; } catch (error) { /* absent below */ }
-        items.push({ kind: "widget", def: item, widget: resolveWidget(item, manifest, readings, now) });
+        items.push({ kind: "widget", def: item, widget: resolveWidget(item, manifest, readings, now, platform) });
         used += widgetWidth(item);
       }
     });
@@ -660,8 +709,8 @@ function layoutBar(manifest, readingsFor, now) {
 }
 
 /* previewRows: the rows that have items, each joined as plain text */
-function previewRows(manifest, readings, now) {
-  return layoutBar(manifest, () => readings, now)
+function previewRows(manifest, readings, now, platform) {
+  return layoutBar(manifest, () => readings, now, platform)
     .filter(row => row.items.length > 0)
     .map(row => row.items.map(item => (item.kind === "widget" ? item.widget.text : item.text)).join(""));
 }
@@ -899,6 +948,7 @@ if (typeof module !== "undefined" && module.exports) {
     EAST_ASIAN_WIDE, CATALOG, readingOf, formatValue, suggestedWidth, glyphSetOf,
     stripAnsi, graphemes, cellWidth, fitText, validateManifest, sensorsOf, widgetWidth,
     resolveWidget, resolveTooltip, composeUri, layoutBar, previewRows,
+    CLAUDECTL_VERBS, isAllowedAction, disallowedActions,
     defaultManifest, toManifest, fromManifest,
     insertWidget, removeItem, moveItem, newAtom
   };

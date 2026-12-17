@@ -22,17 +22,30 @@
 #           UNC is rejected BEFORE any filesystem probe.
 #   tip   : inert by design — the link exists to carry a hover tooltip; a
 #           click exits 0 silently. If the tail carries "/do/<encoded-action>"
-#           the decoded action must match ^claudectl://(open|copy|spawn)/ and
-#           a Yes/No dialog naming the EXACT action gates the re-dispatch,
-#           which goes back through this same allowlist (never a shell).
+#           the decoded action is one of two kinds:
+#             - claudectl://(open|copy|spawn)/ : a Yes/No dialog naming the
+#               EXACT action gates the re-dispatch, which goes back through
+#               this same allowlist (never a shell);
+#             - https://<host>… : opened in the default browser with no
+#               dialog (a web page can already open web pages), only after
+#               [uri] parses it as https with a host and no user:password,
+#               and only as the parsed AbsoluteUri (grill 2026-12-16, Q5).
+#           Anything else is refused.
 #   copy  : clipboard-only, capped at 4096 decoded chars (no clipboard bombs).
 #           Writes text to the clipboard and nothing else — no UI, no exec.
 #   spawn : launches a NEW interactive Claude session, so it is confirm-gated:
 #           the target must be an existing drive-letter directory and a Yes/No
-#           dialog naming the directory must be accepted. Arguments are passed
-#           as arrays (never string-interpolated command lines) and the prompt
-#           is stripped of quotes/control chars so it cannot break out of its
-#           quoted argument.
+#           dialog naming the directory AND the whole prompt must be
+#           accepted. Refused outright (grill 2026-12-16, Q2): a folder with
+#           ";" (Windows Terminal splits on it), a prompt with ; & | ` or a
+#           line break, a prompt starting with "-" (it would be a claude
+#           flag), a prompt over $script:SpawnPromptMax chars (the dialog
+#           could not show it all). Arguments are passed as arrays (never
+#           string-interpolated command lines) and what is left of the
+#           prompt is stripped of quotes/control chars so it cannot break out
+#           of its quoted argument.
+#   The verb list itself ($script:ClaudectlVerbs) is shared with
+#   statusline-contract.js, which never prints a link to any other verb.
 # Nothing here may ever delete, write files, or execute attacker-controlled
 # command lines (see the security notes in README.md). Rejects exit nonzero
 # but never surface error UI — a stray click must be invisible, not scary.
@@ -47,6 +60,17 @@
 param([Parameter(Mandatory = $true)][string]$Uri)
 
 $script:DryRun = [bool]$env:CLAUDECTL_DRYRUN
+
+# The verbs this handler implements. statusline-contract.js
+# keeps the same list (CLAUDECTL_VERBS) and drops any manifest action naming
+# another verb before it becomes a link; tests/engine.tests.js reads this line
+# and the switch below and fails if the three disagree. Add a verb here, in
+# its switch branch and in the contract, in one commit.
+$script:ClaudectlVerbs = @('open', 'copy', 'spawn', 'tip')
+
+# A spawn prompt longer than this is refused, so the confirm dialog always
+# shows the whole of what will be typed into the new session (grill Q2).
+$script:SpawnPromptMax = 500
 
 # Dryrun prints go straight to stdout via [Console]::Out — Write-Output inside
 # Invoke-Claudectl would land in the function's return pipeline (the caller
@@ -156,7 +180,38 @@ function Invoke-Claudectl {
       # so the segment after the LAST "/do/" is exactly the action even when
       # the prose itself contains "/do/".
       $target = [uri]::UnescapeDataString($rest.Substring($doIdx + 4))
-      if ($target -notmatch '^claudectl://(open|copy|spawn)/') {
+
+      # An https target (grill Q5): opened in the default browser with NO
+      # confirm, because opening a web page is nothing a web page cannot
+      # already do. It never recurses into this handler. The safety is in the
+      # parse: [uri] must call it an absolute https URI with a host and no
+      # user:password part, and what is launched is the parsed AbsoluteUri
+      # (spaces and quotes percent-encoded), never the raw text, so
+      # Start-Process can only ever see an https URL, not a program path.
+      if ($target -match '^https:') {
+        $parsed = $null
+        $isWeb = [uri]::TryCreate($target, [UriKind]::Absolute, [ref]$parsed) -and
+          $parsed.Scheme -eq 'https' -and $parsed.Host -and -not $parsed.UserInfo -and
+          $target -match '^https://[^/?#\s@]+([/?#]|$)'
+        if (-not $isWeb) {
+          if ($script:DryRun) { Write-HandlerOut "rejected action=tip do=$target reason=bad-https" }
+          Write-InvocationLog 'reject-tip' $rest
+          return 1
+        }
+        if ($script:DryRun) {
+          Write-HandlerOut "action=tip do=$target"
+          Write-HandlerOut "action=browse url=$($parsed.AbsoluteUri)"
+          return 0
+        }
+        Write-InvocationLog 'browse' $parsed.AbsoluteUri
+        Start-Process -FilePath $parsed.AbsoluteUri
+        return 0
+      }
+
+      # Anything else must be one of this handler's own verbs, except tip
+      # itself (a tip inside a tip would only nest confirms).
+      $doVerbs = ($script:ClaudectlVerbs | Where-Object { $_ -ne 'tip' }) -join '|'
+      if ($target -notmatch "^claudectl://($doVerbs)/") {
         if ($script:DryRun) { Write-HandlerOut "rejected action=tip do=$target" }
         Write-InvocationLog 'reject-tip' $rest
         return 1
@@ -209,14 +264,42 @@ function Invoke-Claudectl {
         Write-InvocationLog 'reject-spawn' $rest
         return 1
       }
+      # Refusals (grill Q2), checked on the decoded text BEFORE any cleanup,
+      # so a newline cannot be turned into a space and slip through:
+      #   - the folder may not contain ";": wt.exe splits its own command
+      #     line on ";" into separate subcommands, quoted or not, so
+      #     C:\a;nt cmd would open a second tab running something else.
+      #   - the prompt may not contain ; & | ` or a line break (the first
+      #     three are command breaks for wt or a shell, the backtick is
+      #     PowerShell's escape), may not start with "-" (claude would read
+      #     it as a command-line flag, e.g. --dangerously-skip-permissions),
+      #     and may not be longer than $script:SpawnPromptMax, so the dialog
+      #     shows all of it.
+      # A refusal fails closed: nothing runs and nothing is shown.
+      $refusal = $null
+      if ($dir.Contains(';')) { $refusal = 'unsafe-dir' }
+      elseif ($null -ne $prompt) {
+        if ($prompt -match '[;&|`\r\n]') { $refusal = 'unsafe-prompt' }
+        elseif ($prompt.TrimStart().StartsWith('-')) { $refusal = 'prompt-flag' }
+        elseif ($prompt.Length -gt $script:SpawnPromptMax) { $refusal = 'prompt-too-long' }
+      }
+      if ($refusal) {
+        if ($script:DryRun) { Write-HandlerOut "rejected action=spawn reason=$refusal" }
+        Write-InvocationLog 'reject-spawn' $rest
+        return 1
+      }
       if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
         if ($script:DryRun) { Write-HandlerOut "rejected action=spawn reason=no-such-dir path=$dir" }
         Write-InvocationLog 'reject-spawn' $rest
         return 1
       }
-      # Defang the prompt: strip quotes and control chars so it can never
-      # break out of its quoted argument or smuggle a second command.
-      if ($prompt) { $prompt = ($prompt -replace '[\x00-\x1f"]', ' ').Trim() }
+      # Defang what is left: quotes and the remaining control chars become
+      # spaces so the prompt can never break out of its quoted argument.
+      if ($prompt) { $prompt = ($prompt -replace '[\x00-\x1f\x7f"]', ' ').Trim() }
+      # The dialog names the folder AND the whole prompt (grill Q2): a click
+      # never starts a session with text the person did not see.
+      $confirm = "Start a new Claude session in $dir`?"
+      if ($prompt) { $confirm += "`n`nIt will start with this prompt:`n`n$prompt" }
       $wt = Get-Command wt.exe -ErrorAction SilentlyContinue
       if ($script:DryRun) {
         $pShown = '(none)'
@@ -224,9 +307,10 @@ function Invoke-Claudectl {
         $launcher = 'powershell'
         if ($wt) { $launcher = 'wt' }
         Write-HandlerOut "action=spawn dir=$dir prompt=$pShown launcher=$launcher"
+        Write-HandlerOut ("confirm=" + ($confirm -replace "`n", '\n'))
         return 0
       }
-      if (-not (Show-ClaudectlConfirm "Start a new Claude session in $dir`?")) {
+      if (-not (Show-ClaudectlConfirm $confirm)) {
         return 0  # declined is not an error
       }
       Write-InvocationLog 'spawn' $dir

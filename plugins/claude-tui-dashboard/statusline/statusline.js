@@ -931,6 +931,9 @@ function encodePath(p) {
 // instead of hijacking it into Quick Open. Elsewhere: plain file://, which the
 // OS resolves to Finder / the default file manager.
 const isWindows = process.platform === "win32";
+// The contract allows claudectl:// links on Windows and file:/// elsewhere
+// (statusline-contract.js isAllowedAction); it is told which, once, here.
+const LINK_PLATFORM = isWindows ? "windows" : "other";
 const localUrl = (p) =>
   isWindows ? "claudectl://open/" + encodePath(p) : "file://" + encodePath(p);
 
@@ -1097,7 +1100,7 @@ function paintWidget(widget) {
 // build as a string) prints nothing rather than taking the bar down.
 function renderWidget(def, manifest, readings, now) {
   try {
-    return paintWidget(CONTRACT.resolveWidget(def, manifest, readings, now));
+    return paintWidget(CONTRACT.resolveWidget(def, manifest, readings, now, LINK_PLATFORM));
   } catch {
     return "";
   }
@@ -1192,7 +1195,7 @@ function renderBar(manifest, payload, raw, now) {
   if (!CONTRACT || !manifest) return "";
   try {
     const tick = { now, raw, memo: new Map() };
-    return CONTRACT.layoutBar(manifest, def => widgetReadings(def, payload, tick), now)
+    return CONTRACT.layoutBar(manifest, def => widgetReadings(def, payload, tick), now, LINK_PLATFORM)
       .filter(row => row.items.length > 0)
       .map(row => row.items.map(item => (item.kind === "widget" ? paintWidget(item.widget) : item.text)).join(""))
       .join("\n");
