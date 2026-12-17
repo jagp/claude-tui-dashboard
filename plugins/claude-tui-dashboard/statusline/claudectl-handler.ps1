@@ -7,7 +7,7 @@
 # URI shapes (produced by statusline.js from dashboard.json):
 #   claudectl://open/C:/Users/jared/Some%20Dir        → Explorer window on the folder
 #   claudectl://open/C:/Users/jared/Some%20Dir/f.txt  → Explorer with the file selected
-#   claudectl://vsexplorer/C:/Users/jared/Some%20Dir  → add the folder to the current VS Code window
+#   claudectl://vsexplorer/C:/Users/you/Some%20Dir    → add the folder to the current VS Code window
 #   claudectl://vsexplorer/C:/…/f.txt                 → open the file in a tab of the current VS Code window
 #   claudectl://tip/<prose>                           → informational hover target, no-op
 #   claudectl://tip/<prose>/do/<encoded-action>       → confirm, then re-dispatch <encoded-action>
