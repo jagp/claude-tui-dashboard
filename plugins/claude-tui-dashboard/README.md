@@ -158,13 +158,29 @@ The handler accepts four verbs and nothing else (anything else exits quietly):
 `open` shows an existing local drive-letter path in Explorer (read-only);
 `copy` puts up to 4096 characters of text on the clipboard; `spawn` starts a
 new Claude session in an existing local directory, optionally with a prompt,
-after a Yes/No confirmation naming the directory; `tip` is a hover target
-that does nothing on click, unless its address ends in `/do/<action>`, in
-which case the action (one of `open`, `copy` or `spawn`) runs after a
-confirmation dialog naming it. It never deletes, writes files or runs
-attacker-chosen command lines. UNC paths (`\\host\share`) are
-rejected before any filesystem probe, because a registered scheme is invocable
-by any web page and probing a UNC path would auto-send NTLM credentials.
+after a Yes/No confirmation that shows the directory and the whole prompt.
+`spawn` refuses a prompt containing `;`, `&`, `|`, a backtick or a line
+break, a prompt starting with `-` (it would be read as a `claude` flag), a
+prompt over 500 characters, and a directory containing `;` (Windows Terminal
+splits its command line there). `tip` is a hover target that does nothing on
+click, unless its address ends in `/do/<action>`: an `open`, `copy` or
+`spawn` action then runs after a confirmation dialog naming it, and an
+`https://` address opens in your browser without one (a web page can already
+open web pages), once it parses as https with a host and no `user:password@`.
+It never deletes, writes files or runs attacker-chosen command lines. UNC
+paths (`\\host\share`) are rejected before any filesystem probe, because a
+registered scheme is invocable by any web page and probing a UNC path would
+auto-send NTLM credentials.
+
+### Which actions may be links
+
+A manifest can come from anyone, so `statusline-contract.js` only turns a
+widget's action into a link when it is one of: a `claudectl://` link to a
+verb the handler implements (Windows), a `file:///` path with no host
+(macOS/Linux; a host would reach another machine), or an `https://` URL with
+a host. Any other scheme (`search-ms:`, `vscode://`, `http://`, …) is
+dropped: the widget still prints, it just doesn't click, and the webapp names
+each such widget when you import a manifest.
 
 ## Requirements
 

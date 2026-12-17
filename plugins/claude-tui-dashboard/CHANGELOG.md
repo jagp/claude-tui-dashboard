@@ -4,6 +4,20 @@ All notable changes to the claude-tui-dashboard plugin.
 
 ## Unreleased
 
+### Security: only allowed links, safer spawn and tip links
+
+- **Only allowed links.** A widget's action becomes a link only when it is a
+  `claudectl://` link to a verb the handler implements (Windows), a `file:///`
+  path with no host (macOS/Linux), or an `https://` URL with a host. Anything
+  else prints but doesn't click. The contract's verb list is tested against
+  the handler's, so the two can't drift. The webapp names every such widget
+  when you import a manifest.
+- **`spawn` shows the whole prompt** in its confirmation, and refuses a
+  prompt containing `;`, `&`, `|`, a backtick or a line break, one starting
+  with `-`, one over 500 characters, and a directory containing `;`.
+- **Tip links can open web pages.** A widget with a tooltip and an `https://`
+  action now opens in the browser (no confirmation) instead of doing nothing.
+
 ### Widget engine v2: the bar is a manifest of atoms
 
 - **The bar is a manifest.** `statusline.js` is now an engine plus sensors.
