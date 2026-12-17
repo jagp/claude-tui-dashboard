@@ -1030,10 +1030,12 @@ function transcriptSensor(d) {
 // --- render -----------------------------------------------------------------
 //
 // The whole bar is the manifest (lean D2/D11): the user's dashboard.json if
-// valid, else dashboard.default.json. No manifest at all -> "status".
+// valid, else dashboard.default.json (with the ⚠ mark when the user's file
+// exists but was passed over). No manifest at all -> "status".
 function render(d, rawJson) {
   if (!CONTRACT) return CONTRACT_MISSING;
-  return renderBar(loadManifest(), d, rawJson, Date.now()) || "status";
+  const { manifest, ignored } = loadManifest();
+  return renderBar(manifest, d, rawJson, Date.now(), ignored) || "status";
 }
 
 // --- widget paint (engine v2) ------------------------------------------------
@@ -1115,20 +1117,61 @@ function renderWidget(def, manifest, readings, now) {
 //      dashboard.default.json beside this file (activate deploys it)
 //   3. null: no manifest at all, and render() prints "status"
 // A v1 file, bad JSON, or a missing file all just fall through. Never throws.
+//
+// readManifest(file) -> { doc, ignored }:
+//   valid v2           -> { doc, ignored: "" }
+//   no file            -> { doc: null, ignored: "" }           (nothing to warn about)
+//   older shape        -> { doc: null, ignored: "old shape" }  (v1, or widgets[])
+//   anything else bad  -> { doc: null, ignored: "invalid" }    (bad JSON, a bad widget…)
+// The reason is one of two fixed words on purpose: validateManifest's own text
+// quotes widget ids from the file, and the reason ends up in a tooltip URI.
 function readManifest(file) {
+  let text;
   try {
-    const doc = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")); // Windows editors may add a BOM
-    return CONTRACT.validateManifest(doc).ok ? doc : null;
+    text = fs.readFileSync(file, "utf8");
   } catch {
-    return null;
+    return { doc: null, ignored: "" };                                 // missing or unreadable: not "ignored"
+  }
+  try {
+    const doc = JSON.parse(text.replace(/^\uFEFF/, ""));             // Windows editors may add a BOM
+    const check = CONTRACT.validateManifest(doc);
+    if (check.ok) return { doc, ignored: "" };
+    const old = /^version must be 2$|predates atoms/.test(check.reason);  // statusline-contract.js validateManifest's two "older shape" reasons
+    return { doc: null, ignored: old ? "old shape" : "invalid" };
+  } catch {
+    return { doc: null, ignored: "invalid" };                          // not JSON
   }
 }
 
+// loadManifest() -> { manifest, ignored }: the manifest to draw (or null), and
+// why the user's own file was passed over ("" when it was used or is absent).
+// renderBar turns a non-empty `ignored` into the ⚠ mark (ignoredMark below).
 function loadManifest() {
-  if (!CONTRACT) return null;
-  const user = process.env.DASHBOARD_JSON || path.join(os.homedir(), ".claude", "dashboard.json");
-  const fallback = process.env.DASHBOARD_DEFAULT_JSON || path.join(__dirname, "dashboard.default.json");
-  return readManifest(user) || readManifest(fallback);
+  if (!CONTRACT) return { manifest: null, ignored: "" };
+  const user = readManifest(process.env.DASHBOARD_JSON || path.join(os.homedir(), ".claude", "dashboard.json"));
+  if (user.doc) return { manifest: user.doc, ignored: "" };
+  const fallback = readManifest(process.env.DASHBOARD_DEFAULT_JSON || path.join(__dirname, "dashboard.default.json"));
+  return { manifest: fallback.doc, ignored: user.ignored };
+}
+
+// --- the ignored-manifest mark (grill 2026-12-16, Q3) ---------------------------
+//
+// When the user's dashboard.json exists but is passed over, the default bar
+// alone gives no sign of it: their edits just seem to do nothing (and Claude
+// Code never shows this script's stderr). So the first line starts with one
+// yellow cell, ⚠ (U+26A0 with no emoji selector, so it measures 1 cell),
+// whose hover tooltip names the reason and the skill that explains it.
+// This is the one piece of text the engine adds outside the manifest: the
+// lean spec's named exception to D20 (the engine otherwise makes no layout
+// decisions). It goes through resolveWidget like any widget, so its link is
+// built and cleaned the same way.
+function ignoredMark(reason, manifest) {
+  const def = {
+    id: "ignored-manifest",
+    atoms: [{ label: "\u26A0", width: 1, color: "yellow" }],
+    tooltip: "your+dashboard.json+is+ignored+(" + reason.replace(/ /g, "+") + "):+run+/claude-tui-dashboard:diagnose",
+  };
+  return renderWidget(def, manifest, {}, 0);
 }
 
 // --- sensors and the tick (August §6.1) -----------------------------------------
@@ -1184,21 +1227,24 @@ function widgetReadings(def, payload, tick) {
   return readings;
 }
 
-// renderBar(manifest, payload, raw, now) -> the bar's rows joined by "\n" (lean §4, D20):
+// renderBar(manifest, payload, raw, now, ignored) -> the bar's rows joined by "\n" (lean §4, D20):
 //   layoutBar walks every row's items in order and resolves each widget
 //   (the contract owns the walk and every width); here each resolved widget
 //   is painted and each separator printed as its text.
 //   A row with no items prints no line (the same filter as previewRows).
+//   ignored (optional): loadManifest's reason the user's file was passed
+//   over; when set, the first printed line starts with the ⚠ mark.
 // Any throw -> "", and the caller (render) then prints "status", so the bar
 // never vanishes.
-function renderBar(manifest, payload, raw, now) {
+function renderBar(manifest, payload, raw, now, ignored) {
   if (!CONTRACT || !manifest) return "";
   try {
     const tick = { now, raw, memo: new Map() };
-    return CONTRACT.layoutBar(manifest, def => widgetReadings(def, payload, tick), now, LINK_PLATFORM)
+    const lines = CONTRACT.layoutBar(manifest, def => widgetReadings(def, payload, tick), now, LINK_PLATFORM)
       .filter(row => row.items.length > 0)
-      .map(row => row.items.map(item => (item.kind === "widget" ? paintWidget(item.widget) : item.text)).join(""))
-      .join("\n");
+      .map(row => row.items.map(item => (item.kind === "widget" ? paintWidget(item.widget) : item.text)).join(""));
+    if (ignored && lines.length) lines[0] = ignoredMark(ignored, manifest) + lines[0];
+    return lines.join("\n");
   } catch {
     return "";
   }

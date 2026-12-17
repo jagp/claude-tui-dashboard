@@ -4,6 +4,13 @@ All notable changes to the claude-tui-dashboard plugin.
 
 ## Unreleased
 
+### ⚠ when your dashboard.json is ignored
+
+- When `~/.claude/dashboard.json` exists but is an old shape or invalid, the
+  bar falls back to the default as before, and now starts with a yellow ⚠.
+  Hover it for the reason ("old shape" or "invalid"); the diagnose skill
+  prints the full one. A missing file shows no mark.
+
 ### Security: only allowed links, safer spawn and tip links
 
 - **Only allowed links.** A widget's action becomes a link only when it is a
