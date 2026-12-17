@@ -522,8 +522,10 @@ function cleanUri(text) {
         or .exe, which is why Windows paths go through claudectl://open instead.
      3. https://<host>…  everywhere; opening a web page is nothing a web page
         cannot already do.
-   platform: "windows" (the default, the stricter one for file://) or "other";
-   the engine passes its own, the webapp passes the browser's. */
+   platform: "windows" (the default, the stricter one for file://) or "other".
+   The engine passes its own (statusline.js LINK_PLATFORM). The webapp passes
+   none, so its preview follows the Windows rules: its sample readings are
+   claudectl:// links, and the preview text is the same either way. */
 const CLAUDECTL_VERBS = ["open", "copy", "spawn", "tip"];
 
 function isAllowedAction(action, platform) {
