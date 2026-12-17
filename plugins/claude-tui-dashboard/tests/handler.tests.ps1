@@ -212,9 +212,45 @@ $spacey = 'https://example.com/a b"c'
 Invoke-Case 'tip /do/ https with space and quote is launched encoded' "claudectl://tip/t/do/$([uri]::EscapeDataString($spacey))" 0 @(
   '(?m)^action=browse url=https://example\.com/a%20b%22c$')
 
-# --- the verb list ------------------------------------------------------
-Invoke-Case 'vsexplorer is not a verb yet' 'claudectl://vsexplorer/C:/x' 1 @(
-  '^rejected action=vsexplorer$')
+# --- vsexplorer (grill Q4-D, Q6) -----------------------------------------
+# CLAUDECTL_CODE points the handler at a stand-in launcher, so the printed
+# launch= line is the same on every machine; a missing file acts out "VS Code
+# is not installed".
+$fakeCode = Join-Path $fixtureDir 'code.cmd'
+Set-Content -LiteralPath $fakeCode -Value '@exit /b 0' -Encoding ASCII
+$escCode = [regex]::Escape($fakeCode)
+$env:CLAUDECTL_CODE = $fakeCode
+
+Invoke-Case 'vsexplorer dir: added to the window (-a)' "claudectl://vsexplorer/$dirUri" 0 @(
+  "(?m)^action=vsexplorer path=$escDir dir=True file=False$",
+  "(?m)^launch=$escCode -a `"$escDir`"$")
+
+Invoke-Case 'vsexplorer file: opened in the window (-r)' "claudectl://vsexplorer/$fileUri" 0 @(
+  "(?m)^action=vsexplorer path=$escFile dir=False file=True$",
+  "(?m)^launch=$escCode -r `"$escFile`"$")
+
+Invoke-Case 'vsexplorer drive root: trailing backslash doubled' 'claudectl://vsexplorer/C:/' 0 @(
+  "(?m)^launch=$escCode -a `"C:\\\\`"$")
+
+Invoke-Case 'vsexplorer nonexistent path does nothing' "claudectl://vsexplorer/$dirUri/no-such-thing" 0 @(
+  '(?m)dir=False file=False$')
+Invoke-Case 'vsexplorer nonexistent path prints no launch' "claudectl://vsexplorer/$dirUri/no-such-thing" 0 @(
+  '^(?![\s\S]*launch=)')
+
+Invoke-Case 'vsexplorer UNC rejected' 'claudectl://vsexplorer/%5C%5Cevil%5Cshare' 1 @(
+  '^rejected action=vsexplorer path=\\\\evil\\share$')
+
+Invoke-Case 'vsexplorer path with % refused (cmd would expand it)' 'claudectl://vsexplorer/C:/x%25PATH%25y' 1 @(
+  '^rejected action=vsexplorer reason=unsafe-path')
+
+Invoke-Case 'tip /do/ vsexplorer dispatches' "claudectl://tip/open+in+VS+Code/do/$([uri]::EscapeDataString("claudectl://vsexplorer/$dirUri"))" 0 @(
+  "(?m)^action=tip do=claudectl://vsexplorer/",
+  "(?m)^launch=$escCode -a ")
+
+$env:CLAUDECTL_CODE = Join-Path $fixtureDir 'not-installed.cmd'
+Invoke-Case 'vsexplorer with no code launcher says so' "claudectl://vsexplorer/$dirUri" 1 @(
+  '^rejected action=vsexplorer reason=no-code')
+Remove-Item Env:\CLAUDECTL_CODE -ErrorAction SilentlyContinue
 
 # --- guards -------------------------------------------------------------
 Invoke-Case 'UNC path rejected (encoded backslashes)' 'claudectl://open/%5C%5Cevil%5Cshare' 1 @(

@@ -4,6 +4,14 @@ All notable changes to the claude-tui-dashboard plugin.
 
 ## Unreleased
 
+### New handler verb: `vsexplorer`
+
+- `claudectl://vsexplorer/<path>` opens a local path in VS Code's current
+  window: a folder is added to its Explorer, a file opens in a tab. It uses
+  the same path checks as `open`, needs VS Code's `code` command on PATH (a
+  dialog says so when it is missing), and refuses a path containing `%`. A
+  manifest can use it instead of a `vscode://` link, which is not allowed.
+
 ### ⚠ when your dashboard.json is ignored
 
 - When `~/.claude/dashboard.json` exists but is an old shape or invalid, the

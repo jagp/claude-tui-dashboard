@@ -154,8 +154,12 @@ installer registers a user-level (no admin) protocol handler that opens
 folders as Explorer windows and reveals files with `/select`. On macOS/Linux
 the statusline emits plain `file://` links — no handler needed.
 
-The handler accepts four verbs and nothing else (anything else exits quietly):
+The handler accepts five verbs and nothing else (anything else exits quietly):
 `open` shows an existing local drive-letter path in Explorer (read-only);
+`vsexplorer` takes the same paths to VS Code through its `code` launcher,
+adding a folder to the current window or opening a file in a tab of it (a
+path with `%` is refused, because `code` is a batch file and cmd would expand
+it; with no `code` on PATH a dialog says so);
 `copy` puts up to 4096 characters of text on the clipboard; `spawn` starts a
 new Claude session in an existing local directory, optionally with a prompt,
 after a Yes/No confirmation that shows the directory and the whole prompt.
@@ -163,8 +167,8 @@ after a Yes/No confirmation that shows the directory and the whole prompt.
 break, a prompt starting with `-` (it would be read as a `claude` flag), a
 prompt over 500 characters, and a directory containing `;` (Windows Terminal
 splits its command line there). `tip` is a hover target that does nothing on
-click, unless its address ends in `/do/<action>`: an `open`, `copy` or
-`spawn` action then runs after a confirmation dialog naming it, and an
+click, unless its address ends in `/do/<action>`: an `open`, `vsexplorer`,
+`copy` or `spawn` action then runs after a confirmation dialog naming it, and an
 `https://` address opens in your browser without one (a web page can already
 open web pages), once it parses as https with a host and no `user:password@`.
 It never deletes, writes files or runs attacker-chosen command lines. UNC

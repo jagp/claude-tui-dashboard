@@ -1511,6 +1511,7 @@ check("allowlist: the shapes each platform accepts", () => {
     ["https://github.com/o/r/pull/1",             true,    true],
     ["HTTPS://GitHub.com/o/r",                     true,    true],
     ["claudectl://open/C:/Users/x",                true,    false],
+    ["claudectl://vsexplorer/C:/Users/x",          true,    false],
     ["claudectl://copy/abc",                       true,    false],
     ["claudectl://spawn/C:/x/prompt/hi",           true,    false],
     ["claudectl://tip/t/do/x",                     true,    false],
@@ -1519,7 +1520,6 @@ check("allowlist: the shapes each platform accepts", () => {
     ["file://evil-host/share",                     false,   false],   /* a host: SMB / NTLM on Windows */
     ["file://C:/x",                                false,   false],
     ["claudectl://delete/C:/x",                    false,   false],   /* a verb the handler lacks */
-    ["claudectl://vsexplorer/C:/x",                false,   false],   /* not built yet: joins the list when it is */
     ["claudectl:open/C:/x",                        false,   false],
     ["claudectl://open",                           false,   false],
     ["http://example.com",                         false,   false],

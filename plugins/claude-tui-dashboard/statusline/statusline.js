@@ -33,7 +33,7 @@
 // T0 boundary (sacred): everything here is payload fields plus cheap local
 // reads — state files under ~/.claude/dashboard-state/, the transcript tail,
 // .git metadata, one cached `git status`, and a detached `gh` refresh for CI.
-// No new handler verbs: every click is tip / copy / open / spawn or https.
+// Every click is a handler verb (tip / open / vsexplorer / copy / spawn) or https.
 // Render cost stays well under CC's 300ms debounce; every sensor swallows
 // its own errors — telemetry must never cost the statusline.
 //
