@@ -125,6 +125,43 @@ function ConvertTo-LocalPath {
   return $p
 }
 
+# Wrap one argument in double quotes for a Windows command line, following
+# the CommandLineToArgvW rules: a run of backslashes is literal unless it
+# comes right before a quote, so the run before the closing quote is doubled
+# ("C:\" would otherwise escape its own closing quote and swallow the rest of
+# the line). The text never contains a quote: spawn strips them first.
+function ConvertTo-QuotedArg {
+  param([string]$Text)
+  $trailing = [regex]::Match($Text, '\\*$').Value
+  return '"' + $Text + $trailing + '"'
+}
+
+# Build what spawn will start, as one launcher + one argument string, so the
+# dryrun can print exactly what a real click runs (tests/handler.tests.ps1
+# splits it again and checks every argument).
+#   wt          : wt.exe -w 0 nt -d "<dir>" claude ["<prompt>"]
+#   powershell  : powershell.exe -NoExit -Command claude ['<prompt>'], where
+#                 the prompt is a single-quoted PowerShell string with its
+#                 single quotes doubled, so nothing in it is interpolated.
+# CLAUDECTL_LAUNCHER=wt|powershell forces one (tests); otherwise wt when
+# Windows Terminal is installed.
+function Get-SpawnLaunch {
+  param([string]$Dir, [string]$Prompt)
+  $launcher = $env:CLAUDECTL_LAUNCHER
+  if ($launcher -ne 'wt' -and $launcher -ne 'powershell') {
+    $launcher = 'powershell'
+    if (Get-Command wt.exe -ErrorAction SilentlyContinue) { $launcher = 'wt' }
+  }
+  if ($launcher -eq 'wt') {
+    $arguments = '-w 0 nt -d ' + (ConvertTo-QuotedArg $Dir) + ' claude'
+    if ($Prompt) { $arguments += ' ' + (ConvertTo-QuotedArg $Prompt) }
+    return @{ Launcher = 'wt'; File = 'wt.exe'; Arguments = $arguments }
+  }
+  $command = 'claude'
+  if ($Prompt) { $command = "claude '{0}'" -f ($Prompt -replace "'", "''") }
+  return @{ Launcher = 'powershell'; File = 'powershell.exe'; Arguments = '-NoExit -Command ' + $command }
+}
+
 # Parse and dispatch one claudectl:// URI. Returns the process exit code.
 # tip//do/ re-dispatches by recursing here, so the allowlist and every guard
 # apply to the inner action exactly as they would to a directly clicked link.
@@ -264,23 +301,31 @@ function Invoke-Claudectl {
         Write-InvocationLog 'reject-spawn' $rest
         return 1
       }
-      # Refusals (grill Q2), checked on the decoded text BEFORE any cleanup,
-      # so a newline cannot be turned into a space and slip through:
-      #   - the folder may not contain ";": wt.exe splits its own command
-      #     line on ";" into separate subcommands, quoted or not, so
-      #     C:\a;nt cmd would open a second tab running something else.
-      #   - the prompt may not contain ; & | ` or a line break (the first
-      #     three are command breaks for wt or a shell, the backtick is
-      #     PowerShell's escape), may not start with "-" (claude would read
-      #     it as a command-line flag, e.g. --dangerously-skip-permissions),
-      #     and may not be longer than $script:SpawnPromptMax, so the dialog
-      #     shows all of it.
-      # A refusal fails closed: nothing runs and nothing is shown.
+      # Refusals (grill Q2). A refusal fails closed: nothing runs and nothing
+      # is shown. Two passes, because cleanup changes the text:
+      #   1. on the decoded text, BEFORE cleanup (cleanup would turn a line
+      #      break into a space and hide it):
+      #      - the folder may not contain ";": wt.exe splits its own command
+      #        line on ";" into separate subcommands, quoted or not, so
+      #        C:\a;nt cmd would open a second tab running something else.
+      #      - the prompt may not contain ; & | ` or a line break (the first
+      #        three are command breaks for wt or a shell, the backtick is
+      #        PowerShell's escape).
+      #   2. on the cleaned prompt, AFTER cleanup (cleanup trims, so a
+      #      leading quote or control char must not hide a "-"):
+      #      - it may not start with "-": claude would read it as a flag,
+      #        e.g. --dangerously-skip-permissions.
+      #      - it may not be longer than $script:SpawnPromptMax, so the
+      #        dialog shows all of it.
       $refusal = $null
       if ($dir.Contains(';')) { $refusal = 'unsafe-dir' }
-      elseif ($null -ne $prompt) {
-        if ($prompt -match '[;&|`\r\n]') { $refusal = 'unsafe-prompt' }
-        elseif ($prompt.TrimStart().StartsWith('-')) { $refusal = 'prompt-flag' }
+      elseif ($null -ne $prompt -and $prompt -match '[;&|`\r\n]') { $refusal = 'unsafe-prompt' }
+      # Cleanup: quotes (ASCII and the curly ones PowerShell also treats as
+      # quotes) and the remaining control chars become spaces, so the prompt
+      # can never close the quoted argument it rides in.
+      if ($prompt) { $prompt = ($prompt -replace '[\x00-\x1f\x7f"\u2018-\u201F]', ' ').Trim() }
+      if (-not $refusal -and $prompt) {
+        if ($prompt.StartsWith('-')) { $refusal = 'prompt-flag' }
         elseif ($prompt.Length -gt $script:SpawnPromptMax) { $refusal = 'prompt-too-long' }
       }
       if ($refusal) {
@@ -293,37 +338,29 @@ function Invoke-Claudectl {
         Write-InvocationLog 'reject-spawn' $rest
         return 1
       }
-      # Defang what is left: quotes and the remaining control chars become
-      # spaces so the prompt can never break out of its quoted argument.
-      if ($prompt) { $prompt = ($prompt -replace '[\x00-\x1f\x7f"]', ' ').Trim() }
       # The dialog names the folder AND the whole prompt (grill Q2): a click
       # never starts a session with text the person did not see.
       $confirm = "Start a new Claude session in $dir`?"
       if ($prompt) { $confirm += "`n`nIt will start with this prompt:`n`n$prompt" }
-      $wt = Get-Command wt.exe -ErrorAction SilentlyContinue
+      $launch = Get-SpawnLaunch -Dir $dir -Prompt $prompt
       if ($script:DryRun) {
         $pShown = '(none)'
         if ($prompt) { $pShown = $prompt }
-        $launcher = 'powershell'
-        if ($wt) { $launcher = 'wt' }
-        Write-HandlerOut "action=spawn dir=$dir prompt=$pShown launcher=$launcher"
+        Write-HandlerOut "action=spawn dir=$dir prompt=$pShown launcher=$($launch.Launcher)"
         Write-HandlerOut ("confirm=" + ($confirm -replace "`n", '\n'))
+        Write-HandlerOut "launch=$($launch.File) $($launch.Arguments)"
         return 0
       }
       if (-not (Show-ClaudectlConfirm $confirm)) {
         return 0  # declined is not an error
       }
       Write-InvocationLog 'spawn' $dir
-      if ($wt) {
-        $argList = @('-w', '0', 'nt', '-d', ('"{0}"' -f $dir), 'claude')
-        if ($prompt) { $argList += ('"{0}"' -f $prompt) }
-        Start-Process -FilePath 'wt.exe' -ArgumentList $argList
+      # One prebuilt argument string, so what runs is exactly what the
+      # dryrun prints (Start-Process would otherwise join an array itself).
+      if ($launch.Launcher -eq 'wt') {
+        Start-Process -FilePath $launch.File -ArgumentList $launch.Arguments
       } else {
-        # PowerShell fallback: the prompt rides inside a single-quoted PS
-        # string (embedded single quotes doubled) so nothing interpolates.
-        $cmd = 'claude'
-        if ($prompt) { $cmd = "claude '{0}'" -f ($prompt -replace "'", "''") }
-        Start-Process -FilePath 'powershell.exe' -WorkingDirectory $dir -ArgumentList @('-NoExit', '-Command', $cmd)
+        Start-Process -FilePath $launch.File -WorkingDirectory $dir -ArgumentList $launch.Arguments
       }
       return 0
     }

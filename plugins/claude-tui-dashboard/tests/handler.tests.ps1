@@ -100,7 +100,10 @@ foreach ($case in @(
     @('newline', 'a%0Ab', 'unsafe-prompt'),
     @('carriage return', 'a%0Db', 'unsafe-prompt'),
     @('leading flag', '--dangerously-skip-permissions', 'prompt-flag'),
-    @('leading flag after spaces', '%20%20-p%20x', 'prompt-flag'))) {
+    @('leading flag after spaces', '%20%20-p%20x', 'prompt-flag'),
+    @('leading flag behind a quote', '%22--dangerously-skip-permissions', 'prompt-flag'),
+    @('leading flag behind a control char', '%01-p%20x', 'prompt-flag'),
+    @('leading flag behind a curly quote', '%E2%80%9C-p%20x', 'prompt-flag'))) {
   Invoke-Case ('spawn prompt refused: ' + $case[0]) "claudectl://spawn/$dirUri/prompt/$($case[1])" 1 @(
     "^rejected action=spawn reason=$($case[2])$")
 }
@@ -116,6 +119,83 @@ Invoke-Case 'spawn prompt with a hyphen inside allowed' "claudectl://spawn/$dirU
 $tipSpawn = [uri]::EscapeDataString("claudectl://spawn/$dirUri/prompt/a%3Bb")
 Invoke-Case 'tip /do/ spawn with unsafe prompt refused' "claudectl://tip/go/do/$tipSpawn" 1 @(
   '(?m)^rejected action=spawn reason=unsafe-prompt$')
+
+# --- spawn: the exact command line (advisor review 2026-12-16) -------------
+# The dryrun prints launch=<file> <arguments>, the one string a real click
+# hands to Start-Process. Each launcher is forced in turn with
+# CLAUDECTL_LAUNCHER, and the string is split the way its receiver splits it:
+#   wt          CommandLineToArgvW (the Windows argv rules wt.exe uses)
+#   powershell  PSParser, on the text after -Command
+# The argument list must be exactly what we meant, for every hostile prompt.
+Add-Type -Namespace Claudectl -Name Argv -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("shell32.dll", SetLastError = true)]
+static extern System.IntPtr CommandLineToArgvW([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string cmdLine, out int numArgs);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+static extern System.IntPtr LocalFree(System.IntPtr mem);
+public static string[] Split(string cmdLine) {
+  int count;
+  System.IntPtr argv = CommandLineToArgvW(cmdLine, out count);
+  string[] result = new string[count];
+  for (int i = 0; i < count; i++) result[i] = System.Runtime.InteropServices.Marshal.PtrToStringUni(System.Runtime.InteropServices.Marshal.ReadIntPtr(argv, i * System.IntPtr.Size));
+  LocalFree(argv);
+  return result;
+}
+'@
+
+function Get-Launch {
+  param([string]$CaseUri, [string]$Launcher)
+  $env:CLAUDECTL_DRYRUN = '1'
+  $env:CLAUDECTL_LAUNCHER = $Launcher
+  $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $handler $CaseUri
+  Remove-Item Env:\CLAUDECTL_LAUNCHER -ErrorAction SilentlyContinue
+  $line = ($out | Where-Object { $_ -like 'launch=*' } | Select-Object -First 1)
+  if ($null -eq $line) { return $null }
+  return $line.Substring(7)
+}
+
+function Assert-Launch {
+  param([string]$Name, [string]$CaseUri, [string]$Dir, [string]$Prompt)
+  # wt: argv[0] is the program, then exactly these
+  $wt = Get-Launch $CaseUri 'wt'
+  $want = @('wt.exe', '-w', '0', 'nt', '-d', $Dir, 'claude')
+  if ($Prompt) { $want += $Prompt }
+  $got = if ($wt) { [Claudectl.Argv]::Split($wt) } else { @() }
+  $okWt = ($got.Count -eq $want.Count) -and (-not (Compare-Object $got $want -SyncWindow 0 -CaseSensitive))
+  # powershell: after -Command, the command `claude` and at most one string
+  $ps = Get-Launch $CaseUri 'powershell'
+  $okPs = $false
+  if ($ps -and $ps.StartsWith('powershell.exe -NoExit -Command ')) {
+    $code = $ps.Substring('powershell.exe -NoExit -Command '.Length)
+    $errors = $null
+    $tokens = [System.Management.Automation.PSParser]::Tokenize($code, [ref]$errors)
+    $tokens = @($tokens | Where-Object { $_.Type -ne 'NewLine' })
+    if ($Prompt) {
+      $okPs = ($errors.Count -eq 0) -and ($tokens.Count -eq 2) -and ($tokens[0].Type -eq 'Command') -and
+        ($tokens[0].Content -eq 'claude') -and ($tokens[1].Type -eq 'String') -and ($tokens[1].Content -ceq $Prompt)
+    } else {
+      $okPs = ($errors.Count -eq 0) -and ($tokens.Count -eq 1) -and ($tokens[0].Content -eq 'claude')
+    }
+  }
+  if ($okWt -and $okPs) {
+    $script:pass++
+    Write-Output ('PASS  {0}' -f $Name)
+  } else {
+    $script:fail++
+    Write-Output ('FAIL  {0}' -f $Name)
+    Write-Output ('      wt  : {0}  ->  [{1}]' -f $wt, ($got -join '] ['))
+    Write-Output ('      want: [{0}]' -f ($want -join '] ['))
+    Write-Output ('      ps  : {0}' -f $ps)
+  }
+}
+
+Assert-Launch 'launch: plain prompt' "claudectl://spawn/$dirUri/prompt/fix%20the%20bug" $fixtureDir 'fix the bug'
+Assert-Launch 'launch: no prompt' "claudectl://spawn/$dirUri" $fixtureDir $null
+Assert-Launch 'launch: drive root keeps its quote' 'claudectl://spawn/C:/prompt/x%20cmd%20%2Fc%20calc' 'C:\' 'x cmd /c calc'
+Assert-Launch 'launch: prompt ending in a backslash' "claudectl://spawn/$dirUri/prompt/path%20C%3A%5C" $fixtureDir 'path C:\'
+Assert-Launch 'launch: backslashes before a removed quote' "claudectl://spawn/$dirUri/prompt/a%5C%5C%22b" $fixtureDir 'a\\ b'
+Assert-Launch 'launch: ASCII single quote and subexpression' "claudectl://spawn/$dirUri/prompt/x'%20%24(calc)%20'" $fixtureDir "x' `$(calc) '"
+Assert-Launch 'launch: curly quotes cannot close the string' "claudectl://spawn/$dirUri/prompt/x%E2%80%99%20%24(calc)%20%E2%80%98" $fixtureDir 'x  $(calc)'
+Assert-Launch 'launch: dollar and percent stay literal' "claudectl://spawn/$dirUri/prompt/cost%20%24HOME%20%25PATH%25" $fixtureDir 'cost $HOME %PATH%'
 
 # --- tip /do/ https (grill 2026-12-16, Q5) ------------------------------
 $web = 'https://github.com/o/r/pull/12'
