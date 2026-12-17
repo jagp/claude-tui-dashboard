@@ -23,11 +23,15 @@ The script restores `~/.claude/statusline.js` from
 `statusline.js.pre-claudectl.bak` when that cache is a genuine earlier
 statusline. A cache that is itself the dashboard (an older activate, run
 twice, backed up its own copy; it contains `claude-tui-dashboard:deployed-statusline`
-or `claudectl://`) is discarded. With no genuine cache, the dashboard's
-`statusline.js` is deleted, since there was no statusline before. Either way
-it deletes `~/.claude/statusline-contract.js` and `~/.claude/dashboard.default.json`,
-which only the dashboard uses. `~/.claude/dashboard.json` is the user's own and is
-never deleted. It removes
+or `claudectl://`) is discarded. After a restore it also deletes `~/.claude/statusline-contract.js`
+and `~/.claude/dashboard.default.json`, which only the dashboard uses. With no
+genuine cache (it prints `statusline.js left as-is`) it leaves those files,
+because it also runs from Settings > Apps, where nothing edits settings.json.
+Then there was no statusline before activation: delete `~/.claude/statusline.js`
+(only if it contains `claude-tui-dashboard:deployed-statusline` or
+`claudectl://`), `~/.claude/statusline-contract.js` and
+`~/.claude/dashboard.default.json` yourself; Step 3 removes the setting.
+`~/.claude/dashboard.json` is the user's own and is never deleted. It removes
 `HKCU:\Software\Classes\claudectl` and the Settings > Apps entry, and deletes
 the deployed handler files. It is idempotent — safe to run twice.
 

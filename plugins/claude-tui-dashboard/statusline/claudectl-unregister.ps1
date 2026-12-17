@@ -1,8 +1,7 @@
 # Fully reverses claudectl-register.ps1 (idempotent; user-level, no admin):
-# 1. Restores the statusline cached at install time (statusline.js.pre-claudectl.bak);
-#    with no genuine cache (there was no statusline before), deletes the
-#    dashboard's statusline.js. Either way statusline-contract.js and
-#    dashboard.default.json go too, as nothing else uses them
+# 1. Restores the statusline cached at install time (statusline.js.pre-claudectl.bak)
+#    and deletes the dashboard's statusline-contract.js and dashboard.default.json,
+#    which it no longer needs (Restore-PreviousStatusline)
 # 2. Removes the claudectl:// protocol key
 # 3. Removes the Windows Apps & Features uninstall entry
 # 4. Deletes the deployed handler files from ~/.claude (including this script's
@@ -31,33 +30,42 @@ function Test-DashboardStatusline {
 #   1. a cache that is itself the dashboard (an older activate, run twice on a
 #      machine with no statusline, cached its own copy): not a restore point,
 #      so it is deleted and treated as no cache
-#   2. a genuine cache: moved back over statusline.js
-#   3. no cache: there was no statusline before, so the dashboard's own
-#      statusline.js is deleted (only when it IS the dashboard's)
-# Then the dashboard's shared rules file and shipped default bar are dead
-# weight either way. ~/.claude/dashboard.json is the user's own design and is
-# never touched. The deactivate skill removes the statusLine setting when no
-# statusline is left.
-$statusline = Join-Path $dest 'statusline.js'
-$backup = Join-Path $dest 'statusline.js.pre-claudectl.bak'
-if ((Test-Path $backup) -and (Test-DashboardStatusline $backup)) {
-  Remove-Item -Force $backup
-  Write-Output 'statusline cache was a copy of the dashboard; discarded'
-}
-if (Test-Path $backup) {
-  Move-Item -Force $backup $statusline
-  Write-Output 'statusline.js restored from pre-claudectl cache'
-} elseif (Test-DashboardStatusline $statusline) {
-  Remove-Item -Force $statusline
-  Write-Output 'no statusline before activation; the dashboard statusline.js removed'
-} else {
-  Write-Output 'no statusline cache found; statusline.js left as-is'
-}
-if (-not (Test-DashboardStatusline $statusline)) {
-  foreach ($name in @('statusline-contract.js', 'dashboard.default.json')) {
-    $file = Join-Path $dest $name
-    if (Test-Path $file) { Remove-Item -Force $file }
+#   2. a genuine cache: moved back over statusline.js; the dashboard's shared
+#      rules file and shipped default bar beside it are then dead weight
+#   3. no cache: everything is left as it is. This script also runs from
+#      Settings > Apps, where nothing edits settings.json, so the statusLine
+#      setting may still run statusline.js; the deactivate skill, which does
+#      own settings.json, removes the file and the setting together.
+# ~/.claude/dashboard.json is the user's own design and is never touched.
+# Takes the folder as a parameter so tests/handler.tests.ps1 can run it on a
+# fixture folder. Returns which case ran: discarded+restored, restored, none.
+function Restore-PreviousStatusline {
+  param([string]$Dest)
+  $statusline = Join-Path $Dest 'statusline.js'
+  $backup = Join-Path $Dest 'statusline.js.pre-claudectl.bak'
+  $outcome = @()
+  if ((Test-Path -LiteralPath $backup) -and (Test-DashboardStatusline $backup)) {
+    Remove-Item -Force -LiteralPath $backup
+    $outcome += 'discarded'
   }
+  if (Test-Path -LiteralPath $backup) {
+    Move-Item -Force -LiteralPath $backup -Destination $statusline
+    foreach ($name in @('statusline-contract.js', 'dashboard.default.json')) {
+      $file = Join-Path $Dest $name
+      if (Test-Path -LiteralPath $file) { Remove-Item -Force -LiteralPath $file }
+    }
+    $outcome += 'restored'
+  } else {
+    $outcome += 'none'
+  }
+  return ($outcome -join '+')
+}
+
+switch (Restore-PreviousStatusline $dest) {
+  'restored'           { Write-Output 'statusline.js restored from pre-claudectl cache' }
+  'discarded+restored' { Write-Output 'statusline.js restored from pre-claudectl cache' }
+  'discarded+none'     { Write-Output 'statusline cache was a copy of the dashboard: discarded; statusline.js left as-is' }
+  default              { Write-Output 'no statusline cache found; statusline.js left as-is' }
 }
 
 foreach ($key in @(

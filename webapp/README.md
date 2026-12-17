@@ -209,7 +209,7 @@ host. Any other action is dropped, so the widget prints without it, and
 **import** names each widget whose action can never be a link.
 
 The `tip` verb does nothing on click. When a `/do/<encoded>` tail is present,
-the protocol handler decodes it. A `claudectl://(open|copy|spawn)/` action runs
+the protocol handler decodes it. A `claudectl://(open|vsexplorer|copy|spawn)/` action runs
 after a Yes/No confirm naming it exactly; an `https://` action opens in the
 browser with no confirm, after the handler parses it as https with a host. A
 manifest cannot add a new verb.

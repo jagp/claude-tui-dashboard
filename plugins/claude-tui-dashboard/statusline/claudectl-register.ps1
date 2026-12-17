@@ -36,11 +36,20 @@ function Test-DashboardStatusline {
 # restore point stays the genuine pre-claudectl statusline. The dashboard's
 # own statusline is never cached: activating again (the normal upgrade) finds
 # it live, and with no earlier statusline there must stay no cache at all.
-$statusline = Join-Path $dest 'statusline.js'
-$backup = Join-Path $dest 'statusline.js.pre-claudectl.bak'
-if ((Test-Path $statusline) -and -not (Test-Path $backup) -and -not (Test-DashboardStatusline $statusline)) {
-  Copy-Item $statusline $backup
+# Takes the folder as a parameter so tests/handler.tests.ps1 can run it on a
+# fixture folder. Returns $true when it wrote the cache.
+function Save-PreviousStatusline {
+  param([string]$Dest)
+  $statusline = Join-Path $Dest 'statusline.js'
+  $backup = Join-Path $Dest 'statusline.js.pre-claudectl.bak'
+  if ((Test-Path -LiteralPath $statusline) -and -not (Test-Path -LiteralPath $backup) -and -not (Test-DashboardStatusline $statusline)) {
+    Copy-Item -LiteralPath $statusline -Destination $backup
+    return $true
+  }
+  return $false
 }
+[void](Save-PreviousStatusline $dest)
+$backup = Join-Path $dest 'statusline.js.pre-claudectl.bak'   # named again for the report at the end
 
 Copy-Item (Join-Path $src 'claudectl-handler.ps1'), (Join-Path $src 'claudectl.vbs'), (Join-Path $src 'claudectl-unregister.ps1') -Destination $dest -Force
 $vbs = Join-Path $dest 'claudectl.vbs'

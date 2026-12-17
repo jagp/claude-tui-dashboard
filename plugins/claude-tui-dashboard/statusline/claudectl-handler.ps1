@@ -143,11 +143,13 @@ function Show-ClaudectlNotice {
   } catch { }
 }
 
-# The VS Code launcher vsexplorer runs: $env:CLAUDECTL_CODE when set (tests
-# point it at a missing file to act out "not installed"), else the first
-# `code` on PATH (code.cmd on Windows). $null when there is none.
+# The VS Code launcher vsexplorer runs: the first `code` on PATH (code.cmd on
+# Windows), or $null when there is none. Under CLAUDECTL_DRYRUN only,
+# $env:CLAUDECTL_CODE replaces it (tests point it at a stand-in, or at a
+# missing file to act out "not installed"); a real click never honours it,
+# since it names an arbitrary program.
 function Get-CodeLauncher {
-  if ($env:CLAUDECTL_CODE) {
+  if ($script:DryRun -and $env:CLAUDECTL_CODE) {
     if (Test-Path -LiteralPath $env:CLAUDECTL_CODE -PathType Leaf) { return $env:CLAUDECTL_CODE }
     return $null
   }

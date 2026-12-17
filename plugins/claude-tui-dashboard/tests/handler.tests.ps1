@@ -302,6 +302,41 @@ Test-Check 'a pre-marker dashboard copy is the dashboard''s own' (Test-Dashboard
 Test-Check 'a hand-written statusline is not' (-not (Test-DashboardStatusline $usersOwn))
 Test-Check 'a missing file is not' (-not (Test-DashboardStatusline (Join-Path $fixtureDir 'nothing.js')))
 
+# The decisions that move or delete files, each run on a fresh fake ~/.claude.
+Invoke-Expression (Get-FunctionText (Join-Path $statuslineDir 'claudectl-register.ps1') 'Save-PreviousStatusline')
+Invoke-Expression (Get-FunctionText (Join-Path $statuslineDir 'claudectl-unregister.ps1') 'Restore-PreviousStatusline')
+function New-FakeHome {
+  param([string]$Live, [string]$Cache)   # each: a file to copy in, or '' for none
+  $fakeHome = Join-Path $fixtureDir ('home-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+  New-Item -ItemType Directory -Path $fakeHome | Out-Null
+  if ($Live) { Copy-Item -LiteralPath $Live -Destination (Join-Path $fakeHome 'statusline.js') }
+  if ($Cache) { Copy-Item -LiteralPath $Cache -Destination (Join-Path $fakeHome 'statusline.js.pre-claudectl.bak') }
+  foreach ($name in 'statusline-contract.js', 'dashboard.default.json') { Set-Content -LiteralPath (Join-Path $fakeHome $name) -Value 'x' }
+  return $fakeHome
+}
+function Test-Same { param([string]$A, [string]$B) return ([System.IO.File]::ReadAllText($A) -eq [System.IO.File]::ReadAllText($B)) }
+
+$h = New-FakeHome -Live $usersOwn -Cache ''
+Test-Check 'register caches a hand-written statusline' ((Save-PreviousStatusline $h) -and (Test-Same (Join-Path $h 'statusline.js.pre-claudectl.bak') $usersOwn))
+$h = New-FakeHome -Live $ownDashboard -Cache ''
+Test-Check 'register never caches the dashboard (activating twice)' ((-not (Save-PreviousStatusline $h)) -and -not (Test-Path (Join-Path $h 'statusline.js.pre-claudectl.bak')))
+$h = New-FakeHome -Live $preMarker -Cache ''
+Test-Check 'register never caches a pre-marker dashboard' (-not (Save-PreviousStatusline $h))
+$h = New-FakeHome -Live $usersOwn -Cache $preMarker
+Test-Check 'register never overwrites an existing cache' ((-not (Save-PreviousStatusline $h)) -and (Test-Same (Join-Path $h 'statusline.js.pre-claudectl.bak') $preMarker))
+
+$h = New-FakeHome -Live $ownDashboard -Cache $usersOwn
+Test-Check 'unregister restores a genuine cache' (((Restore-PreviousStatusline $h) -eq 'restored') -and (Test-Same (Join-Path $h 'statusline.js') $usersOwn) -and
+  -not (Test-Path (Join-Path $h 'statusline.js.pre-claudectl.bak')) -and -not (Test-Path (Join-Path $h 'statusline-contract.js')) -and -not (Test-Path (Join-Path $h 'dashboard.default.json')))
+$h = New-FakeHome -Live $ownDashboard -Cache $preMarker
+Test-Check 'unregister discards a cache that is the dashboard, keeps the live bar' (((Restore-PreviousStatusline $h) -eq 'discarded+none') -and
+  (Test-Same (Join-Path $h 'statusline.js') $ownDashboard) -and -not (Test-Path (Join-Path $h 'statusline.js.pre-claudectl.bak')) -and (Test-Path (Join-Path $h 'statusline-contract.js')))
+$h = New-FakeHome -Live $ownDashboard -Cache ''
+Test-Check 'unregister with no cache leaves the dashboard and its files' (((Restore-PreviousStatusline $h) -eq 'none') -and
+  (Test-Same (Join-Path $h 'statusline.js') $ownDashboard) -and (Test-Path (Join-Path $h 'dashboard.default.json')))
+$h = New-FakeHome -Live $usersOwn -Cache ''
+Test-Check 'unregister with no cache leaves a foreign statusline alone' (((Restore-PreviousStatusline $h) -eq 'none') -and (Test-Same (Join-Path $h 'statusline.js') $usersOwn))
+
 # --- teardown -----------------------------------------------------------
 Remove-Item -LiteralPath $fixtureDir -Recurse -Force -Confirm:$false
 Remove-Item Env:\CLAUDECTL_DRYRUN -ErrorAction SilentlyContinue
