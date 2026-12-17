@@ -271,6 +271,37 @@ Invoke-Case 'malformed URI (no rest) rejected' 'claudectl://open' 1 @(
 Invoke-Case 'malformed URI (wrong scheme) rejected' 'https://evil.example/x' 1 @(
   '^rejected malformed')
 
+# --- Test-DashboardStatusline (grill Q7) ---------------------------------
+# register and unregister each carry the function that tells the dashboard's
+# own statusline from the user's earlier one. Never run those scripts here
+# (they write the registry and the real ~/.claude): read the function out of
+# each with the PowerShell parser, check the copies match, then run it on
+# stand-in files.
+function Get-FunctionText {
+  param([string]$File, [string]$Name)
+  $ast = [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null)
+  $found = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Name }, $true)
+  return ($found | Select-Object -First 1).Extent.Text
+}
+function Test-Check {
+  param([string]$Name, [bool]$Ok)
+  if ($Ok) { $script:pass++; Write-Output ('PASS  {0}' -f $Name) } else { $script:fail++; Write-Output ('FAIL  {0}' -f $Name) }
+}
+$statuslineDir = Split-Path $handler -Parent
+$registerFn = Get-FunctionText (Join-Path $statuslineDir 'claudectl-register.ps1') 'Test-DashboardStatusline'
+$unregisterFn = Get-FunctionText (Join-Path $statuslineDir 'claudectl-unregister.ps1') 'Test-DashboardStatusline'
+Test-Check 'register and unregister share one Test-DashboardStatusline' ($registerFn -and ($registerFn -eq $unregisterFn))
+Invoke-Expression $registerFn
+$ownDashboard = Join-Path $statuslineDir 'statusline.js'
+$preMarker = Join-Path $fixtureDir 'pre-marker.js'          # an older dashboard: claudectl links, no marker
+Set-Content -LiteralPath $preMarker -Value "// Claude Code status line`nconst u = 'claudectl://open/' + p;" -Encoding UTF8
+$usersOwn = Join-Path $fixtureDir 'users-own.js'            # the same first lines, no claudectl at all
+Set-Content -LiteralPath $usersOwn -Value "#!/usr/bin/env node`n// Claude Code status line - reads live session JSON from stdin and prints two lines." -Encoding UTF8
+Test-Check 'the shipped statusline.js is the dashboard''s own' (Test-DashboardStatusline $ownDashboard)
+Test-Check 'a pre-marker dashboard copy is the dashboard''s own' (Test-DashboardStatusline $preMarker)
+Test-Check 'a hand-written statusline is not' (-not (Test-DashboardStatusline $usersOwn))
+Test-Check 'a missing file is not' (-not (Test-DashboardStatusline (Join-Path $fixtureDir 'nothing.js')))
+
 # --- teardown -----------------------------------------------------------
 Remove-Item -LiteralPath $fixtureDir -Recurse -Force -Confirm:$false
 Remove-Item Env:\CLAUDECTL_DRYRUN -ErrorAction SilentlyContinue

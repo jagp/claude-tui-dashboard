@@ -16,6 +16,11 @@
 //   4. print the rows that have items, joined by newlines
 // The shipped default (dashboard.default.json) is a manifest like any other.
 //
+// claude-tui-dashboard:deployed-statusline
+//   (the line above is a marker: activate finds it in ~/.claude/statusline.js
+//   and so never backs the dashboard up as "your previous statusline";
+//   claudectl-register.ps1 Test-DashboardStatusline)
+//
 // Model = a medal ladder (haiku 🥉 · sonnet 🥈 · opus 🥇 · fable 🏆) in the
 // catalog's "medal" glyph set. Σ is the exact token count (raw digits, no
 // abbreviation). Branches show as f/first-three-words.

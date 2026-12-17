@@ -1,5 +1,6 @@
 # Installs the claudectl:// protocol (idempotent; user-level, no admin).
-# 1. Caches the currently-live statusline (once) so uninstall can restore it
+# 1. Caches the currently-live statusline (once) so uninstall can restore it,
+#    unless that statusline is the dashboard's own (Test-DashboardStatusline)
 # 2. Copies claudectl-handler.ps1 + claudectl.vbs + claudectl-unregister.ps1
 #    next to ~/.claude/statusline.js
 # 3. Registers HKCU:\Software\Classes\claudectl → wscript claudectl.vbs "%1"
@@ -14,12 +15,30 @@ $dest = Join-Path $env:USERPROFILE '.claude'
 # ".claude" and the registration points at a nonexistent script.
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 
+# Is this statusline file the dashboard's own deployed copy? (grill
+# 2026-12-16, Q7) A copy of it must never become the "previous statusline"
+# restore point, or deactivate would "restore" the dashboard itself.
+#   - the marker line statusline.js carries ("claude-tui-dashboard:deployed-statusline")
+#   - or, for copies deployed before the marker existed, any claudectl:// link
+#     text: every dashboard release prints them, a hand-written statusline
+#     from before activation does not
+# The same function is in claudectl-register.ps1 and claudectl-unregister.ps1;
+# tests/handler.tests.ps1 checks the two copies match and runs it.
+function Test-DashboardStatusline {
+  param([string]$File)
+  if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return $false }
+  $text = [System.IO.File]::ReadAllText($File)
+  return $text.Contains('claude-tui-dashboard:deployed-statusline') -or $text.Contains('claudectl://')
+}
+
 # Cache whatever statusline is live BEFORE claudectl links land. Written only
 # once — re-running the installer never overwrites an existing cache, so the
-# restore point stays the genuine pre-claudectl statusline.
+# restore point stays the genuine pre-claudectl statusline. The dashboard's
+# own statusline is never cached: activating again (the normal upgrade) finds
+# it live, and with no earlier statusline there must stay no cache at all.
 $statusline = Join-Path $dest 'statusline.js'
 $backup = Join-Path $dest 'statusline.js.pre-claudectl.bak'
-if ((Test-Path $statusline) -and -not (Test-Path $backup)) {
+if ((Test-Path $statusline) -and -not (Test-Path $backup) -and -not (Test-DashboardStatusline $statusline)) {
   Copy-Item $statusline $backup
 }
 

@@ -1149,6 +1149,16 @@ check("activate deploys dashboard.default.json; unregister and deactivate remove
   assert.ok(!/\bv1\b|row 3/.test(read("skills/diagnose/SKILL.md")), "diagnose no longer mentions v1 or row 3");
 });
 
+/* grill Q7: activate and deactivate tell the dashboard's own statusline by
+   this marker line (or, for older copies, claudectl:// text), so a second
+   activation never backs the dashboard up as the user's previous statusline */
+check("statusline.js carries the deployed-statusline marker the installers look for", () => {
+  const read = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+  assert.ok(/^\/\/ claude-tui-dashboard:deployed-statusline$/m.test(read("statusline/statusline.js").replace(/\r/g, "")));
+  for (const file of ["statusline/claudectl-register.ps1", "statusline/claudectl-unregister.ps1",
+                      "skills/activate-dashboard/SKILL.md", "skills/deactivate-dashboard/SKILL.md"])
+    assert.ok(read(file).includes("claude-tui-dashboard:deployed-statusline"), file);
+});
 /* activate's JSON-argument mode: run the skill's own bash block, as an agent
    following it would, on the shipped default (it contains apostrophes), a
    bad manifest, bad JSON, and an object that tries to inject a command */

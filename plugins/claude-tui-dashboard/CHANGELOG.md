@@ -4,6 +4,15 @@ All notable changes to the claude-tui-dashboard plugin.
 
 ## Unreleased
 
+### Activating twice no longer breaks deactivate
+
+- Activate recognises its own deployed statusline (a marker line, or the
+  `claudectl://` links every older copy has) and never backs it up as your
+  previous statusline. Before, activating twice on a machine with no earlier
+  statusline made deactivate "restore" the dashboard. Deactivate now discards
+  such a backup, removes the dashboard's `statusline.js` when there was no
+  statusline before, and then removes the `statusLine` setting.
+
 ### New handler verb: `vsexplorer`
 
 - `claudectl://vsexplorer/<path>` opens a local path in VS Code's current
