@@ -956,10 +956,14 @@ function addRowsBelow(bar, incoming) {
 
 /* importManifest(bar, text, replace) -> the whole import, as data:
      { ok: false, message }                       nothing changes
-     { ok: true, manifest, summary, renamed }     the bar to show next
+     { ok: true, manifest, summary, renamed, dropped }  the bar to show next
    1. parse the text
    2. validate the whole manifest (one reason, the same as the engine's)
-   3. replace: the file becomes the bar | add: addRowsBelow */
+   3. replace: the file becomes the bar | add: addRowsBelow
+   4. dropped: the imported widgets whose action can never be a link (a
+      scheme or claudectl verb outside the contract's list: disallowedActions,
+      grill 2026-12-16 Q1). They still import and print; they just won't click,
+      and importApply names each one so a dead click has a reason. */
 function importManifest(bar, text, replace) {
   if (!String(text).trim()) return { ok: false, message: "nothing to import: paste a dashboard.json first." };
   let doc;
@@ -969,7 +973,7 @@ function importManifest(bar, text, replace) {
   if (!check.ok) return { ok: false, message: "import rejected:\n  ! " + check.reason };
   const incoming = fromManifest(doc).manifest;
   const merged = replace ? { manifest: incoming, renamed: [] } : addRowsBelow(bar, incoming);
-  return { ok: true, manifest: merged.manifest, renamed: merged.renamed,
+  return { ok: true, manifest: merged.manifest, renamed: merged.renamed, dropped: disallowedActions(incoming),
     summary: plural(widgetIdsOf(incoming).length, "widget") + " in " + plural(incoming.rows.length, "row") };
 }
 
@@ -1555,8 +1559,10 @@ class App {
       if (replace) { state.selectedId = null; state.targetRow = 0; }
       this.note("imported " + result.summary + (replace ? " (replaced the bar)" : " (added below)") + (renames ? ". " + renames : ""));
     });
-    out.className = "import__errors import__ok";
-    out.textContent = "imported " + result.summary + (replace ? ", replacing the bar." : ", added below the existing rows.") + (renames ? " " + renames : "");
+    /* the import still happens; a dropped action is a warning, not a rejection (Q1) */
+    const dropped = result.dropped.map(entry => "\n  ! widget \"" + entry.id + "\": its action " + JSON.stringify(entry.action) + " is not an allowed link (only claudectl:// verbs the handler knows, file:///, https://), so it will not be clickable.").join("");
+    out.className = dropped ? "import__errors" : "import__errors import__ok";
+    out.textContent = "imported " + result.summary + (replace ? ", replacing the bar." : ", added below the existing rows.") + (renames ? " " + renames : "") + dropped;
   }
 
   /* -------- events --------
