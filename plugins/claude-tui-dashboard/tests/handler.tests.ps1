@@ -212,9 +212,45 @@ $spacey = 'https://example.com/a b"c'
 Invoke-Case 'tip /do/ https with space and quote is launched encoded' "claudectl://tip/t/do/$([uri]::EscapeDataString($spacey))" 0 @(
   '(?m)^action=browse url=https://example\.com/a%20b%22c$')
 
-# --- the verb list ------------------------------------------------------
-Invoke-Case 'vsexplorer is not a verb yet' 'claudectl://vsexplorer/C:/x' 1 @(
-  '^rejected action=vsexplorer$')
+# --- vsexplorer (grill Q4-D, Q6) -----------------------------------------
+# CLAUDECTL_CODE points the handler at a stand-in launcher, so the printed
+# launch= line is the same on every machine; a missing file acts out "VS Code
+# is not installed".
+$fakeCode = Join-Path $fixtureDir 'code.cmd'
+Set-Content -LiteralPath $fakeCode -Value '@exit /b 0' -Encoding ASCII
+$escCode = [regex]::Escape($fakeCode)
+$env:CLAUDECTL_CODE = $fakeCode
+
+Invoke-Case 'vsexplorer dir: added to the window (-a)' "claudectl://vsexplorer/$dirUri" 0 @(
+  "(?m)^action=vsexplorer path=$escDir dir=True file=False$",
+  "(?m)^launch=$escCode -a `"$escDir`"$")
+
+Invoke-Case 'vsexplorer file: opened in the window (-r)' "claudectl://vsexplorer/$fileUri" 0 @(
+  "(?m)^action=vsexplorer path=$escFile dir=False file=True$",
+  "(?m)^launch=$escCode -r `"$escFile`"$")
+
+Invoke-Case 'vsexplorer drive root: trailing backslash doubled' 'claudectl://vsexplorer/C:/' 0 @(
+  "(?m)^launch=$escCode -a `"C:\\\\`"$")
+
+Invoke-Case 'vsexplorer nonexistent path does nothing' "claudectl://vsexplorer/$dirUri/no-such-thing" 0 @(
+  '(?m)dir=False file=False$')
+Invoke-Case 'vsexplorer nonexistent path prints no launch' "claudectl://vsexplorer/$dirUri/no-such-thing" 0 @(
+  '^(?![\s\S]*launch=)')
+
+Invoke-Case 'vsexplorer UNC rejected' 'claudectl://vsexplorer/%5C%5Cevil%5Cshare' 1 @(
+  '^rejected action=vsexplorer path=\\\\evil\\share$')
+
+Invoke-Case 'vsexplorer path with % refused (cmd would expand it)' 'claudectl://vsexplorer/C:/x%25PATH%25y' 1 @(
+  '^rejected action=vsexplorer reason=unsafe-path')
+
+Invoke-Case 'tip /do/ vsexplorer dispatches' "claudectl://tip/open+in+VS+Code/do/$([uri]::EscapeDataString("claudectl://vsexplorer/$dirUri"))" 0 @(
+  "(?m)^action=tip do=claudectl://vsexplorer/",
+  "(?m)^launch=$escCode -a ")
+
+$env:CLAUDECTL_CODE = Join-Path $fixtureDir 'not-installed.cmd'
+Invoke-Case 'vsexplorer with no code launcher says so' "claudectl://vsexplorer/$dirUri" 1 @(
+  '^rejected action=vsexplorer reason=no-code')
+Remove-Item Env:\CLAUDECTL_CODE -ErrorAction SilentlyContinue
 
 # --- guards -------------------------------------------------------------
 Invoke-Case 'UNC path rejected (encoded backslashes)' 'claudectl://open/%5C%5Cevil%5Cshare' 1 @(
@@ -234,6 +270,72 @@ Invoke-Case 'malformed URI (no rest) rejected' 'claudectl://open' 1 @(
 
 Invoke-Case 'malformed URI (wrong scheme) rejected' 'https://evil.example/x' 1 @(
   '^rejected malformed')
+
+# --- Test-DashboardStatusline (grill Q7) ---------------------------------
+# register and unregister each carry the function that tells the dashboard's
+# own statusline from the user's earlier one. Never run those scripts here
+# (they write the registry and the real ~/.claude): read the function out of
+# each with the PowerShell parser, check the copies match, then run it on
+# stand-in files.
+function Get-FunctionText {
+  param([string]$File, [string]$Name)
+  $ast = [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null)
+  $found = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Name }, $true)
+  return ($found | Select-Object -First 1).Extent.Text
+}
+function Test-Check {
+  param([string]$Name, [bool]$Ok)
+  if ($Ok) { $script:pass++; Write-Output ('PASS  {0}' -f $Name) } else { $script:fail++; Write-Output ('FAIL  {0}' -f $Name) }
+}
+$statuslineDir = Split-Path $handler -Parent
+$registerFn = Get-FunctionText (Join-Path $statuslineDir 'claudectl-register.ps1') 'Test-DashboardStatusline'
+$unregisterFn = Get-FunctionText (Join-Path $statuslineDir 'claudectl-unregister.ps1') 'Test-DashboardStatusline'
+Test-Check 'register and unregister share one Test-DashboardStatusline' ($registerFn -and ($registerFn -eq $unregisterFn))
+Invoke-Expression $registerFn
+$ownDashboard = Join-Path $statuslineDir 'statusline.js'
+$preMarker = Join-Path $fixtureDir 'pre-marker.js'          # an older dashboard: claudectl links, no marker
+Set-Content -LiteralPath $preMarker -Value "// Claude Code status line`nconst u = 'claudectl://open/' + p;" -Encoding UTF8
+$usersOwn = Join-Path $fixtureDir 'users-own.js'            # the same first lines, no claudectl at all
+Set-Content -LiteralPath $usersOwn -Value "#!/usr/bin/env node`n// Claude Code status line - reads live session JSON from stdin and prints two lines." -Encoding UTF8
+Test-Check 'the shipped statusline.js is the dashboard''s own' (Test-DashboardStatusline $ownDashboard)
+Test-Check 'a pre-marker dashboard copy is the dashboard''s own' (Test-DashboardStatusline $preMarker)
+Test-Check 'a hand-written statusline is not' (-not (Test-DashboardStatusline $usersOwn))
+Test-Check 'a missing file is not' (-not (Test-DashboardStatusline (Join-Path $fixtureDir 'nothing.js')))
+
+# The decisions that move or delete files, each run on a fresh fake ~/.claude.
+Invoke-Expression (Get-FunctionText (Join-Path $statuslineDir 'claudectl-register.ps1') 'Save-PreviousStatusline')
+Invoke-Expression (Get-FunctionText (Join-Path $statuslineDir 'claudectl-unregister.ps1') 'Restore-PreviousStatusline')
+function New-FakeHome {
+  param([string]$Live, [string]$Cache)   # each: a file to copy in, or '' for none
+  $fakeHome = Join-Path $fixtureDir ('home-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+  New-Item -ItemType Directory -Path $fakeHome | Out-Null
+  if ($Live) { Copy-Item -LiteralPath $Live -Destination (Join-Path $fakeHome 'statusline.js') }
+  if ($Cache) { Copy-Item -LiteralPath $Cache -Destination (Join-Path $fakeHome 'statusline.js.pre-claudectl.bak') }
+  foreach ($name in 'statusline-contract.js', 'dashboard.default.json') { Set-Content -LiteralPath (Join-Path $fakeHome $name) -Value 'x' }
+  return $fakeHome
+}
+function Test-Same { param([string]$A, [string]$B) return ([System.IO.File]::ReadAllText($A) -eq [System.IO.File]::ReadAllText($B)) }
+
+$h = New-FakeHome -Live $usersOwn -Cache ''
+Test-Check 'register caches a hand-written statusline' ((Save-PreviousStatusline $h) -and (Test-Same (Join-Path $h 'statusline.js.pre-claudectl.bak') $usersOwn))
+$h = New-FakeHome -Live $ownDashboard -Cache ''
+Test-Check 'register never caches the dashboard (activating twice)' ((-not (Save-PreviousStatusline $h)) -and -not (Test-Path (Join-Path $h 'statusline.js.pre-claudectl.bak')))
+$h = New-FakeHome -Live $preMarker -Cache ''
+Test-Check 'register never caches a pre-marker dashboard' (-not (Save-PreviousStatusline $h))
+$h = New-FakeHome -Live $usersOwn -Cache $preMarker
+Test-Check 'register never overwrites an existing cache' ((-not (Save-PreviousStatusline $h)) -and (Test-Same (Join-Path $h 'statusline.js.pre-claudectl.bak') $preMarker))
+
+$h = New-FakeHome -Live $ownDashboard -Cache $usersOwn
+Test-Check 'unregister restores a genuine cache' (((Restore-PreviousStatusline $h) -eq 'restored') -and (Test-Same (Join-Path $h 'statusline.js') $usersOwn) -and
+  -not (Test-Path (Join-Path $h 'statusline.js.pre-claudectl.bak')) -and -not (Test-Path (Join-Path $h 'statusline-contract.js')) -and -not (Test-Path (Join-Path $h 'dashboard.default.json')))
+$h = New-FakeHome -Live $ownDashboard -Cache $preMarker
+Test-Check 'unregister discards a cache that is the dashboard, keeps the live bar' (((Restore-PreviousStatusline $h) -eq 'discarded+none') -and
+  (Test-Same (Join-Path $h 'statusline.js') $ownDashboard) -and -not (Test-Path (Join-Path $h 'statusline.js.pre-claudectl.bak')) -and (Test-Path (Join-Path $h 'statusline-contract.js')))
+$h = New-FakeHome -Live $ownDashboard -Cache ''
+Test-Check 'unregister with no cache leaves the dashboard and its files' (((Restore-PreviousStatusline $h) -eq 'none') -and
+  (Test-Same (Join-Path $h 'statusline.js') $ownDashboard) -and (Test-Path (Join-Path $h 'dashboard.default.json')))
+$h = New-FakeHome -Live $usersOwn -Cache ''
+Test-Check 'unregister with no cache leaves a foreign statusline alone' (((Restore-PreviousStatusline $h) -eq 'none') -and (Test-Same (Join-Path $h 'statusline.js') $usersOwn))
 
 # --- teardown -----------------------------------------------------------
 Remove-Item -LiteralPath $fixtureDir -Recurse -Force -Confirm:$false

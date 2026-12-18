@@ -234,7 +234,10 @@ the decision is **one always-latest page that states its version**.
   to run the diagnose skill. This mark is engine-added text outside the
   manifest, a small, named exception to D20's no-layout-decisions rule, and
   the spec should say so. A stderr line alone was rejected because Claude Code
-  does not show a statusline script's stderr.
+  does not show a statusline script's stderr. *Built 2026-12-17 (5b4708c):*
+  the tooltip says "old shape" or "invalid", two fixed words, because the
+  validator's own reason quotes text from the file. A missing file shows no
+  mark.
 - **Q5 — Tooltip on an https action: D.** From a tip link, the handler
   re-dispatches `https://` with no confirm. First it checks that the value is
   a well-formed https URL, and it hands that URL to the default browser as a
@@ -246,11 +249,23 @@ the decision is **one always-latest page that states its version**.
 - **Q6 — vsexplorer behaviour: A.** Reuse the current window (`code -r
   <path>`). A folder is added to the Explorer view. A file opens in a tab and
   is revealed in Explorer. A nonexistent path does nothing, as with `open`.
+  *Built 2026-12-17 (8bd567c):* a folder uses `code -a` and a file uses
+  `code -r`. `code --help` says `-a` adds a folder to the last active window
+  (what option A describes), while `-r` on a folder opens it *as* that
+  window's workspace, likely reloading the window and its terminals. Neither
+  was run against a live window: whether `-a` also reloads a single-folder
+  window is **not yet checked**. A path with `%` is refused, because `code` is `code.cmd` and
+  cmd expands `%NAME%` even inside quotes. With no `code` on PATH the handler
+  shows one OK dialog.
 - **Q7 — Activating twice: A.** Activate recognises its own deployed
   statusline by a marker line in the file and never backs it up. When there is
   no backup, deactivate removes the `statusLine` setting instead of
   "restoring" the dashboard. This fixes installs that predate any marker as
-  well.
+  well. *Built 2026-12-17 (bd4db2f):* the marker is the line
+  `// claude-tui-dashboard:deployed-statusline`; a copy from before it is
+  recognised by its `claudectl://` text, which every release has and a
+  hand-written statusline does not. Deactivate also discards a backup that is
+  itself the dashboard.
 - **Q10 — Spec calls: all three confirmed (A, B, C).**
   - D18: the catalog is the `CATALOG` constant in `statusline-contract.js`,
     not a separate `contract/catalog.json`.

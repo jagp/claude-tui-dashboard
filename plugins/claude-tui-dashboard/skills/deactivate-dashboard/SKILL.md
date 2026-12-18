@@ -20,19 +20,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.claude\cl
 ```
 
 The script restores `~/.claude/statusline.js` from
-`statusline.js.pre-claudectl.bak` if the cache exists, and in that case also
-deletes `~/.claude/statusline-contract.js` and `~/.claude/dashboard.default.json`,
-which only the dashboard uses (with no cache the dashboard's statusline stays,
-and so do those files). `~/.claude/dashboard.json` is the user's own and is
-never deleted. It removes
+`statusline.js.pre-claudectl.bak` when that cache is a genuine earlier
+statusline. A cache that is itself the dashboard (an older activate, run
+twice, backed up its own copy; it contains `claude-tui-dashboard:deployed-statusline`
+or `claudectl://`) is discarded. After a restore it also deletes `~/.claude/statusline-contract.js`
+and `~/.claude/dashboard.default.json`, which only the dashboard uses. With no
+genuine cache (it prints `statusline.js left as-is`) it leaves those files,
+because it also runs from Settings > Apps, where nothing edits settings.json.
+Then there was no statusline before activation: delete `~/.claude/statusline.js`
+(only if it contains `claude-tui-dashboard:deployed-statusline` or
+`claudectl://`), `~/.claude/statusline-contract.js` and
+`~/.claude/dashboard.default.json` yourself; Step 3 removes the setting.
+`~/.claude/dashboard.json` is the user's own and is never deleted. It removes
 `HKCU:\Software\Classes\claudectl` and the Settings > Apps entry, and deletes
 the deployed handler files. It is idempotent — safe to run twice.
 
 ## Step 2 — macOS/Linux: restore the statusline file
 
-If `~/.claude/statusline.js.pre-claudectl.bak` exists, move it over
-`~/.claude/statusline.js`. If no backup exists (there was no statusline before
-activation), delete `~/.claude/statusline.js`. Either way, delete
+If `~/.claude/statusline.js.pre-claudectl.bak` exists and is not the
+dashboard's own (it does not contain `claude-tui-dashboard:deployed-statusline`
+or `claudectl://`), move it over `~/.claude/statusline.js`. Otherwise delete
+the backup if there is one, and delete `~/.claude/statusline.js` (there was no
+statusline before activation). Either way, delete
 `~/.claude/statusline-contract.js` and `~/.claude/dashboard.default.json`
 (leave `~/.claude/dashboard.json`: it is the user's own design).
 
@@ -40,7 +49,10 @@ activation), delete `~/.claude/statusline.js`. Either way, delete
 
 1. If `~/.claude/claude-tui-dashboard.prev-settings.json` exists, set the
    `statusLine` key in `~/.claude/settings.json` back to that saved value,
-   then delete the backup file.
+   then delete the backup file. Exception: if the saved command runs
+   `~/.claude/statusline.js` and Step 1 or 2 just deleted that file, the
+   backup was the dashboard's own setting (saved by an older activate run
+   twice): delete the backup and go to 2.
 2. Otherwise remove the `statusLine` key entirely (there was none before
    activation).
 3. Preserve every other key in settings.json.

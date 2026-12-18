@@ -576,8 +576,10 @@ check("the shipped default fits every row's budget (declared widths)", () => {
   for (const row of E.layoutBar(DEFAULT_MANIFEST, () => ({}), 0)) assert.ok(row.used <= row.budget, row.used + " > " + row.budget);
 });
 
-/* loadManifest: the user's file when valid v2, else the shipped default
-   (both paths redirectable for tests), else null. Never throws. */
+/* loadManifest -> { manifest, ignored }: the user's file when valid v2, else
+   the shipped default (both paths redirectable for tests), else null. Never
+   throws. ignored names why an existing user file was passed over (the ⚠
+   mark, grill Q3): "old shape" or "invalid", and "" when it is absent. */
 check("loadManifest: user file, else default, else null", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "manifest-load-"));
   const saved = { user: process.env.DASHBOARD_JSON, fallback: process.env.DASHBOARD_DEFAULT_JSON };
@@ -589,25 +591,42 @@ check("loadManifest: user file, else default, else null", () => {
     process.env.DASHBOARD_JSON = user;
     process.env.DASHBOARD_DEFAULT_JSON = fallback;
     fs.writeFileSync(user, JSON.stringify(good));
-    assert.deepStrictEqual(E.loadManifest(), good, "valid v2");
+    assert.deepStrictEqual(E.loadManifest(), { manifest: good, ignored: "" }, "valid v2");
     fs.writeFileSync(user, "﻿" + JSON.stringify(good));             /* Windows editors add a BOM */
-    assert.deepStrictEqual(E.loadManifest(), good, "valid v2 with a BOM");
+    assert.deepStrictEqual(E.loadManifest(), { manifest: good, ignored: "" }, "valid v2 with a BOM");
     const oldShape = { version: 2, rows: [{ row: 1, separator: "space", budget: 40 }], widgets: [{ id: "w", row: 1, slot: 1, width: 1, label: "w" }] };
     const noWidth = oneRow([{ id: "w", atoms: [{ label: "w" }] }]);
-    for (const body of [JSON.stringify({ version: 1, row: [] }), "{nope", JSON.stringify(oldShape), JSON.stringify(noWidth)]) {
+    for (const [body, reason] of [[JSON.stringify({ version: 1, row: [] }), "old shape"], ["{nope", "invalid"],
+                                  [JSON.stringify(oldShape), "old shape"], [JSON.stringify(noWidth), "invalid"]]) {
       fs.writeFileSync(user, body);
-      assert.deepStrictEqual(E.loadManifest(), shipped, "fallback for " + body);
+      assert.deepStrictEqual(E.loadManifest(), { manifest: shipped, ignored: reason }, "fallback for " + body);
     }
     fs.rmSync(user);
-    assert.deepStrictEqual(E.loadManifest(), shipped, "missing user file");
+    assert.deepStrictEqual(E.loadManifest(), { manifest: shipped, ignored: "" }, "missing user file: no mark");
     fs.writeFileSync(fallback, "{nope");
-    assert.strictEqual(E.loadManifest(), null, "a broken default too");
+    assert.strictEqual(E.loadManifest().manifest, null, "a broken default too");
     fs.rmSync(fallback);
-    assert.strictEqual(E.loadManifest(), null, "no default either");
+    assert.strictEqual(E.loadManifest().manifest, null, "no default either");
   } finally {
     for (const [key, name] of [["user", "DASHBOARD_JSON"], ["fallback", "DASHBOARD_DEFAULT_JSON"]])
       if (saved[key] === undefined) delete process.env[name]; else process.env[name] = saved[key];
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+/* the ⚠ mark (grill Q3): one yellow cell in front of the first printed line,
+   a tip link naming the reason; nothing when the user's file was used; the
+   engine-equals-preview rule (D20) still holds for every other cell */
+check("an ignored manifest puts a one-cell ⚠ in front of the first line only", () => {
+  const manifest = { version: 2, rows: [{ items: [labelWidget("a", "a")] }, { items: [labelWidget("b", "b")] }] };
+  assert.strictEqual(E.cellWidth("\u26A0"), 1, "the mark measures one cell");
+  const plain = E.renderBar(manifest, {}, "", 0);
+  assert.strictEqual(E.renderBar(manifest, {}, "", 0, ""), plain, "no reason, no mark");
+  for (const reason of ["old shape", "invalid"]) {
+    const marked = E.renderBar(manifest, {}, "", 0, reason).split("\n");
+    assert.strictEqual(E.stripAnsi(marked[0]), "\u26A0" + E.stripAnsi(plain.split("\n")[0]), reason + ": line 1 gains the mark");
+    assert.strictEqual(marked[1], plain.split("\n")[1], reason + ": line 2 untouched");
+    assert.ok(marked[0].includes("claudectl://tip/your+dashboard.json+is+ignored+(" + reason.replace(" ", "+") + "):+run+/claude-tui-dashboard:diagnose"), marked[0]);
+    assert.ok(marked[0].includes("\x1b[33m\u26A0"), "painted yellow");
   }
 });
 check("the shipped dashboard.default.json is a valid v2 manifest", () =>
@@ -1078,6 +1097,14 @@ check("a broken manifest still prints the default bar, exit 0 (D11)", () => with
   assert.strictEqual(run.status, 0, run.stderr);
   assert.ok(E.stripAnsi(run.stdout).trim().length > 0 && E.stripAnsi(run.stdout).includes("42%"), JSON.stringify(run.stdout));
 }));
+check("render wires the ⚠ mark: an old-shape user file, run as a program", () => withHome(home => {
+  const old = path.join(home, "old.json");
+  fs.writeFileSync(old, JSON.stringify({ version: 1 }));
+  const run = spawnSync(process.execPath, [STATUSLINE], { input: JSON.stringify(FULL), encoding: "utf8",
+    env: { ...process.env, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1", DASHBOARD_JSON: old, DASHBOARD_DEFAULT_JSON: "" } });
+  assert.strictEqual(run.status, 0, run.stderr);
+  assert.ok(E.stripAnsi(run.stdout).startsWith("⚠"), JSON.stringify(run.stdout.slice(0, 200)));
+}));
 check("the legacy bridge is gone: the bar is the manifest", () => {
   const source = fs.readFileSync(STATUSLINE, "utf8");
   for (const name of ["gitIntelText", "ciSegment", "PR_STYLE", "line2Parts", "function tip("]) assert.ok(!source.includes(name), name);
@@ -1122,6 +1149,16 @@ check("activate deploys dashboard.default.json; unregister and deactivate remove
   assert.ok(!/\bv1\b|row 3/.test(read("skills/diagnose/SKILL.md")), "diagnose no longer mentions v1 or row 3");
 });
 
+/* grill Q7: activate and deactivate tell the dashboard's own statusline by
+   this marker line (or, for older copies, claudectl:// text), so a second
+   activation never backs the dashboard up as the user's previous statusline */
+check("statusline.js carries the deployed-statusline marker the installers look for", () => {
+  const read = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+  assert.ok(/^\/\/ claude-tui-dashboard:deployed-statusline$/m.test(read("statusline/statusline.js").replace(/\r/g, "")));
+  for (const file of ["statusline/claudectl-register.ps1", "statusline/claudectl-unregister.ps1",
+                      "skills/activate-dashboard/SKILL.md", "skills/deactivate-dashboard/SKILL.md"])
+    assert.ok(read(file).includes("claude-tui-dashboard:deployed-statusline"), file);
+});
 /* activate's JSON-argument mode: run the skill's own bash block, as an agent
    following it would, on the shipped default (it contains apostrophes), a
    bad manifest, bad JSON, and an object that tries to inject a command */
@@ -1484,6 +1521,7 @@ check("allowlist: the shapes each platform accepts", () => {
     ["https://github.com/o/r/pull/1",             true,    true],
     ["HTTPS://GitHub.com/o/r",                     true,    true],
     ["claudectl://open/C:/Users/x",                true,    false],
+    ["claudectl://vsexplorer/C:/Users/x",          true,    false],
     ["claudectl://copy/abc",                       true,    false],
     ["claudectl://spawn/C:/x/prompt/hi",           true,    false],
     ["claudectl://tip/t/do/x",                     true,    false],
@@ -1492,7 +1530,6 @@ check("allowlist: the shapes each platform accepts", () => {
     ["file://evil-host/share",                     false,   false],   /* a host: SMB / NTLM on Windows */
     ["file://C:/x",                                false,   false],
     ["claudectl://delete/C:/x",                    false,   false],   /* a verb the handler lacks */
-    ["claudectl://vsexplorer/C:/x",                false,   false],   /* not built yet: joins the list when it is */
     ["claudectl:open/C:/x",                        false,   false],
     ["claudectl://open",                           false,   false],
     ["http://example.com",                         false,   false],

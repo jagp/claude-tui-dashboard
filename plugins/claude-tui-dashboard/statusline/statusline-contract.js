@@ -526,7 +526,7 @@ function cleanUri(text) {
    The engine passes its own (statusline.js LINK_PLATFORM). The webapp passes
    none, so its preview follows the Windows rules: its sample readings are
    claudectl:// links, and the preview text is the same either way. */
-const CLAUDECTL_VERBS = ["open", "copy", "spawn", "tip"];
+const CLAUDECTL_VERBS = ["open", "vsexplorer", "copy", "spawn", "tip"];
 
 function isAllowedAction(action, platform) {
   const text = String(action);

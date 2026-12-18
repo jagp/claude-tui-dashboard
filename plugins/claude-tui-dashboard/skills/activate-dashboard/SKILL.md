@@ -84,10 +84,18 @@ then deploy); today it is echo-only by design.
 
 ## Step 1 — Preserve what the user already has
 
+A statusline file is **the dashboard's own** when it contains the line
+`claude-tui-dashboard:deployed-statusline` or the text `claudectl://` (copies
+deployed before that marker existed). The dashboard's own statusline is never
+backed up as "what the user had": activating again is the normal upgrade, and
+backing it up would make deactivate "restore" the dashboard.
+
 1. Read `~/.claude/settings.json`. If it contains a `statusLine` key, save the
    exact current value to `~/.claude/claude-tui-dashboard.prev-settings.json`
-   (create the file with the JSON value; skip if that backup file already
-   exists — never overwrite an existing backup on re-activation).
+   (create the file with the JSON value). Skip this if that backup file
+   already exists (never overwrite an existing backup on re-activation), and
+   skip it if the command runs `~/.claude/statusline.js` and that file is the
+   dashboard's own.
 2. **Windows:** run the register script BEFORE copying the statusline — it
    caches the currently-live `~/.claude/statusline.js` (once) as
    `statusline.js.pre-claudectl.bak`, which is the deactivation restore point:
@@ -101,10 +109,11 @@ then deploy); today it is echo-only by design.
    uninstall entry. The handler's mutating verbs are deliberately gated: paths
    are local fixed-drive only with UNC rejected before any filesystem probe
    (drive-by NTLM-leak protection), and process-spawning verbs confirm first.
-3. **macOS/Linux:** if `~/.claude/statusline.js` exists and
-   `~/.claude/statusline.js.pre-claudectl.bak` does not, copy the former to the
-   latter (same restore-point convention, no protocol registration — the
-   statusline emits plain `file://` links off-Windows).
+3. **macOS/Linux:** if `~/.claude/statusline.js` exists, is not the
+   dashboard's own, and `~/.claude/statusline.js.pre-claudectl.bak` does not
+   exist, copy the former to the latter (same restore-point convention, no
+   protocol registration — the statusline emits plain `file://` links
+   off-Windows).
 
 ## Step 2 — Deploy the statusline
 

@@ -4,6 +4,30 @@ All notable changes to the claude-tui-dashboard plugin.
 
 ## Unreleased
 
+### Activating twice no longer breaks deactivate
+
+- Activate recognises its own deployed statusline (a marker line, or the
+  `claudectl://` links every older copy has) and never backs it up as your
+  previous statusline. Before, activating twice on a machine with no earlier
+  statusline made deactivate "restore" the dashboard. Deactivate now discards
+  such a backup, removes the dashboard's `statusline.js` when there was no
+  statusline before, and then removes the `statusLine` setting.
+
+### New handler verb: `vsexplorer`
+
+- `claudectl://vsexplorer/<path>` opens a local path in VS Code's current
+  window: a folder is added to its Explorer, a file opens in a tab. It uses
+  the same path checks as `open`, needs VS Code's `code` command on PATH (a
+  dialog says so when it is missing), and refuses a path containing `%`. A
+  manifest can use it instead of a `vscode://` link, which is not allowed.
+
+### ⚠ when your dashboard.json is ignored
+
+- When `~/.claude/dashboard.json` exists but is an old shape or invalid, the
+  bar falls back to the default as before, and now starts with a yellow ⚠.
+  Hover it for the reason ("old shape" or "invalid"); the diagnose skill
+  prints the full one. A missing file shows no mark.
+
 ### Security: only allowed links, safer spawn and tip links
 
 - **Only allowed links.** A widget's action becomes a link only when it is a

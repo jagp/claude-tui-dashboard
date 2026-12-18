@@ -7,6 +7,8 @@
 # URI shapes (produced by statusline.js from dashboard.json):
 #   claudectl://open/C:/Users/jared/Some%20Dir        → Explorer window on the folder
 #   claudectl://open/C:/Users/jared/Some%20Dir/f.txt  → Explorer with the file selected
+#   claudectl://vsexplorer/C:/Users/you/Some%20Dir    → add the folder to the current VS Code window
+#   claudectl://vsexplorer/C:/…/f.txt                 → open the file in a tab of the current VS Code window
 #   claudectl://tip/<prose>                           → informational hover target, no-op
 #   claudectl://tip/<prose>/do/<encoded-action>       → confirm, then re-dispatch <encoded-action>
 #   claudectl://copy/<encoded-text>                   → put decoded text on the clipboard
@@ -20,10 +22,21 @@
 #           Test-Path open an outbound SMB/WebDAV connection that auto-sends
 #           the user's NTLM credentials (a drive-by hash-leak primitive), so
 #           UNC is rejected BEFORE any filesystem probe.
+#   vsexplorer : the same path guard as open (drive letter only, UNC refused
+#           before any probe; a nonexistent path does nothing), then the VS
+#           Code launcher (`code`): `code -a "<dir>"` adds a folder to the last
+#           active window, `code -r "<file>"` opens a file in it (grill
+#           2026-12-16, Q4-D, Q6). `code` is code.cmd, a batch file, so cmd
+#           reads the line: the path is double-quoted (cmd leaves & | < > ^
+#           alone inside quotes; a drive-letter path cannot start with "-" or
+#           hold a quote) and a path with "%" is refused, since cmd expands
+#           %NAME% even inside quotes. No `code` on PATH: the one dialog this
+#           handler shows for a failure, an OK box saying so (Q4 asked for it;
+#           a click on a real folder deserves an answer).
 #   tip   : inert by design — the link exists to carry a hover tooltip; a
 #           click exits 0 silently. If the tail carries "/do/<encoded-action>"
 #           the decoded action is one of two kinds:
-#             - claudectl://(open|copy|spawn)/ : a Yes/No dialog naming the
+#             - claudectl://(open|vsexplorer|copy|spawn)/ : a Yes/No dialog naming the
 #               EXACT action gates the re-dispatch, which goes back through
 #               this same allowlist (never a shell);
 #             - https://<host>… : opened in the default browser with no
@@ -70,7 +83,7 @@ $script:DryRun = [bool]$env:CLAUDECTL_DRYRUN
 # another verb before it becomes a link; tests/engine.tests.js reads this line
 # and the switch below and fails if the three disagree. Add a verb here, in
 # its switch branch and in the contract, in one commit.
-$script:ClaudectlVerbs = @('open', 'copy', 'spawn', 'tip')
+$script:ClaudectlVerbs = @('open', 'vsexplorer', 'copy', 'spawn', 'tip')
 
 # A spawn prompt longer than this is refused, so the confirm dialog always
 # shows the whole of what will be typed into the new session (grill Q2).
@@ -115,6 +128,34 @@ function Show-ClaudectlConfirm {
       [System.Windows.Forms.MessageBoxIcon]::Question)
     return ($answer -eq [System.Windows.Forms.DialogResult]::Yes)
   } catch { return $false }
+}
+
+# One-button notice (vsexplorer with no `code` on PATH). Any failure to show
+# it is swallowed: the click then just does nothing.
+function Show-ClaudectlNotice {
+  param([string]$Message)
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show(
+      $Message, 'claudectl',
+      [System.Windows.Forms.MessageBoxButtons]::OK,
+      [System.Windows.Forms.MessageBoxIcon]::Information)
+  } catch { }
+}
+
+# The VS Code launcher vsexplorer runs: the first `code` on PATH (code.cmd on
+# Windows), or $null when there is none. Under CLAUDECTL_DRYRUN only,
+# $env:CLAUDECTL_CODE replaces it (tests point it at a stand-in, or at a
+# missing file to act out "not installed"); a real click never honours it,
+# since it names an arbitrary program.
+function Get-CodeLauncher {
+  if ($script:DryRun -and $env:CLAUDECTL_CODE) {
+    if (Test-Path -LiteralPath $env:CLAUDECTL_CODE -PathType Leaf) { return $env:CLAUDECTL_CODE }
+    return $null
+  }
+  $found = Get-Command code -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($found) { return $found.Source }
+  return $null
 }
 
 # Decode a percent-encoded path segment into a local filesystem path, or $null
@@ -206,6 +247,48 @@ function Invoke-Claudectl {
         Start-Process explorer.exe -ArgumentList "/select,`"$path`""
       }
       # Nonexistent path: do nothing (never surface an error UI from a click).
+      return 0
+    }
+
+    'vsexplorer' {
+      # 1. the open verb's guard: a drive-letter path, decoded, or nothing
+      $path = ConvertTo-LocalPath $rest
+      if (-not $path) {
+        if ($script:DryRun) { Write-HandlerOut "rejected action=vsexplorer path=$([uri]::UnescapeDataString($rest) -replace '/', '\')" }
+        Write-InvocationLog 'reject-vsexplorer' $rest
+        return 1
+      }
+      # 2. code.cmd goes through cmd, which expands %NAME% even in quotes
+      if ($path.Contains('%')) {
+        if ($script:DryRun) { Write-HandlerOut "rejected action=vsexplorer reason=unsafe-path path=$path" }
+        Write-InvocationLog 'reject-vsexplorer' $rest
+        return 1
+      }
+      # 3. a nonexistent path does nothing, exactly as open
+      $isDir = Test-Path -LiteralPath $path -PathType Container
+      $isFile = Test-Path -LiteralPath $path -PathType Leaf
+      if (-not ($isDir -or $isFile)) {
+        if ($script:DryRun) { Write-HandlerOut "action=vsexplorer path=$path dir=False file=False" }
+        return 0
+      }
+      # 4. find the launcher; without one, say so (the one failure dialog)
+      $code = Get-CodeLauncher
+      if (-not $code) {
+        if ($script:DryRun) { Write-HandlerOut "rejected action=vsexplorer reason=no-code path=$path"; return 1 }
+        Write-InvocationLog 'reject-vsexplorer-no-code' $path
+        Show-ClaudectlNotice "VS Code's ``code`` command is not on PATH, so this link cannot open:`n`n$path`n`nIn VS Code, run ""Shell Command: Install 'code' command in PATH"" from the Command Palette, or reinstall VS Code with the PATH option."
+        return 1
+      }
+      # 5. a folder is added to the window, a file opens in it (Q6)
+      $flag = if ($isDir) { '-a' } else { '-r' }
+      $arguments = "$flag $(ConvertTo-QuotedArg $path)"
+      if ($script:DryRun) {
+        Write-HandlerOut "action=vsexplorer path=$path dir=$isDir file=$isFile"
+        Write-HandlerOut "launch=$code $arguments"
+        return 0
+      }
+      Write-InvocationLog 'vsexplorer' $path
+      Start-Process -FilePath $code -ArgumentList $arguments -WindowStyle Hidden
       return 0
     }
 

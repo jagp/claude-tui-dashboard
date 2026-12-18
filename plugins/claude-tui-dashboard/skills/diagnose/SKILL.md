@@ -30,9 +30,11 @@ the fix was wrong.
 
 ## "My own dashboard.json is being ignored"
 
-The statusline falls back to the shipped default **silently** when
-`~/.claude/dashboard.json` (or the file `$DASHBOARD_JSON` names) is not a valid
-`version: 2` manifest. Validate it with the engine's own check, the one the
+The statusline falls back to the shipped default when
+`~/.claude/dashboard.json` (or the file `$DASHBOARD_JSON` names) exists but is
+not a valid `version: 2` manifest. The bar's first line then starts with a
+yellow ⚠ whose tooltip says "old shape" or "invalid"; the reason itself is
+only here. Validate it with the engine's own check, the one the
 activate skill's config mode runs, and report the reason it prints:
 
 ```bash
