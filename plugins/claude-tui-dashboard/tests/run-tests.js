@@ -4,11 +4,16 @@
 // any failure. HOME/USERPROFILE are redirected into a temp dir so renders
 // never read the developer's real ~/.claude/dashboard.json or write burn-rate
 // state files outside the sandbox.
+//
+// Which links are right depends on the platform, so the suite runs once per link
+// platform (fixtures/platform.js): with CLAUDECTL_PLATFORM unset one command
+// covers windows, unix and other on any machine; set, only that one.
 
 const { spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { LINK, localPath, fullPayload, finish } = require("./fixtures/platform.js");
 
 const SCRIPT = path.join(__dirname, "..", "statusline", "statusline.js");
 const FIX = path.join(__dirname, "fixtures");
@@ -53,7 +58,7 @@ function ok(cond, label, detail) {
   }
 }
 
-const full = fs.readFileSync(path.join(FIX, "full.json"), "utf8");
+const full = JSON.stringify(fullPayload());
 const minimal = fs.readFileSync(path.join(FIX, "minimal.json"), "utf8");
 
 // --- full payload: every badge lights up -------------------------------------
@@ -78,9 +83,13 @@ ok(
   r.stdout.includes("claudectl://tip/in+1200+out+350+cache-r+80210+cache-w+2450"),
   "full: token tooltip from current_usage",
 );
+// The session chip copies its id through the click handler. Without one there is
+// no action, and the tooltip must not promise it.
+const copyTip = "claudectl://tip/session+0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b";
+const copyAction = "/do/" + encodeURIComponent("claudectl://copy/0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b");
 ok(
-  r.stdout.includes("/do/" + encodeURIComponent("claudectl://copy/0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b")),
-  "full: session chip click-to-copy action",
+  r.stdout.includes("\x1b]8;;" + copyTip + (LINK === "other" ? "" : "+click+copies+id" + copyAction) + "\x1b\\"),
+  "full: session chip " + (LINK === "other" ? "tooltip alone, no copy promise" : "click-to-copy action"),
 );
 ok(r.stdout.includes("dashboard-possibility"), "full: session name chip");
 ok(r.stdout.includes("\x1b[4;32m"), "full: PR link green for approved");
@@ -155,10 +164,10 @@ ok(r.status === 0, "dash: exit 0");
 ok(r.stdout.split("\n")[0].includes("🚀") && r.stdout.split("\n")[0].includes("📈"), "dash: v2 widgets on the first row");
 ok(
   r.stdout.includes(
-    "claudectl://tip/cache+hot+4:12+left/do/" +
-      encodeURIComponent("claudectl://open/C:/Users/jared"),
+    "\x1b]8;;claudectl://tip/cache+hot+4:12+left" +
+      (LINK === "other" ? "" : "/do/" + encodeURIComponent("claudectl://open/C:/Users/jared")) + "\x1b\\",
   ),
-  "dash: tip+do URI composition",
+  LINK === "other" ? "dash: no handler, so the action is dropped and the tip stays" : "dash: tip+do URI composition",
 );
 ok(r.stdout.includes("claudectl://tip/tokens+today+81k"), "dash: tooltip-only URI");
 ok(bareText(r.stdout.split("\n")[0]).includes("🚀 │ 📈"), "dash: item sep \"pipe\" between the two");
@@ -318,7 +327,7 @@ ok(r.stdout.includes("PR #12"), "pr-state: OPEN PR link still shown");
 
 // Added-dirs chip.
 const dirsObj = JSON.parse(full);
-dirsObj.workspace.added_dirs = ["C:\\one", "C:\\two"];
+dirsObj.workspace.added_dirs = [localPath("C:\\one"), localPath("C:\\two")];
 r = run(JSON.stringify(dirsObj));
 ok(r.stdout.includes("📂+2"), "added-dirs: count chip");
 
@@ -344,7 +353,7 @@ ok(!r.stdout.includes("🐉"), "pet: hidden under CLAUDE_TUI_DASHBOARD_NO_PET");
 // + account chip + CI cache all emitting URIs at once.
 const denseObj = JSON.parse(full);
 denseObj.transcript_path = transcript;
-denseObj.workspace.added_dirs = ["C:\\one", "C:\\two"];
+denseObj.workspace.added_dirs = [localPath("C:\\one"), localPath("C:\\two")];
 r = run(JSON.stringify(denseObj), dashEnv);
 const uris = [...r.stdout.matchAll(/\x1b\]8;;([^\x07\x1b]*)/g)].map((m) => m[1]).filter(Boolean);
 ok(uris.length > 0, "uris: links present");
@@ -357,10 +366,21 @@ ok(
   uris.every((u) => [...u].every((ch) => ch.charCodeAt(0) >= 33 && ch.charCodeAt(0) <= 126)),
   "uris: printable ASCII only",
 );
+// Each printed link is one this platform can follow (statusline-contract.js isAllowedAction).
+const followable = {
+  windows: /^(?:claudectl:\/\/(?:open|copy|tip)\/|https:\/\/)/,
+  unix: /^(?:claudectl:\/\/(?:open|copy|tip)\/|https:\/\/)/,
+  other: /^(?:claudectl:\/\/tip\/(?!.*\/do\/)|file:\/\/\/|https:\/\/)/,
+}[LINK];
+ok(
+  uris.every((u) => followable.test(u)) && uris.some((u) => /\/open\/|^file:/.test(u)),
+  "uris: only links this platform can follow",
+  uris.filter((u) => !followable.test(u)).join(" | "),
+);
 
 // --- wrap up -------------------------------------------------------------------
 try {
   fs.rmSync(fakeHome, { recursive: true, force: true });
 } catch {}
-console.log(failures ? `\n${failures}/${checks} checks FAILED` : `\nall ${checks} checks passed`);
-process.exit(failures ? 1 : 0);
+console.log(failures ? `\n${LINK}: ${failures}/${checks} checks FAILED` : `\n${LINK}: all ${checks} checks passed`);
+finish(__filename, failures);

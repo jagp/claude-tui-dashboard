@@ -168,6 +168,8 @@ const CATALOG = {
   actions: [
     { id: "copy-session-id", name: "Copy session id", template: "claudectl://copy/{session.id}" },
     { id: "open-path", name: "Open folder", template: "{workspace.pathUrl}" },
+    { id: "open-vscode", name: "Open folder in VS Code", template: "{workspace.vscodeUrl}" },
+    { id: "new-session", name: "Start a new Claude session here", template: "{workspace.newSessionUrl}" },
     { id: "open-pr", name: "Open pull request", template: "{pr.url}" },
     { id: "open-checks", name: "Open CI checks", template: "{ci.checksUrl}" },
     { id: "open-repo", name: "Open repository", template: "{workspace.repoUrl}" },
@@ -181,7 +183,6 @@ const DEFAULT_PLACEHOLDER = { frames: ["◐", "◓", "◑", "◒"], color: "dim"
 const DEFAULT_ROW_BUDGET = 150;                  /* a row the editor adds or repairs (lean §3.1) */
 const FALLBACK_SEPARATOR = { text: " ", width: 1 }; /* row names a type that doesn't exist */
 const TOOLTIP_MAX = 1000;
-const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const deepCopy = value => JSON.parse(JSON.stringify(value));
 const isPositiveInteger = value => Number.isInteger(value) && value > 0;
@@ -214,8 +215,23 @@ function graphemeWidth(grapheme) {
   return 1;
 }
 
+/* Splitting a text into graphemes. Building an Intl.Segmenter costs about 8 ms,
+   a fifth of a whole tick, so it is built only when a text needs one:
+     - every code point is in SPLITS_PER_CODE_POINT -> one grapheme each. The
+       ranges hold no combining mark, joiner, variation selector, skin tone,
+       flag letter or control character, so no two neighbours can merge
+       (tests/engine.tests.js compares every one of them with the segmenter)
+     - anything else -> the segmenter, built once
+   The ranges cover what a usual bar prints: ASCII, Latin letters, punctuation
+   (… – •), Greek capitals (Σ), arrows, boxes, dingbats, and emoji. */
+const SPLITS_PER_CODE_POINT = /^[\u0020-\u007e\u00a0-\u00ac\u00ae-\u02ff\u0391-\u03a9\u2010-\u2027\u2190-\u2bff\u{1f300}-\u{1f3fa}\u{1f400}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{1fa70}-\u{1faff}]*$/u;
+let segmenter = null;
+
 function graphemes(text) {
-  return Array.from(SEGMENTER.segment(String(text)), part => part.segment);
+  text = String(text);
+  if (SPLITS_PER_CODE_POINT.test(text)) return Array.from(text);
+  if (!segmenter) segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return Array.from(segmenter.segment(text), part => part.segment);
 }
 
 function cellWidth(text) {
@@ -512,34 +528,40 @@ function cleanUri(text) {
    vscode://<extension>/… So a filled action becomes a link only when it is
    one of three shapes; anything else is dropped (action ""), and the atoms
    still print, just not as a link:
-     1. claudectl://<verb>/…  Windows only: the handler (claudectl-handler.ps1)
-        receives it. <verb> must be one the handler implements; the list
-        below is compared against the handler's own list by
-        tests/engine.tests.js, so the two cannot drift.
-     2. file:///…  other OSes only, and only with an empty host: file://host/…
-        would reach out to another machine (on Windows, an SMB connection that
-        sends the user's NTLM hash), and on Windows a file:// click RUNS a .bat
-        or .exe, which is why Windows paths go through claudectl://open instead.
+     1. claudectl://<verb>/…  only where a handler receives it: Windows
+        (claudectl-handler.ps1), and macOS or Linux once ours is installed
+        (claudectl-handler.js). <verb> must be one the handlers implement;
+        the list below is compared against each handler's own list by
+        tests/engine.tests.js, so the three cannot drift.
+     2. file:///…  macOS and Linux only, and only with an empty host:
+        file://host/… would reach out to another machine (on Windows, an SMB
+        connection that sends the user's NTLM hash), and on Windows a file://
+        click RUNS a .bat or .exe, which is why Windows paths go through
+        claudectl://open instead.
      3. https://<host>…  everywhere; opening a web page is nothing a web page
         cannot already do.
-   platform: "windows" (the default, the stricter one for file://) or "other".
-   The engine passes its own (statusline.js LINK_PLATFORM). The webapp passes
-   none, so its preview follows the Windows rules: its sample readings are
-   claudectl:// links, and the preview text is the same either way. */
+
+   platform             claudectl://<verb>/   file:///   https://
+     "windows"          yes                   no         yes
+     "unix"             yes                   yes        yes     macOS / Linux, handler installed
+     "other"            no                    yes        yes     macOS / Linux, no handler
+   No platform, or an unknown one, reads as "windows": the stricter one for
+   file://. The engine passes its own (statusline.js LINK_PLATFORM). */
 const CLAUDECTL_VERBS = ["open", "vsexplorer", "copy", "spawn", "tip"];
 
 function isAllowedAction(action, platform) {
   const text = String(action);
   /* a host, then the end or a path / query / fragment: so no userinfo trick (https://good.com@evil.com) */
   if (/^https:\/\/[^\/?#\s@]+(?:[\/?#]|$)/i.test(text)) return true;
-  if (platform === "other") return /^file:\/\/\//i.test(text);
+  if ((platform === "unix" || platform === "other") && /^file:\/\/\//i.test(text)) return true;
+  if (platform === "other") return false;                         /* no handler: no claudectl:// verb can run */
   const verb = /^claudectl:\/\/([a-z]+)\//i.exec(text);
   return Boolean(verb) && CLAUDECTL_VERBS.includes(verb[1].toLowerCase());
 }
 
 /* the import warning (Q1): every widget whose action template is literal text
-   (no {placeholder} in front) and could never pass isAllowedAction on either
-   platform. A template that starts with a placeholder is judged only once it
+   (no {placeholder} in front) and could never pass isAllowedAction on any
+   platform ("unix" accepts exactly what the other two do together). A template that starts with a placeholder is judged only once it
    is filled, in resolveWidget. -> [{ id, action }] in manifest order. */
 function disallowedActions(manifest) {
   const found = [];
@@ -553,11 +575,17 @@ function disallowedActions(manifest) {
   return found;
 }
 
-/* URI composition rule (August §5.6): statusline and handler MUST agree. */
-function composeUri(tooltip, action) {
+/* URI composition rule (August §5.6): statusline and handler MUST agree.
+     tooltip only    claudectl://tip/<tooltip>   (hover text; nothing needs to run it)
+     action only     the action
+     both            claudectl://tip/<tooltip>/do/<encoded action>, which the
+                     handler unwraps. On "other" there is no handler to unwrap
+                     it, so the link is the plain action and the tooltip is
+                     not shown: a click that works beats a hover that breaks it. */
+function composeUri(tooltip, action, platform) {
   const tip = tooltip || "", act = action || "";
   if (!act) return "claudectl://tip/" + tip;                                /* action empty  */
-  if (!tip) return act;                                                     /* tooltip empty */
+  if (!tip || platform === "other") return act;                             /* tooltip empty, or no handler */
   return "claudectl://tip/" + tip + "/do/" + encodeURIComponent(act);       /* both present  */
 }
 
@@ -664,7 +692,7 @@ function resolveWidget(def, manifest, readings, now, platform) {
     const filled = typeof def.action === "string" ? cleanUri(fillTemplate(def.action, { data: known }) || "") : "";
     const action = filled && isAllowedAction(filled, platform) ? filled : "";   /* a scheme outside the list: no link */
     const visible = pieces.some(piece => piece.content.trim() !== "");      /* a blank atom is not something to click */
-    const uri = visible && (tooltip || action) ? cleanUri(composeUri(tooltip, action)) : "";
+    const uri = visible && (tooltip || action) ? cleanUri(composeUri(tooltip, action, platform)) : "";
     const dress = uri && (def.dress === "link" || def.dress === "button") ? "link" : "plain";
     return { state: "ok", text: segments.map(segment => segment.text).join("") + " ".repeat(padding), segments, padding, dress, uri, tooltip, action };
   } catch (error) {

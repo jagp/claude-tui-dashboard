@@ -68,7 +68,7 @@
         { "glyph": { "on": "stale.frozen", "stops": [ { "is": true, "glyph": "*" } ] }, "color": "mark", "width": 1 } ] }
     ] },
     { "budget": 300, "items": [
-      { "id": "session", "action": "claudectl://copy/{session.id}", "tooltip": ["session", "{session.id}", "click", "copies", "id"], "atoms": [
+      { "id": "session", "action": "claudectl://copy/{session.id}", "tooltip": ["session", "{session.id}", "{session.copyHint}"], "atoms": [
         { "value": "session.name", "color": "256:{session.hue}", "width": 22 } ] },
       { "sep": "space" },
       { "id": "pet", "tooltip": ["buddy", "Lv.{pet.level}", "{@face.label}", "{pet.mood}", "fed", "{pet.fedK}k", "tokens", "alive", "{pet.alive}"], "atoms": [

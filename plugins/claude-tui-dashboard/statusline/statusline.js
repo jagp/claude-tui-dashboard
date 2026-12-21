@@ -37,7 +37,8 @@
 //
 // T0 boundary (sacred): everything here is payload fields plus cheap local
 // reads — state files under ~/.claude/dashboard-state/, the transcript tail,
-// .git metadata, one cached `git status`, and a detached `gh` refresh for CI.
+// .git metadata, one cached `git status` (detached once it proves slow), and a
+// detached `gh` refresh for CI.
 // Every click is a handler verb (tip / open / vsexplorer / copy / spawn) or https.
 // Render cost stays well under CC's 300ms debounce; every sensor swallows
 // its own errors — telemetry must never cost the statusline.
@@ -46,15 +47,18 @@
 // (Ctrl/Alt+click); with dress "link" it also looks like one. A widget with
 // nothing to show stays blank at its width: nothing reflows.
 //
-// Local paths: on Windows they use the custom claudectl:// scheme. VS Code's
-// terminal hijacks file:// links into Quick Open, but it must hand an unknown
-// scheme to the OS, where the registered handler (claudectl-handler.ps1,
-// installed by claudectl-register.ps1) opens folders in Explorer and reveals
-// files. On macOS/Linux no such hijack exists, so plain file:// links are
-// emitted and the OS file manager handles them.
+// Local paths: where a click handler is installed they use the custom
+// claudectl:// scheme. VS Code's terminal hijacks file:// links into Quick
+// Open, but it must hand an unknown scheme to the OS, where the registered
+// handler shows folders and reveals files: claudectl-handler.ps1 on Windows
+// (installed by claudectl-register.ps1), claudectl-handler.js on macOS and
+// Linux (installed by claudectl-setup.js). On macOS/Linux without it, plain
+// file:// links are printed and the OS file manager handles them
+// (LINK_PLATFORM, "local-path links" below).
 //
-// Kill switches (env): CLAUDE_TUI_DASHBOARD_NO_SPAWN=1 disables the detached CI
-// refresh child; CLAUDE_TUI_DASHBOARD_NO_PET=1 hides the session buddy.
+// Env switches: CLAUDE_TUI_DASHBOARD_NO_SPAWN=1 disables the detached CI and git
+// refresh children; CLAUDE_TUI_DASHBOARD_NO_PET=1 hides the session buddy;
+// CLAUDECTL_PLATFORM=windows|unix|other forces the link platform (tests).
 
 const fs = require("fs");
 const os = require("os");
@@ -135,6 +139,30 @@ if (RUN_AS_PROGRAM && process.argv[2] === "--ci-refresh") {
   process.exit(0);
 }
 
+// --- git refresh mode ----------------------------------------------------------
+
+// `node statusline.js --git-refresh <repo root> <gitdir> <cacheFile> <lockFile>`
+// is the same kind of worker for a repository whose `git status` is too slow to
+// wait for (gitCounts below decides). A failure keeps the counts already cached.
+if (RUN_AS_PROGRAM && process.argv[2] === "--git-refresh") {
+  const [, , , root, gitdir, cacheFile, lockFile] = process.argv;
+  try {
+    const stamps = gitStamps(gitdir);
+    const run = runGitStatus(root, 60000);
+    let known = null;
+    try {
+      known = JSON.parse(fs.readFileSync(cacheFile, "utf8")).data;
+    } catch {}
+    fs.writeFileSync(cacheFile, JSON.stringify({ at: Date.now(), ...stamps, data: run.data || known, took: run.took }));
+  } catch {
+  } finally {
+    try {
+      fs.unlinkSync(lockFile);
+    } catch {}
+  }
+  process.exit(0);
+}
+
 // Render mode: read the session JSON from stdin, print the bar. Skipped when
 // required by the tests (RUN_AS_PROGRAM false), so they don't wait on stdin.
 if (RUN_AS_PROGRAM) {
@@ -148,7 +176,7 @@ if (RUN_AS_PROGRAM) {
     } catch {
       // Leave the fallback; never throw out of the status command.
     }
-    process.stdout.write(line + "\n");
+    process.stdout.write(line + "\n", pruneState);       // the bar is out before any housekeeping
   });
 }
 
@@ -231,6 +259,71 @@ function writeState(name, obj) {
     fs.mkdirSync(stateDir(), { recursive: true });
     fs.writeFileSync(path.join(stateDir(), name), JSON.stringify(obj));
   } catch {}
+}
+
+// Per-session, per-repo and per-PR files outlive what they describe, so once a
+// day (the age of prune.json says when) the ones untouched for 7 days go.
+//   1. prune.json is younger than a day -> done: one stat on every other tick
+//   2. stamp it first, so a sweep that gets killed is not retried every tick
+//   3. delete only regular files named the way this program names them:
+//        <session uuid>.json   meta-<session>.json
+//        git-<hash>.json       ci-<number>-<hash>.json   and their .lock files
+//      anything else in the folder is not ours to delete.
+const PRUNE_EVERY = 86400000;
+const PRUNE_AGE = 7 * 86400000;
+const PRUNABLE = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|meta-[\w.-]+|git-[0-9a-z]{7}|ci-\d+-[0-9a-z]{7})\.json(?:\.lock)?$/i;
+
+function pruneState() {
+  try {
+    const dir = stateDir();
+    const now = Date.now();
+    try {
+      if (Math.abs(now - fs.statSync(path.join(dir, "prune.json")).mtimeMs) < PRUNE_EVERY) return;
+    } catch {}                                                       // never swept
+    if (!fs.existsSync(dir)) return;                                 // no state, nothing to sweep
+    writeState("prune.json", { at: now });
+    for (const name of fs.readdirSync(dir)) {
+      if (!PRUNABLE.test(name)) continue;
+      try {
+        const file = path.join(dir, name);
+        const st = fs.lstatSync(file);
+        if (st.isFile() && now - st.mtimeMs > PRUNE_AGE) fs.unlinkSync(file);
+      } catch {}                                                     // another tick got there first
+    }
+  } catch {}
+}
+
+// Start a detached copy of this script that rewrites one state file, unless one
+// is already at it. The lock file prevents a spawn stampede; a crashed child's
+// lock is stolen after 3 minutes. The child gets `args`, then the cache file and
+// the lock file, and removes the lock when done.
+function spawnRefresh(key, args) {
+  const lock = path.join(stateDir(), key + ".lock");
+  let locked = false;
+  try {
+    fs.mkdirSync(stateDir(), { recursive: true });
+    fs.writeFileSync(lock, "", { flag: "wx" });
+    locked = true;
+  } catch {
+    try {
+      if (Date.now() - fs.statSync(lock).mtimeMs > 180000) {
+        fs.writeFileSync(lock, "");
+        locked = true;
+      }
+    } catch {}
+  }
+  if (!locked) return;
+  try {
+    cp.spawn(
+      process.execPath,
+      [__filename, ...args, path.join(stateDir(), key), lock],
+      { detached: true, stdio: "ignore", windowsHide: true },
+    ).unref();
+  } catch {
+    try {
+      fs.unlinkSync(lock);
+    } catch {}
+  }
 }
 
 // djb2-xor over a string → 7 base36 chars. Cache keys only, not cryptography.
@@ -435,7 +528,9 @@ function cacheSensor(d) {
 // The session's name (else the id's first 8 chars), tinted by a stable hash of
 // the id so the same session always wears the same color across renders and
 // panes. (The widget's hover carries the full id; a click offers to copy it.)
-// Readings: id, name, hue (an ANSI-256 index). Absent without a session_id.
+// Readings: id, name, hue (an ANSI-256 index), copyHint ("click copies id", the
+// tooltip's words for that click; null where no handler can receive it, so the
+// bar never promises it). Absent without a session_id.
 function sessionSensor(d) {
   const sid = d?.session_id;
   if (!sid) return null;
@@ -446,7 +541,12 @@ function sessionSensor(d) {
   // corner so every hue stays readable on a dark background.
   let r = h % 6, g = ((h / 6) | 0) % 6, b = ((h / 36) | 0) % 6;
   if (r + g + b < 4) { r = 5 - r; g = 5 - g; b = 5 - b; }
-  return { id: s, name: d?.session_name || s.slice(0, 8), hue: 16 + 36 * r + 6 * g + b };
+  return {
+    id: s,
+    name: d?.session_name || s.slice(0, 8),
+    hue: 16 + 36 * r + 6 * g + b,
+    copyHint: LINK_PLATFORM === "other" ? null : "click copies id",
+  };
 }
 
 // --- churn badge (±lines) ----------------------------------------------------
@@ -609,7 +709,17 @@ function staleSensor(d, args, tick) {
 // Readings: rate (% per hour, unrounded: color thresholds read it), rateText ("4.2", whole from 10 up), emptyAt
 // ("18:40", the projected empty time), dryBeforeReset (bool), resetAt
 // ("15:20", null without a reset time), sevenDayUsed, samples (history size).
-// The sample is appended even when the result is absent (August §6.1).
+// The sample is kept even when the result is absent (August §6.1).
+//
+// History: at most 50 samples, and at most one per 5 seconds, so it always
+// reaches back past the 60 seconds a trend needs (about 4 minutes when ticks
+// come every second; 50 samples a second apart would span only 49 seconds):
+//   the newest kept sample is less than 5 s after the one before it
+//              -> it is still "the current one": the new sample replaces it
+//   otherwise  -> the new sample is appended
+const BURN_SAMPLES = 50;
+const BURN_SPACING = 5000;
+
 function burnSensor(d) {
   const rl = d?.rate_limits;
   const sid = d?.session_id;
@@ -617,20 +727,21 @@ function burnSensor(d) {
   try {
     const file = safeFile(sid) + ".json";
     let hist = readState(file);
-    if (!Array.isArray(hist)) hist = [];
     const cur = {
       t: Date.now(),
       five_hour_used: rl.five_hour?.used_percentage ?? null,
       seven_day_used: rl.seven_day?.used_percentage ?? null,
     };
-    hist.push(cur);
-    if (hist.length > 50) hist = hist.slice(-50);
+    hist = (Array.isArray(hist) ? hist : []).filter((s) => s && s.t <= cur.t);   // a clock set back leaves none in the future
+    const [before, newest] = hist.slice(-2);
+    if (newest && newest.t - before.t < BURN_SPACING) hist.pop();
+    hist = hist.concat(cur).slice(-BURN_SAMPLES);
     writeState(file, hist);
     if (cur.five_hour_used == null) return null;
     // Oldest usable sample ≥60s back anchors the projection.
     let base = null;
     for (const s of hist) {
-      if (s && s.five_hour_used != null && cur.t - s.t >= 60000) { base = s; break; }
+      if (s.five_hour_used != null && cur.t - s.t >= 60000) { base = s; break; }
     }
     if (!base) return null;
     const delta = cur.five_hour_used - base.five_hour_used;
@@ -657,30 +768,54 @@ function burnSensor(d) {
 // The enriched ⑂: ahead/behind, staged/modified/untracked/conflicts, stash
 // depth, and in-progress operations (MERGE/REBASE/CHERRY-PICK/BISECT — the
 // state nobody else surfaces and the one a glance most wants to catch).
-// Cost discipline: one `git --no-optional-locks status --porcelain=v2` cached
-// in the state dir, invalidated by .git/HEAD + .git/index mtimes (commit-
-// instant) OR a 15s TTL (worktree edits don't touch .git). Operation flags
-// and stash depth are raw fs peeks — free every render. Worktree .git files
-// (gitdir: pointers) are resolved so this works inside .claude/worktrees/*.
-function resolveGitDirs(cwd) {
+// Cost discipline: one `git --no-optional-locks status --porcelain=v2`, cached
+// in the state dir (gitCounts). Operation flags and stash depth are raw fs
+// peeks — free every render.
+//
+// findRepo(cwd) -> { root, gitdir, commondir } or null, the way git itself looks:
+//   1. from cwd up to the filesystem root, the first folder holding a `.git`
+//      that is a git dir (it has a HEAD). The walk starts from the real path: a
+//      folder reached through a symlink belongs to the repo it is in, and one
+//      repo has one name however it was reached (gitCounts caches by it).
+//   2. `.git` is a file in a linked worktree or a submodule: "gitdir: <path>",
+//      relative to the folder that holds it. When that leads nowhere (a
+//      worktree since removed) there is no repo here, whatever is further up.
+//   3. commondir = the main repo's git dir for a worktree (the stash is there),
+//      else the same dir
+// Only stat calls, two per level, so it can run on every tick.
+function gitDirIn(folder) {
+  const dotgit = path.join(folder, ".git");
+  let isFile;
   try {
-    const dotgit = path.join(cwd, ".git");
-    const st = fs.statSync(dotgit);
-    let gitdir = dotgit;
-    if (st.isFile()) {
-      const m = fs.readFileSync(dotgit, "utf8").match(/^gitdir:\s*(.+?)\s*$/m);
-      if (!m) return null;
-      gitdir = path.resolve(cwd, m[1]);
-    }
-    let commondir = gitdir;
-    try {
-      const c = fs.readFileSync(path.join(gitdir, "commondir"), "utf8").trim();
-      if (c) commondir = path.resolve(gitdir, c);
-    } catch {}
-    return { gitdir, commondir };
+    isFile = fs.statSync(dotgit).isFile();
   } catch {
-    return null;
+    return null;                                                   // no .git here: look in the parent
   }
+  try {
+    const gitdir = isFile ? path.resolve(folder, fs.readFileSync(dotgit, "utf8").match(/^gitdir:\s*(.+?)\s*$/m)[1]) : dotgit;
+    fs.statSync(path.join(gitdir, "HEAD"));
+    return gitdir;
+  } catch {
+    return isFile ? "" : null;                                     // a dead pointer ends the search; an empty .git folder doesn't
+  }
+}
+
+function findRepo(cwd) {
+  if (!cwd || !path.isAbsolute(cwd)) return null;
+  let root = fs.realpathSync(cwd);                                 // throws when the folder is gone: gitIntel says null
+  let gitdir;
+  while ((gitdir = gitDirIn(root)) === null) {
+    const parent = path.dirname(root);
+    if (parent === root) return null;
+    root = parent;
+  }
+  if (!gitdir) return null;
+  let commondir = gitdir;
+  try {
+    const c = fs.readFileSync(path.join(gitdir, "commondir"), "utf8").trim();
+    if (c) commondir = path.resolve(gitdir, c);
+  } catch {}
+  return { root, gitdir, commondir };
 }
 
 function parsePorcelainV2(out) {
@@ -705,38 +840,86 @@ function parsePorcelainV2(out) {
   return d;
 }
 
+// runGitStatus(root, wait) -> { data, took }: the parsed counts (null when git
+// failed or was killed after `wait` ms) and how long it ran. 64 MB of output is
+// about 400,000 changed files; Node's own limit of 1 MB is reached at 7,000.
+function runGitStatus(root, wait) {
+  const began = Date.now();
+  const r = cp.spawnSync(
+    "git",
+    ["--no-optional-locks", "status", "--porcelain=v2", "--branch"],
+    { cwd: root, encoding: "utf8", timeout: wait, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+  );
+  return { data: !r.error && r.status === 0 ? parsePorcelainV2(r.stdout) : null, took: Date.now() - began };
+}
+
+// The two files every commit, checkout and `git add` rewrites, as mtimes.
+function gitStamps(gitdir) {
+  const mt = (name) => {
+    try {
+      return fs.statSync(path.join(gitdir, name)).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  return { headM: mt("HEAD"), indexM: mt("index") };
+}
+
+// gitCounts(repo) -> the counts to show now, or null when none are known yet.
+// The cache record: { at, headM, indexM, data, took, trying? }. A failed run is
+// recorded like a good one, with the counts known before it, so it is not
+// repeated on every tick.
+//   1. fresh: under 15 s old with HEAD and index untouched -> the cached counts
+//      (worktree edits touch neither file, hence the 15 s)
+//   2. the last run was slow (took 1 s or more, or was killed at 1.5 s) -> no
+//      tick waits for this repo again: a detached worker (--git-refresh) runs
+//      git, and ticks show the counts of the last run until it is done. The
+//      next run waits 10 times as long as the last one took; a changed HEAD or
+//      index shortens that to 1 time, so git is idle at least half the time.
+//      Workers switched off (NO_SPAWN) -> wait for git, but once a minute only.
+//   3. else run git and wait for it, 1.5 s at most; killed there -> start the
+//      worker right away
+// Claude Code can kill a tick that takes too long, before it records anything,
+// so step 3 first leaves a `trying` record. One older than the wait means that
+// tick died waiting: slow, step 2.
+const GIT_FRESH = 15000;
+const GIT_WAIT = 1500;
+const GIT_SLOW = 1000;
+
+function gitCounts(repo) {
+  const key = `git-${hash8(repo.gitdir)}.json`;
+  const stamps = gitStamps(repo.gitdir);
+  const cached = readState(key);
+  const known = cached ? cached.data : null;
+  const refresh = () => {
+    if (!process.env.CLAUDE_TUI_DASHBOARD_NO_SPAWN) spawnRefresh(key, ["--git-refresh", repo.root, repo.gitdir]);
+  };
+  if (cached) {
+    const age = Math.abs(Date.now() - cached.at);
+    const changed = cached.headM !== stamps.headM || cached.indexM !== stamps.indexM;
+    if (cached.trying && age < GIT_WAIT + 500) return known;       // another pane is asking git right now
+    const took = cached.trying ? GIT_WAIT : cached.took || 0;
+    if (took < GIT_SLOW) {
+      if (!changed && age < GIT_FRESH) return known;
+    } else if (process.env.CLAUDE_TUI_DASHBOARD_NO_SPAWN) {
+      if (age < 60000) return known;
+    } else {
+      if (cached.trying || age >= Math.max(GIT_FRESH, 10 * took) || (changed && age >= took)) refresh();
+      return known;
+    }
+  }
+  writeState(key, { at: Date.now(), ...stamps, data: known, trying: true });
+  const run = runGitStatus(repo.root, GIT_WAIT);
+  writeState(key, { at: Date.now(), ...stamps, data: run.data || known, took: run.took });
+  if (!run.data && run.took >= GIT_WAIT) refresh();
+  return run.data || known;
+}
+
 function gitIntel(cwd) {
   try {
-    if (!cwd) return null;
-    const g = resolveGitDirs(cwd);
+    const g = findRepo(cwd);
     if (!g) return null;
-    const mt = (p) => {
-      try {
-        return fs.statSync(p).mtimeMs;
-      } catch {
-        return 0;
-      }
-    };
-    const headM = mt(path.join(g.gitdir, "HEAD"));
-    const indexM = mt(path.join(g.gitdir, "index"));
-    const key = `git-${hash8(String(cwd))}.json`;
-    const cached = readState(key);
-    let data = null;
-    if (cached && cached.headM === headM && cached.indexM === indexM && Date.now() - cached.at < 15000) {
-      data = cached.data;
-    } else {
-      const r = cp.spawnSync(
-        "git",
-        ["--no-optional-locks", "status", "--porcelain=v2", "--branch"],
-        { cwd, encoding: "utf8", timeout: 1500, windowsHide: true },
-      );
-      if (!r.error && r.status === 0) {
-        data = parsePorcelainV2(r.stdout);
-        writeState(key, { at: Date.now(), headM, indexM, data });
-      } else if (cached) {
-        data = cached.data; // degrade to stale, never to a crash
-      }
-    }
+    const data = gitCounts(g);
     if (!data) return null;
     // Operation state + stash depth: free fs peeks, always live.
     const exists = (p) => {
@@ -776,8 +959,8 @@ function gitIntel(cwd) {
 // filled from it drops), op ("MERGE" · "REBASE" · "CHERRY-PICK" · "BISECT" ·
 // null), clean (nothing to report at all; the catalog's `state` set shows a
 // green ✔ on it, so "nothing to report" is itself a report).
-// Read in the session's current dir (else the worktree). Absent when that
-// is not a repo, or `git status` failed with nothing cached (gitIntel).
+// Read for the repo holding the session's current dir (else the worktree).
+// Absent when that is in no repo, or `git status` failed with nothing cached.
 function gitSensor(d) {
   const cwd = d?.workspace?.current_dir || d?.worktree?.path;
   const gi = gitIntel(cwd);
@@ -794,9 +977,8 @@ function gitSensor(d) {
 
 // PR state + check rollup, stale-while-revalidate: the render only ever reads
 // the cache; when it's past TTL a detached `--ci-refresh` child (top of this
-// file) re-runs `gh pr view` + `gh pr checks` and rewrites it (a lock file
-// prevents a spawn stampede; a crashed child's lock is stolen after 3
-// minutes). Returns the cached {at, state, checks} record, or null.
+// file) re-runs `gh pr view` + `gh pr checks` and rewrites it (spawnRefresh).
+// Returns the cached {at, state, checks} record, or null.
 //   TTLs: 1h once MERGED/CLOSED (final, barring a reopen), 90s while checks
 //   are pending, 5m once settled, 15m after a gh failure.
 function prStatus(d, cwd) {
@@ -813,35 +995,8 @@ function prStatus(d, cwd) {
           ? (cached.checks.pending > 0 ? 90000 : 300000)
           : 900000;
     const fresh = cached && Date.now() - (cached.at || 0) < ttl;
-    if (!fresh && !process.env.CLAUDE_TUI_DASHBOARD_NO_SPAWN) {
-      const lock = path.join(stateDir(), key + ".lock");
-      let locked = false;
-      try {
-        fs.mkdirSync(stateDir(), { recursive: true });
-        fs.writeFileSync(lock, "", { flag: "wx" });
-        locked = true;
-      } catch {
-        try {
-          if (Date.now() - fs.statSync(lock).mtimeMs > 180000) {
-            fs.writeFileSync(lock, "");
-            locked = true;
-          }
-        } catch {}
-      }
-      if (locked) {
-        try {
-          cp.spawn(
-            process.execPath,
-            [__filename, "--ci-refresh", String(cwd || ""), String(pr.url || pr.number), path.join(stateDir(), key), lock],
-            { detached: true, stdio: "ignore", windowsHide: true },
-          ).unref();
-        } catch {
-          try {
-            fs.unlinkSync(lock);
-          } catch {}
-        }
-      }
-    }
+    if (!fresh && !process.env.CLAUDE_TUI_DASHBOARD_NO_SPAWN)
+      spawnRefresh(key, ["--ci-refresh", String(cwd || ""), String(pr.url || pr.number)]);
     return cached;
   } catch {
     return null;
@@ -921,28 +1076,67 @@ function encodeSegment(seg) {
   }
 }
 
+// Which links this terminal's machine can follow (statusline-contract.js
+// isAllowedAction has the table), decided once:
+//   1. $CLAUDECTL_PLATFORM, when it is one of the three (tests)
+//   2. Windows -> "windows"
+//   3. macOS / Linux with our click handler -> "unix": its installer
+//      (claudectl-setup.js) writes claudectl-installed.json beside this file
+//   4. else "other": nothing receives claudectl:// links
+function linkPlatform() {
+  const forced = process.env.CLAUDECTL_PLATFORM;
+  if (["windows", "unix", "other"].includes(forced)) return forced;
+  if (process.platform === "win32") return "windows";
+  return fs.existsSync(path.join(__dirname, "claudectl-installed.json")) ? "unix" : "other";
+}
+const LINK_PLATFORM = linkPlatform();
+
+// The path rules follow the link platform. Only Windows reads "\" as a
+// separator; elsewhere it is an ordinary character in a name.
+const WINDOWS_PATHS = LINK_PLATFORM === "windows";
+const dirname = (p) => String(p).replace(WINDOWS_PATHS ? /[\\/][^\\/]*$/ : /\/[^/]*$/, "");
+const basename = (p) =>
+  WINDOWS_PATHS ? p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : p.replace(/\/+$/, "").split("/").pop();
+
 function encodePath(p) {
-  const s = String(p).replace(/\\/g, "/");
-  const m = s.match(/^([A-Za-z]:)(.*)$/);
+  const s = WINDOWS_PATHS ? String(p).replace(/\\/g, "/") : String(p);
+  const m = WINDOWS_PATHS && s.match(/^([A-Za-z]:)(.*)$/);
   const drive = m ? m[1] : "";
   const rest = m ? m[2] : s;
   return drive + rest.split("/").map(encodeSegment).join("/");
 }
 
-// Link to a local path. Windows: the claudectl:// protocol — an OS-registered
-// handler (install: claudectl-register.ps1) that opens folders as an Explorer
-// window and reveals files with /select. Unlike file://, VS Code's integrated
-// terminal cannot handle this scheme itself, so it hands the click to the OS
-// instead of hijacking it into Quick Open. Elsewhere: plain file://, which the
-// OS resolves to Finder / the default file manager.
-const isWindows = process.platform === "win32";
-// The contract allows claudectl:// links on Windows and file:/// elsewhere
-// (statusline-contract.js isAllowedAction); it is told which, once, here.
-const LINK_PLATFORM = isWindows ? "windows" : "other";
-const localUrl = (p) =>
-  isWindows ? "claudectl://open/" + encodePath(p) : "file://" + encodePath(p);
+// handlerUrl(verb, path) -> a link the click handler receives, or null where
+// there is no handler:
+//   windows  claudectl://open/C:/Users/you/My%20Dir
+//   unix     claudectl://open/home/you/My%20Dir   (the handler puts the leading
+//            "/" back; the root folder itself is claudectl://open//)
+// A Unix path must be absolute: with the slash put back, a relative one would
+// name some other folder.
+function handlerUrl(verb, p) {
+  if (LINK_PLATFORM === "windows") return `claudectl://${verb}/` + encodePath(p);
+  if (LINK_PLATFORM !== "unix" || !String(p).startsWith("/")) return null;
+  return `claudectl://${verb}/` + (encodePath(p).replace(/^\/+/, "") || "/");
+}
 
-const dirname = (p) => String(p).replace(/[\\/][^\\/]*$/, "");
+// localUrl(path) -> the link that shows a local path, or null when it can't have one.
+// With a handler: claudectl://open, which shows a folder and reveals a file. VS
+// Code's integrated terminal cannot handle that scheme itself, so it hands the
+// click to the OS instead of hijacking it into Quick Open, as it does file://.
+// Without one: plain file://, which the OS opens in its file manager.
+function localUrl(p) {
+  if (LINK_PLATFORM !== "other") return handlerUrl("open", p);
+  return String(p).startsWith("/") ? "file:///" + encodePath(p).replace(/^\/+/, "") : null;
+}
+
+// newSessionUrl(folder) -> the link that starts a Claude session there (the
+// handler asks first), or null. claudectl://spawn/<folder>/prompt/<text> is the
+// form with a first message, so a folder directly inside one named "prompt"
+// would be read as its parent plus a message: it gets no link.
+function newSessionUrl(folder) {
+  const url = handlerUrl("spawn", folder);
+  return url && /\/prompt\/[^/]*$/.test(url) ? null : url;
+}
 
 // Compact a gitflow branch for display: collapse the "type/" prefix to its
 // initial (feature/ → f/, hotfix/ → h/, release/ → r/, …) and keep only the
@@ -966,7 +1160,11 @@ function shortBranch(b) {
 //
 // Where the session is. Readings (any may be null; never absent):
 //   path / pathUrl   the worktree path, else the current dir, and its
-//                    clickable form (localUrl: claudectl://open on Windows)
+//                    clickable form (localUrl: claudectl://open with a click
+//                    handler, else file://)
+//   vscodeUrl / newSessionUrl  the same path as two other clicks: add it to
+//                    the current VS Code window, start a Claude session in it.
+//                    Both need the click handler: null without one.
 //   branch / branchShort  the worktree branch (f/first-three-words), only
 //                    with a path to open
 //   basename         the path's last folder
@@ -990,7 +1188,7 @@ function workspaceSensor(d) {
   const wtName = wt?.name || ws?.git_worktree || null;
   const repo = ws?.repo;
   const repoUrl = repo?.owner && repo?.name ? `https://${repo.host || "github.com"}/${repo.owner}/${repo.name}` : null;
-  const basename = wtPath ? wtPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : null;
+  const folderName = wtPath ? basename(wtPath) : null;
   const baseBranch = wt?.original_branch || rawBranch;
   const basePath = wt?.original_cwd || ws?.project_dir || wtPath;
   const baseTarget = !baseBranch
@@ -1005,8 +1203,10 @@ function workspaceSensor(d) {
     branchShort: branch ? shortBranch(branch) : null,
     path: wtPath,
     pathUrl: wtPath ? localUrl(wtPath) : null,
-    basename,
-    folder: wtPath && !branch ? basename : null,
+    vscodeUrl: wtPath ? handlerUrl("vsexplorer", wtPath) : null,
+    newSessionUrl: wtPath ? newSessionUrl(wtPath) : null,
+    basename: folderName,
+    folder: wtPath && !branch ? folderName : null,
     wtName,
     wtChip: !!(wt && wtName && rawBranch && wtName !== rawBranch && wtPath),
     repoOwner: repoUrl ? String(repo.owner) : null,
@@ -1258,4 +1458,4 @@ function renderBar(manifest, payload, raw, now, ignored) {
 // For tests/engine.tests.js: when required (not run as a program), hand over
 // the contract functions this engine runs on, plus the engine's own.
 if (!RUN_AS_PROGRAM)
-  module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget, renderBar, loadManifest, SENSORS }) : {};
+  module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget, renderBar, loadManifest, SENSORS, LINK_PLATFORM, pruneState }) : {};
