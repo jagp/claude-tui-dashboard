@@ -17,19 +17,25 @@
         2d     every free identifier of the page's scripts is declared in
                the page, a listed browser global, or an EXPORTED shared name
                (a typo, or a name the shared file keeps private, fails)
-     3. the page's embedded preview data matches contract/sensors.sample.json,
-        and its color list matches the colors the engine paints
+     3. the page's embedded copies match their files (contract/
+        sensors.sample.json, statusline/dashboard.default.json), and its color
+        list matches the colors the engine paints
      4. the editor operations only the webapp calls (insertWidget, removeItem,
         moveItem, newAtom), which live in the shared file so they run here
      5. the shipped showcase survives import then export unchanged
      6. the page's own scripts, run in node (vm) against a stub document:
-        the preview it draws for the shipped showcase is the contract's
-        previewRows; export, import (replace and add), the per-atom
+        the preview it draws for the shipped showcase is the contract's own
+        row walk; export, import (replace and add), the per-atom
         read-outs, the failed-save notice and the failed-copy message
+     7. what the page works out itself where the engine is the judge, compared
+        with the engine: colors and underlines, the sample's 7-day window, and
+        every sample link on all three platforms
+     8. undo and redo, starting from the default bar, choosing a platform, a
+        page without its contract file, and the folder webapp/build.js makes
 
-   What this file does NOT prove (only a browser does): layout and CSS,
+   What this file does NOT prove (browser.tests.js does): layout and CSS,
    focus and keyboard behaviour, and event wiring beyond the handlers
-   section 6 calls directly. Checks 2c and 2d read the page with a small
+   sections 6 and 8 call directly. Checks 2c and 2d read the page with a small
    scanner (scanScript below), not a JavaScript parser: 2d treats a name
    declared anywhere in the page as declared everywhere in it.
 
@@ -39,6 +45,8 @@ const fs = require("fs");
 const path = require("path");
 const assert = require("assert");
 const vm = require("vm");
+const os = require("os");
+const { spawnSync } = require("child_process");
 
 const ROOT = path.join(__dirname, "..", "..");
 const HTML_PATH = path.join(ROOT, "webapp", "index.html");
@@ -213,7 +221,7 @@ const SHARED_EXPORTS = Object.keys(require(SHARED_PATH));
 const SHARED_TOP_LEVEL = [...SHARED_SOURCE.matchAll(/^(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)].map(match => match[1]);
 /* what the page takes from the browser and the language, and nothing else */
 const BROWSER_GLOBALS = ("document window localStorage navigator URL Blob Date JSON Math Number String Object Array Set Map Error " +
-  "Boolean setTimeout clearTimeout setInterval").split(" ");
+  "Boolean Promise Intl setTimeout clearTimeout setInterval").split(" ");
 
 check("the scanner reads strings, comments and regex literals as the page writes them", () => {
   const names = source => scanScript(source).filter(token => token.type === "name").map(token => token.text);
@@ -233,7 +241,7 @@ check("index.html uses only its own names, browser globals and exported shared n
   const unknown = freeNames(PAGE_TOKENS).filter(name => !BROWSER_GLOBALS.includes(name) && !SHARED_EXPORTS.includes(name));
   assert.deepStrictEqual(unknown, [], "names nothing defines for the page (shared names must be exported): " + unknown.join(", "));
   /* and the check is not vacuous: the page does call the contract */
-  ["previewRows", "layoutBar", "resolveWidget", "validateManifest", "insertWidget", "newAtom"].forEach(name =>
+  ["layoutBar", "resolveWidget", "validateManifest", "insertWidget", "newAtom"].forEach(name =>
     assert.ok(PAGE_TOKENS.some(token => token.type === "name" && token.text === name), "the page never names " + name));
 });
 check("index.html never assigns to a shared name", () => {
@@ -258,7 +266,13 @@ check("SAMPLE_READINGS matches sensors.sample.json", () => {
   assert.ok(m, "SAMPLE_READINGS not found in index.html");
   const file = JSON.parse(fs.readFileSync(path.join(ROOT, "plugins", "claude-tui-dashboard", "contract", "sensors.sample.json"), "utf8"));
   delete file.$comment;
-  assert.deepStrictEqual(JSON.parse(m[1]), file);
+  assert.deepStrictEqual(JSON.parse(m[1]), file, "the copy differs from its file; run: node webapp/sync.js");
+});
+
+check("DEFAULT_BAR matches dashboard.default.json", () => {
+  const m = html.match(/const DEFAULT_BAR = (\{[\s\S]*?\n\});/);
+  assert.ok(m, "DEFAULT_BAR not found in index.html");
+  assert.deepStrictEqual(JSON.parse(m[1]), JSON.parse(fs.readFileSync(path.join(ROOT, "plugins", "claude-tui-dashboard", "statusline", "dashboard.default.json"), "utf8")), "the copy differs from its file; run: node webapp/sync.js");
 });
 
 /* 3b. the color names the page offers are the ones the engine paints. The
@@ -503,6 +517,7 @@ function pageValue(page, expression, ...args) {
    same line read back out of its cell boxes (both must be the row's text) */
 const unescapeHtml = text => text.replace(/&(amp|lt|gt|quot|#39);/g, (whole, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[name]));
 function drawnRows(page) {
+  /* only spans inside a line, so its first </div> is its end */
   const lines = [...page.element("#bar").innerHTML.matchAll(/<div class="bar__line" role="img" aria-label="([^"]*)">([\s\S]*?)<\/div>/g)];
   return { labels: lines.map(line => unescapeHtml(line[1])), cells: lines.map(line => unescapeHtml(line[2].replace(/<[^>]*>/g, ""))) };
 }
@@ -515,8 +530,21 @@ check("the page's scripts load and boot in node, on the shared file's exports", 
   assert.deepStrictEqual(pageValue(page, "SAMPLE_READINGS"), (() => { const sample = Object.assign({}, SAMPLE); delete sample.$comment; return sample; })());
   assert.deepStrictEqual(pageValue(page, "actionmoji.manifest"), C.fromManifest(C.defaultManifest()).manifest);
 });
-check("the preview the page draws for the shipped showcase is the contract's previewRows", () => {
-  const expected = C.previewRows(SHOWCASE, pageValue(bootPage(), "SAMPLE_READINGS"), NOW);
+/* The bar's rows as the engine joins them: the contract's row walk, each
+   widget with the readings its own args ask for. (previewRows takes one set of
+   readings for the whole bar, so it cannot show two rate-limit windows.) The
+   7-day numbers are written out here, not taken from the page. */
+const SEVEN_DAY = { count: 2, key: "seven_day", short: "7d", used: 61.2, remaining: 39, resetStamp: "8/5 19:20" };
+const readingsOf = def => Object.assign({}, SAMPLE, def.args && def.args.windows && def.args.windows.key === "seven_day" ? { windows: SEVEN_DAY } : {});
+const contractRows = manifest => C.layoutBar(manifest, readingsOf, NOW).filter(row => row.items.length)
+  .map(row => row.items.map(item => (item.kind === "widget" ? item.widget.text : item.text)).join(""));
+check("the preview the page draws for the shipped showcase is the contract's row walk", () => {
+  const expected = contractRows(SHOWCASE);
+  assert.match(expected[0], /5h 77% 14:40 7d 39%/);
+  /* where no widget has args, that is previewRows itself */
+  const noArgs = JSON.parse(JSON.stringify(SHOWCASE), (key, value) => (key === "args" ? undefined : value));
+  noArgs.rows[0].items = noArgs.rows[0].items.filter(item => !/^window-/.test(item.id));
+  assert.deepStrictEqual(pageValue(bootPage(), "previewLines(args[0], " + NOW + ")", noArgs), C.previewRows(noArgs, SAMPLE, NOW));
   assert.ok(expected.length >= 2 && expected.every(row => row.trim() !== ""), "the showcase should print rows");
   const page = bootPage({ saved: savedBar(SHOWCASE) });
   assert.deepStrictEqual(pageValue(page, "previewLines(actionmoji.manifest, " + NOW + ")"), expected);
@@ -527,7 +555,7 @@ check("the preview the page draws for the shipped showcase is the contract's pre
   assert.deepStrictEqual(drawnRows(second).labels, ["ctx   42%  "]);
 });
 check("a tampered or padded preview would be seen (the two checks above are not vacuous)", () => {
-  const expected = C.previewRows(SHOWCASE, SAMPLE, NOW);
+  const expected = contractRows(SHOWCASE);
   /* what a page with this script run before its own draws, or null when it fails to boot */
   const drawnWith = before => { try { return drawnRows(bootPage({ saved: savedBar(SHOWCASE), before })).labels; } catch (error) { return null; } };
   assert.deepStrictEqual(drawnWith(""), expected);
@@ -535,7 +563,7 @@ check("a tampered or padded preview would be seen (the two checks above are not 
   assert.notDeepStrictEqual(drawnWith("window.layoutBar = () => [];"), expected);
   assert.notDeepStrictEqual(drawnWith("window.resolveWidget = (def) => ({ state: 'ok', text: '?'.repeat(widgetWidth(def)), segments: [], padding: 0, uri: '' });"), expected);
   /* a page that pads the contract's rows */
-  assert.notDeepStrictEqual(drawnWith("const realRows = previewRows; window.previewRows = (...all) => realRows(...all).map(row => row + ' ');"), expected);
+  assert.notDeepStrictEqual(drawnWith("const realRows = layoutBar; window.layoutBar = (...all) => realRows(...all).map(row => Object.assign(row, { items: row.items.concat([{ kind: 'sep', text: ' ' }]) }));"), expected);
 });
 check("the page exports the state's manifest: the showcase comes back unchanged", () => {
   const page = bootPage({ saved: savedBar(SHOWCASE) });
@@ -622,6 +650,227 @@ check("import, add mode: a clashing type no imported row places is left behind; 
   const twice = addBelow(SHOWCASE, SHOWCASE);
   assert.deepStrictEqual(twice.renamed, []);
   assertPrintsAsBefore(SHOWCASE, SHOWCASE, twice.manifest);
+});
+
+/* 7. the engine as the judge.
+      askEngine(platform, script, input) -> what the script prints as JSON, run
+      in a node of its own: the engine settles its link platform once, when it
+      is loaded. In the script, `engine` is statusline.js and `input` the data. */
+const ENGINE_PATH = path.join(ROOT, "plugins", "claude-tui-dashboard", "statusline", "statusline.js");
+function askEngine(platform, script, input) {
+  const run = spawnSync(process.execPath, ["-e", "const engine = require(process.argv[1]); const input = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(JSON.stringify((() => { " + script + " })()));", ENGINE_PATH],
+    { input: JSON.stringify(input), encoding: "utf8", env: Object.assign({}, process.env, { CLAUDECTL_PLATFORM: platform }), maxBuffer: 1 << 26 });
+  assert.strictEqual(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout);
+}
+const LINK_PLATFORMS = ["windows", "unix", "other"];
+/* painted(text) -> { uri, look: [[character, color, underlined], ...] } from the
+   engine's escape codes: a small terminal that knows the codes sgrPair writes.
+   A blank cell's color cannot be seen, so only its underline is kept. */
+function painted(ansi) {
+  const names = { 31: "red", 32: "green", 33: "yellow", 35: "magenta", 36: "cyan" };
+  let color = "", dim = false, line = false, uri = "", at = 0;
+  const look = [];
+  while (at < ansi.length) {
+    const link = /^\x1b\]8;;([^\x1b]*)\x1b\\/.exec(ansi.slice(at)), codes = /^\x1b\[([\d;]*)m/.exec(ansi.slice(at));
+    if (link) { uri = uri || link[1]; at += link[0].length; continue; }
+    if (codes) {
+      const list = codes[1].split(";").map(Number);
+      while (list.length) {
+        const code = list.shift();
+        if (code === 38) { list.shift(); color = "256:" + list.shift(); }
+        else if (names[code]) color = names[code];
+        else if (code === 39) color = "";
+        else if (code === 2 || code === 22) dim = code === 2;
+        else if (code === 4 || code === 24) line = code === 4;
+        else throw new Error("a code this test does not know: " + code);
+      }
+      at += codes[0].length;
+      continue;
+    }
+    look.push([ansi[at], ansi[at] === " " ? "" : dim ? "dim" : color, line]);
+    at++;
+  }
+  return { uri, look };
+}
+check("every character has the color and underline the engine prints, on all three platforms", () => {
+  /* the shipped bar, plus the corners it leaves out: every dress and color, blanks at both ends, a name nobody knows */
+  const label = (text, width, color) => Object.assign({ label: text, width }, color === undefined ? {} : { color });
+  const corners = ["", "red", "dim", "256:0", "256:143", "256:231", "256:255", "nosuch", "context-heat", "256:{session.hue}"].flatMap(color => [
+    { id: "a", atoms: [label("x y", 5, color)] },
+    { id: "b", tooltip: "tip", atoms: [label("x y", 5, color)] },
+    { id: "c", dress: "link", action: "{pr.url}", atoms: [label(" ", 2, color), label("x y", 5, color), label("z", 1, "green"), label("", 2, color)] },
+    { id: "d", dress: "link", action: "claudectl://copy/x", atoms: [label("copy", 4, color)] }]);
+  const defs = SHOWCASE.rows.flatMap(row => row.items.filter(item => !item.sep)).concat(corners);
+  const page = bootPage();
+  let colored = 0, underlined = 0;
+  LINK_PLATFORMS.forEach(platform => {
+    const readings = pageValue(page, "args[0].map(def => sampleFor(def, args[1]))", defs, platform);
+    const printed = askEngine(platform, "return input.defs.map((def, index) => engine.renderWidget(def, {}, input.readings[index], " + NOW + "));", { defs, readings });
+    const drawn = pageValue(page, "args[0].map(def => { const widget = resolveWidget(def, {}, sampleFor(def, args[1]), " + NOW + ", args[1]); return { uri: widget.uri, text: widget.text, paint: widgetPaint(widget) }; })", defs, platform);
+    defs.forEach((def, index) => {
+      const look = drawn[index].text.split("").map((character, at) => {
+        const paint = drawn[index].paint[at] || { color: "", link: false };
+        if (paint.color) colored++;
+        if (paint.link) underlined++;
+        return [character, character === " " ? "" : paint.color, paint.link];
+      });
+      assert.deepStrictEqual({ uri: drawn[index].uri, look }, painted(printed[index]), platform + ", widget " + def.id + " " + JSON.stringify(def.atoms));
+    });
+  });
+  assert.ok(colored > 300 && underlined > 100, "colored " + colored + ", underlined " + underlined + ": too few to prove anything");
+});
+check("256:N is the fixed palette terminals share", () => {
+  const rules = pageValue(bootPage(), "xtermRules()").split("\n");
+  assert.strictEqual(rules.length, 256);
+  const colorOf = index => /color: ([^;]+);/.exec(rules[index])[1];
+  assert.ok(rules.every((rule, index) => rule.startsWith('.cell[data-color="256:' + index + '"] {')));
+  assert.deepStrictEqual([16, 21, 143, 196, 231, 232, 255].map(colorOf),
+    ["rgb(0,0,0)", "rgb(0,0,255)", "rgb(175,175,95)", "rgb(255,0,0)", "rgb(255,255,255)", "rgb(8,8,8)", "rgb(238,238,238)"]);
+});
+check("the sample's two rate-limit windows are what the engine's sensor reads from the fixture session", () => {
+  const payload = JSON.parse(fs.readFileSync(path.join(ROOT, "plugins", "claude-tui-dashboard", "tests", "fixtures", "full.json"), "utf8"));
+  const asked = [{}, { key: "five_hour" }, { key: "seven_day" }, { key: "nosuch" }];
+  const read = askEngine("windows", "return input.asked.map(args => engine.SENSORS.windows(input.payload, args));", { asked, payload });
+  const shown = pageValue(bootPage(), "args[0].map(key => sampleFor({ args: { windows: key } }, 'windows').windows)", asked);
+  /* the stamp is a local time, so only its shape can be compared */
+  const shape = window => (window && window.resetStamp ? Object.assign({}, window, { resetStamp: window.resetStamp.replace(/\d+/g, "0") }) : window);
+  assert.deepStrictEqual(shown.map(shape), read.map(shape));
+  assert.deepStrictEqual(pageValue(bootPage(), "[undefined, {}, { args: 'x' }, { args: { windows: 7 } }].map(def => sampleFor(def, 'windows').windows)"), [0, 0, 0, 0].map(() => ({ count: 2 })));
+});
+check("every sample link and folder is what the engine makes on that platform", () => {
+  const page = bootPage();
+  LINK_PLATFORMS.forEach(platform => {
+    const sample = pageValue(page, "sampleFor({}, args[0])", platform);
+    const payload = { session_id: sample.session.id, session_name: sample.session.name, transcript_path: sample.transcript.path,
+      workspace: { current_dir: sample.workspace.path, repo: { owner: sample.workspace.repoOwner, name: sample.workspace.repoName } },
+      worktree: { path: sample.workspace.path, branch: sample.workspace.branch, name: sample.workspace.wtName, original_branch: sample.workspace.baseBranch } };
+    const read = askEngine(platform, "return ['workspace', 'transcript', 'session'].map(id => engine.SENSORS[id](input, {}));", payload);
+    assert.deepStrictEqual(sample.workspace, read[0], platform);
+    assert.deepStrictEqual(sample.transcript, read[1], platform);
+    assert.strictEqual(sample.session.copyHint, read[2].copyHint, platform);
+    /* nothing of Windows is left in the others */
+    if (platform !== "windows") assert.ok(!/C:|C--|\\/.test(JSON.stringify(sample).replace(/\\"/g, "")), platform + " still names a Windows folder");
+  });
+  assert.strictEqual(pageValue(page, "sampleFor({}, 'unix').workspace.pathUrl"), "claudectl://open/home/you/Projects/my-repo");
+  assert.strictEqual(pageValue(page, "sampleFor({}, 'other').workspace.pathUrl"), "file:///home/you/Projects/my-repo");
+});
+
+/* 8. what the page does with the bar */
+check("undo and redo: a change is a step, a burst of typing is one, picking a widget is none", () => {
+  const page = bootPage();
+  const run = script => vm.runInContext(script, page.context);
+  const bar = () => pageValue(page, "actionmoji.manifest");
+  const steps = () => pageValue(page, "[actionmoji.undone.length, actionmoji.redone.length]");
+  const empty = bar();
+  run("actionmoji.undo(); actionmoji.redo();");                    /* nothing to go to: nothing happens */
+  assert.deepStrictEqual(bar(), empty);
+  run("actionmoji.addAtom('value', 'cost.usd');");
+  const one = bar();
+  assert.deepStrictEqual(steps(), [1, 0]);
+  run("actionmoji.mutate(state => { state.selectedId = null; }); actionmoji.mutate(state => { state.platform = 'other'; });");
+  assert.deepStrictEqual(steps(), [1, 0]);
+  /* typing: the same field within the gap joins, after a pause or in another field it does not */
+  const type = (field, value, at) => run("Date.now = () => " + at + "; document.activeElement = " + field + "; actionmoji.mutate(state => { state.manifest.rows[0].budget = " + value + "; }, { live: true });");
+  run("var fieldA = document.querySelector('#a'), fieldB = document.querySelector('#b');");
+  type("fieldA", 1, 10000); type("fieldA", 12, 10400); type("fieldA", 120, 10800);
+  assert.deepStrictEqual(steps(), [2, 0]);
+  type("fieldA", 121, 20000); type("fieldB", 122, 20100);
+  assert.deepStrictEqual(steps(), [4, 0]);
+  run("actionmoji.undo(); actionmoji.undo();");
+  assert.strictEqual(bar().rows[0].budget, 120);
+  run("actionmoji.undo();");
+  assert.deepStrictEqual(bar(), one);
+  run("actionmoji.undo();");
+  assert.deepStrictEqual(bar(), empty);
+  assert.deepStrictEqual(steps(), [0, 4]);
+  assert.deepStrictEqual(JSON.parse(page.stored.get("actionmoji.v2")).manifest, empty, "what undo shows is what is saved");
+  run("actionmoji.redo();");
+  assert.deepStrictEqual(bar(), one);
+  assert.strictEqual(pageValue(page, "actionmoji.state.platform"), "other", "the platform is not part of the bar");
+  run("actionmoji.addAtom('label', 'x');");                         /* a new change ends the way forward */
+  assert.deepStrictEqual(steps(), [2, 0]);
+});
+check("start from default: the shipped bar, exported unchanged; it asks only when something would be lost", () => {
+  const page = bootPage();
+  vm.runInContext("var asked = 0, answer = true; window.confirm = () => { asked++; return answer; }; actionmoji.startDefault();", page.context);
+  assert.deepStrictEqual(JSON.parse(pageValue(page, "exportText(actionmoji.state)")), SHOWCASE);
+  assert.strictEqual(pageValue(page, "asked"), 0);
+  vm.runInContext("actionmoji.mutate(state => { state.manifest.rows.pop(); }); answer = false; actionmoji.startDefault();", page.context);
+  assert.deepStrictEqual(pageValue(page, "[asked, actionmoji.manifest.rows.length]"), [1, 1]);
+  /* the page's own copy is never the one being edited */
+  assert.strictEqual(pageValue(page, "DEFAULT_BAR.rows.length"), SHOWCASE.rows.length);
+});
+check("a rate-limit value brings its window along, so the terminal prints what its button showed", () => {
+  const page = bootPage();
+  vm.runInContext("actionmoji.addAtom('value', 'windows.remaining');", page.context);
+  assert.deepStrictEqual(pageValue(page, "actionmoji.selected().widget.args"), { windows: { key: "five_hour" } });
+  assert.match(pageValue(page, "previewLines(actionmoji.manifest, " + NOW + ")")[0], /^77%/);
+  const named = pageValue(page, "(() => { const def = { args: { windows: { key: 'seven_day' }, other: 1 } }; nameWindow(def, { value: 'windows.used' }); return def.args; })()");
+  assert.deepStrictEqual(named, { windows: { key: "seven_day" }, other: 1 });
+  assert.strictEqual(pageValue(page, "(() => { const def = {}; nameWindow(def, { value: 'windows.count' }); nameWindow(def, { value: 'cost.usd' }); nameWindow(def, { label: 'windows.used' }); return def.args === undefined; })()"), true);
+});
+check("the platform starts as the browser's own, and a saved choice wins", () => {
+  const page = bootPage();
+  const guesses = [
+    [{ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }, "windows"],
+    [{ userAgentData: { platform: "Windows" } }, "windows"],
+    [{ platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" }, "unix"],
+    [{ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }, "unix"],
+    [{ platform: "iPhone", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" }, "unix"],
+    [{}, "windows"]];
+  guesses.forEach(([nav, expected]) => assert.strictEqual(pageValue(page, "guessPlatform(args[0])", nav), expected, JSON.stringify(nav)));
+  assert.strictEqual(pageValue(bootPage({ saved: Object.assign(savedBar(SHOWCASE), { platform: "other" }) }), "actionmoji.state.platform"), "other");
+  assert.strictEqual(pageValue(bootPage({ saved: Object.assign(savedBar(SHOWCASE), { platform: "amiga" }) }), "actionmoji.state.platform"), "windows");
+  assert.deepStrictEqual(pageValue(page, "PLATFORMS.map(entry => entry[0])"), LINK_PLATFORMS);
+});
+check("without the contract file the page says so and starts nothing", () => {
+  const elements = new Map(), attributes = {};
+  const elementFor = id => { if (!elements.has(id)) elements.set(id, { hidden: true, textContent: "" }); return elements.get(id); };
+  const context = vm.createContext({ document: {
+    getElementById: elementFor, querySelector: () => ({ src: "https://host/statusline-contract.js" }),
+    documentElement: { setAttribute: (name, value) => { attributes[name] = value; }, getAttribute: name => (name in attributes ? attributes[name] : null) } } });
+  const thrown = PAGE_SCRIPTS.map(script => { try { vm.runInContext(script, context); return null; } catch (error) { return error.message; } });
+  assert.deepStrictEqual(thrown, [null, null, "Moodline stopped: see the message on the page"]);
+  assert.strictEqual(attributes["data-stopped"], "missing");
+  assert.deepStrictEqual([elementFor("stopped-missing").hidden, elementFor("stopped-old").hidden], [false, true]);
+  assert.strictEqual(elementFor("stopped-where").textContent, "https://host/statusline-contract.js");
+  assert.ok(/id="stopped-missing"[^>]*\bhidden\b/.test(html) && /id="stopped-old"[^>]*\bhidden\b/.test(html), "the messages must start hidden in the markup");
+});
+check("the page asks no other site for anything", () => {
+  const loads = [...html.matchAll(/(?:\ssrc=|\shref=|url\()["']?([^"')\s>]+)/g)].map(match => match[1]).filter(address => !/^(data:|#)/.test(address));
+  assert.deepStrictEqual(loads.filter(address => /^(https?:)?\/\//.test(address)), []);
+  loads.forEach(address => assert.ok(fs.existsSync(path.join(path.dirname(HTML_PATH), address)), address + " does not exist"));
+});
+
+/* the folder for hosting: complete, on its own, and safe to run again */
+check("webapp/build.js makes a folder that needs nothing outside it", () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "moodline-build-"));
+  const run = (...args) => spawnSync(process.execPath, [path.join(ROOT, "webapp", "build.js"), ...args], { encoding: "utf8", cwd: work });
+  try {
+    const out = path.join(work, "site");
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, "CNAME"), "mine");
+    assert.strictEqual(run("--out", "site").status, 0);
+    const page = fs.readFileSync(path.join(out, "index.html"), "utf8");
+    const version = JSON.parse(fs.readFileSync(path.join(ROOT, "plugins", "claude-tui-dashboard", ".claude-plugin", "plugin.json"), "utf8")).version;
+    assert.ok(page.includes('id="version" title="the plugin version this page was built from">v' + version + "</span>"), "the version is not on the page");
+    assert.ok(!page.includes("../"), "the page still points outside its folder");
+    assert.ok(!/<!--\/?\s?build:/.test(page), "a build mark is left");
+    [...page.matchAll(/(?:<script src="|url\(")([^"]+)"/g)].map(match => match[1].replace(/\?.*/, "")).forEach(name => assert.ok(fs.existsSync(path.join(out, name)), name + " is missing"));
+    assert.deepStrictEqual(fs.readFileSync(path.join(out, "statusline-contract.js")), fs.readFileSync(SHARED_PATH));
+    assert.strictEqual(fs.readFileSync(path.join(out, "CNAME"), "utf8"), "mine", "a file of the host's was touched");
+    /* again, with an address */
+    assert.strictEqual(run("--out", "site", "--url", "https://example.com/bar/?a=1&b=2").status, 0);
+    assert.ok(fs.readFileSync(path.join(out, "index.html"), "utf8").includes('<link rel="canonical" href="https://example.com/bar/?a=1&amp;b=2">'));
+    /* refused, and the source is as it was */
+    [["--out", path.join(ROOT, "webapp")], ["--out", path.dirname(SHARED_PATH)], ["--url", "http://example.com"], ["--url", "nonsense"], ["--out"], ["site"], ["--deploy", "x"]].forEach(args => {
+      const refused = run(...args);
+      assert.strictEqual(refused.status, 1, args.join(" "));
+      assert.match(refused.stderr, /^build stopped: /);
+    });
+    assert.strictEqual(fs.readFileSync(HTML_PATH, "utf8").replace(/\r\n/g, "\n"), html);
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
 });
 
 /* the widget editor's per-atom read-out: each atom's cells of the WHOLE
