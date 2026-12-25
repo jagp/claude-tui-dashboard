@@ -26,7 +26,7 @@ the fix was wrong.
 | 2 | Claude Code passes it through | Raw-link probe works but statusline links don't | `FORCE_HYPERLINK=1` in the env of the `claude` process; Claude Code ≥ 2.1.217 (IDE terminals only — see Upstream) |
 | 3 | pty layer preserves sequences | No hover tooltip at all on link text | VS Code: `"terminal.integrated.windowsUseConptyDll": false` — the setting **defaults to true** (bundled conpty.dll, which strips OSC 8); OS ConPTY on Win11 24H2+ passes it |
 | 4 | Terminal activates the scheme | Tooltip says "Search workspace" instead of showing the URL | VS Code: add `"claudectl"` to `terminal.integrated.allowedLinkSchemes` (list REPLACES defaults — re-list `file,http,https,mailto,vscode,vscode-insiders`) |
-| 5 | OS routes `claudectl://` | `reg query HKCU\Software\Classes\claudectl //s`; dry-run below | Re-run `claudectl-register.ps1` |
+| 5 | OS routes `claudectl://` | `reg query HKCU\Software\Classes\claudectl //s`; dry-run below | Re-run `claudectl-register.ps1`. macOS/Linux: `node ~/.claude/claudectl-setup.js status`, then run activate again |
 
 ## "My own dashboard.json is being ignored"
 
@@ -77,6 +77,18 @@ same reason.
    # expect: action=open path=C:\Users dir=True file=False
    ```
 
+   On macOS and Linux:
+
+   ```bash
+   node ~/.claude/claudectl-setup.js status
+   CLAUDECTL_DRYRUN=1 node ~/.claude/claudectl-handler.js "claudectl://open$HOME"
+   ```
+
+   `status` checks the marker, the handler, Node and the registration, lists the
+   dialog, clipboard, terminal and VS Code programs it found, and shows the
+   last three clicks. No new line after a click means the terminal never passed
+   the link on (gates 2-4). `PROBLEM node` means Node moved: run activate again.
+
 4. **Emission test** (gate 1): pipe the sample payload from the install skill
    through `~/.claude/statusline.js` and grep for `]8;;`.
 
@@ -119,10 +131,13 @@ Checked in the field once each; keep for stubborn cases:
   Code's hyperlink autodetect list — launch with `$env:FORCE_HYPERLINK="1"; claude`.
 - **Legacy conhost** (bare `cmd`/PowerShell window, no tabs): no OSC 8 support
   at all. Unsupportable; use Windows Terminal.
-- **macOS:** no protocol registration — links are plain `file://`. Terminal.app
+- **macOS and Linux links** are `claudectl://` when
+  `~/.claude/claudectl-installed.json` exists, else plain `file://`.
+- **WSL:** the click happens in Windows, so the Linux handler is not installed.
+- **macOS:** `~/Applications/claudectl.app` receives the clicks. Terminal.app
   does not support OSC 8; iTerm2/WezTerm/Kitty do (Cmd+click). Gate 2 caveat
   below still applies.
-- **Linux:** `file://` via the terminal's opener (usually `xdg-open`); GNOME
+- **Linux:** clicks go through the terminal's opener (usually `xdg-open`); GNOME
   Terminal, Konsole, WezTerm, Kitty support OSC 8. Same gate 2 caveat.
 - **tmux / SSH:** strip OSC sequences unless configured (`allow-passthrough`,
   recent tmux); known broken upstream (see below).

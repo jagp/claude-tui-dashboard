@@ -7,7 +7,7 @@ vital signs read off self-ordering glyphs and threshold colors — no legend
 needed.
 
 ```
-🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 77%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐉 +120  -30
+🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 39%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐉 +120  -30
 NORMAL 💭 ⚡ 🤖 reviewer     🎨 explanatory │ ⑂ f/dashboard-possibility-space   ↑2  ●3  ✚1     │ 🔗 PR #12     🚦 5/5    │ 📁 [📒] [📜] 12:05
 ```
 
@@ -65,8 +65,9 @@ repository's URLs. The shipped bar leaves them out; add them with the
 The bar is `~/.claude/dashboard.json` when that file is a valid `version: 2`
 manifest, else the shipped `dashboard.default.json`. A missing file, bad JSON,
 an old `version: 1` export, or a file in the earlier version 2 shape (one with
-a top-level `widgets` list) all fall back to the default, silently: the
-statusline prints no message. To find out why a file is ignored, import it in
+a top-level `widgets` list) all fall back to the default. When the file exists
+but is ignored, the bar starts with a yellow ⚠ that says "old shape" or
+"invalid" on hover. To find out why, import it in
 the [webapp](../../webapp/README.md) (it names the reason), or run
 `/claude-tui-dashboard:diagnose`, or `/claude-tui-dashboard:activate-dashboard`
 with the file's JSON as its argument (config mode: validates, deploys
@@ -143,23 +144,27 @@ tip + `/do/` composites (like the session chip), which confirm before
 re-dispatching through the same allowlist. Sensors persist tiny caches under
 `~/.claude/dashboard-state/`; add `"refreshInterval"` to your `statusLine`
 setting so countdowns tick while you're idle. `CLAUDE_TUI_DASHBOARD_NO_SPAWN=1`
-disables the detached CI refresh child.
+disables the detached CI and git refresh children; a slow repository is then
+asked once a minute.
 
-## Why the Windows `claudectl://` protocol
+## Why the `claudectl://` protocol
 
 VS Code's integrated terminal intercepts `file://` links and opens them in
 Quick Open instead of Explorer. It **must** hand an unknown scheme to the OS,
-so on Windows the statusline emits `claudectl://open/...` links and the
-installer registers a user-level (no admin) protocol handler that opens
-folders as Explorer windows and reveals files with `/select`. On macOS/Linux
-the statusline emits plain `file://` links — no handler needed.
+so the statusline emits `claudectl://open/...` links and the installer
+registers a user-level (no admin) protocol handler that opens folders in
+Explorer, Finder or your file manager, and only ever *shows* a file there. On
+macOS and Linux these links are printed once the click handler is installed;
+without it (WSL, or a machine with no desktop) folder links are plain
+`file://` links, and copy, new-session and VS Code clicks are left out.
 
 The handler accepts five verbs and nothing else (anything else exits quietly):
-`open` shows an existing local drive-letter path in Explorer (read-only);
+`open` shows an existing local path in the file manager (read-only; on Windows
+drive-letter paths only);
 `vsexplorer` takes the same paths to VS Code through its `code` launcher,
-adding a folder to the current window or opening a file in a tab of it (a
-path with `%` is refused, because `code` is a batch file and cmd would expand
-it; with no `code` on PATH a dialog says so);
+adding a folder to the current window or opening a file in a tab of it (on
+Windows a path with `%` is refused, because `code` is a batch file and cmd
+would expand it; with no `code` on PATH a dialog says so);
 `copy` puts up to 4096 characters of text on the clipboard; `spawn` starts a
 new Claude session in an existing local directory, optionally with a prompt,
 after a Yes/No confirmation that shows the directory and the whole prompt.
@@ -176,12 +181,18 @@ paths (`\\host\share`) are rejected before any filesystem probe, because a
 registered scheme is invocable by any web page and probing a UNC path would
 auto-send NTLM credentials.
 
+The macOS and Linux handler (`claudectl-handler.js`) keeps the same rules. It
+starts every program with a list of arguments, never a shell line, refuses
+network automount folders such as `/net` before touching them, and shows an
+app or a `.desktop` file in its folder instead of launching it.
+
 ### Which actions may be links
 
 A manifest can come from anyone, so `statusline-contract.js` only turns a
 widget's action into a link when it is one of: a `claudectl://` link to a
-verb the handler implements (Windows), a `file:///` path with no host
-(macOS/Linux; a host would reach another machine), or an `https://` URL with
+verb the handler implements (Windows, or macOS/Linux with the click handler
+installed), a `file:///` path with no host (macOS/Linux; a host would reach
+another machine), or an `https://` URL with
 a host. Any other scheme (`search-ms:`, `vscode://`, `http://`, …) is
 dropped: the widget still prints, it just doesn't click, and the webapp names
 each such widget when you import a manifest.
@@ -191,8 +202,12 @@ each such widget when you import a manifest.
 - **Node.js** (the statusline is a dependency-free CommonJS script)
 - A **hyperlink-aware terminal**: Windows Terminal, VS Code integrated
   terminal, iTerm2, WezTerm
-- Windows for the `claudectl://` Explorer integration (everything else is
-  cross-platform)
+- For clicks on **Linux**: a desktop session with `xdg-utils` or `gio`.
+  Copying needs `xclip`, `xsel` or `wl-copy`. New sessions, and tooltips with
+  an action, need `zenity` or `kdialog`. The installer lists what is missing
+- For clicks on **macOS**: nothing extra. The installer adds a small app,
+  `~/Applications/claudectl.app`, and the first new-session click asks for
+  permission to control Terminal
 
 ## Install
 
@@ -208,7 +223,8 @@ The install skill:
    re-installing never overwrites the original backup)
 2. On Windows, registers `claudectl://` (HKCU, no admin) and adds a
    **Settings > Apps** entry ("Claude Control Protocol (claudectl)") so the
-   OS-standard uninstall flow works too
+   OS-standard uninstall flow works too. On macOS and Linux, registers the same
+   links for your user with `claudectl-setup.js`
 3. Deploys `statusline.js`, `statusline-contract.js` and `dashboard.default.json`
    to `~/.claude/` and points `settings.json > statusLine` at it (your own
    `~/.claude/dashboard.json` is never touched)
@@ -232,6 +248,7 @@ other two from its own folder), then add to
 
 On Windows, additionally run
 `powershell -NoProfile -ExecutionPolicy Bypass -File statusline/claudectl-register.ps1`.
+On macOS and Linux, run `node statusline/claudectl-setup.js install`.
 
 ## Uninstall
 
@@ -275,9 +292,11 @@ statusline/statusline.js           the statusline (deployed to ~/.claude)
 statusline/statusline-contract.js  the manifest rules and glyph catalog, shared with the webapp (deployed beside it)
 statusline/dashboard.default.json  the shipped two-row bar: a v2 manifest (deployed beside it)
 statusline/claudectl-register.ps1  Windows protocol installer (idempotent, HKCU)
-statusline/claudectl-handler.ps1   protocol handler — read-only, Explorer-only
+statusline/claudectl-handler.ps1   Windows protocol handler (open, vsexplorer, copy, spawn, tip)
 statusline/claudectl-unregister.ps1  full reversal incl. statusline restore
 statusline/claudectl.vbs           windowless launcher (no console flash)
+statusline/claudectl-handler.js    macOS and Linux protocol handler, same verbs and refusals
+statusline/claudectl-setup.js      macOS and Linux installer: install, uninstall, status
 skills/activate-dashboard, skills/deactivate-dashboard, skills/diagnose   the /claude-tui-dashboard:* skills
 skills/diagnose                    gate-by-gate link troubleshooting
 docs/customizing-glyphs.md         glyph sets, inline sets, alternative scales + caveats

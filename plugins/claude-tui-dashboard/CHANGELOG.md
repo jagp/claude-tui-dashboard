@@ -4,6 +4,41 @@ All notable changes to the claude-tui-dashboard plugin.
 
 ## Unreleased
 
+### Clicks work on macOS and Linux
+
+- **A click handler for macOS and Linux.** Activate now registers
+  `claudectl://` there too, for your user only and without admin rights. Open a
+  folder, copy the session id, start a new session and open in VS Code work as
+  they do on Windows, with the same confirmations and refusals. A file is only
+  ever shown in its folder, never opened, and an app or `.desktop` file is never
+  launched. Deactivate removes it all.
+- In WSL, or on a machine with no desktop, the handler is not installed and
+  folder links stay plain `file://` links. There, a widget with a tooltip and an
+  action now opens the action, and the session tooltip no longer promises to
+  copy. In your own dashboard.json, replace the words `click`, `copies`, `id`
+  with `{session.copyHint}`.
+- **New actions:** open the folder in VS Code, and start a new Claude session
+  there.
+
+### Fixes
+
+- The git widget works in any subfolder of a repository, in worktrees and
+  submodules, and with thousands of changed files. A slow `git status` no longer
+  holds up every refresh: the bar waits once, 1.5 seconds at most, then updates
+  in the background.
+- Burn rate now appears with a fast `refreshInterval`, such as 1 second.
+- State files untouched for 7 days are removed once a day.
+- Each refresh is about 8 ms faster (measured on Linux).
+
+### The webapp is ready to host
+
+- `node webapp/build.js` makes a self-contained folder for any static host. It
+  shows the plugin version it was built from.
+- The preview prints the terminal's colors, and each rate-limit window shows its
+  own number. You can start from the default bar, undo and redo, import from a
+  file, and choose which system's links to preview. On a phone the preview stays
+  in view while you edit.
+
 ### Activating twice no longer breaks deactivate
 
 - Activate recognises its own deployed statusline (a marker line, or the
@@ -31,8 +66,9 @@ All notable changes to the claude-tui-dashboard plugin.
 ### Security: only allowed links, safer spawn and tip links
 
 - **Only allowed links.** A widget's action becomes a link only when it is a
-  `claudectl://` link to a verb the handler implements (Windows), a `file:///`
-  path with no host (macOS/Linux), or an `https://` URL with a host. Anything
+  `claudectl://` link to a verb the handler implements (Windows, or macOS/Linux
+  with the click handler installed), a `file:///` path with no host
+  (macOS/Linux), or an `https://` URL with a host. Anything
   else prints but doesn't click. The contract's verb list is tested against
   the handler's, so the two can't drift. The webapp names every such widget
   when you import a manifest.
@@ -67,8 +103,8 @@ All notable changes to the claude-tui-dashboard plugin.
   beside `ci.pass` and `ci.total`.
 - **Action needed if you have your own `~/.claude/dashboard.json`.** A file in
   the earlier shape (a top-level `widgets` list with `row` and `slot`) is not
-  valid now, and the statusline silently uses the shipped default instead: it
-  prints no message. To see why a file is ignored, import it in the webapp, or
+  valid now, and the statusline uses the shipped default instead, starting with
+  a yellow ⚠. To see why a file is ignored, import it in the webapp, or
   run `/claude-tui-dashboard:activate-dashboard` with the file's JSON as its
   argument (config mode: it only validates and names the reason, and deploys
   nothing); `/claude-tui-dashboard:diagnose` runs the same check. Then rebuild
@@ -86,10 +122,7 @@ All notable changes to the claude-tui-dashboard plugin.
   glyph catalog and validation live in `statusline/statusline-contract.js`,
   which the statusline and the webapp both load. Activation now deploys three
   files: `statusline.js`, `statusline-contract.js` and
-  `dashboard.default.json`. On Windows, deactivation removes the last two
-  when it restores your previous statusline (with nothing to restore, all three
-  stay); on macOS and Linux the deactivate skill always deletes the last two,
-  and deletes `statusline.js` too when there was no previous statusline.
+  `dashboard.default.json`. The deactivate skill removes them again.
 - **Glyph sets.** The badge glyphs, gauge blocks, thresholds and colors are
   catalog glyph sets you name by id, or inline sets you write in an atom (see
   `docs/customizing-glyphs.md`).
