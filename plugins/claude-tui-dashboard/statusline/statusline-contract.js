@@ -183,6 +183,12 @@ const DEFAULT_PLACEHOLDER = { frames: ["◐", "◓", "◑", "◒"], color: "dim"
 const DEFAULT_ROW_BUDGET = 150;                  /* a row the editor adds or repairs (lean §3.1) */
 const FALLBACK_SEPARATOR = { text: " ", width: 1 }; /* row names a type that doesn't exist */
 const TOOLTIP_MAX = 1000;
+const ACTION_MAX = 8192;                         /* longer than any path or web address a terminal will open */
+/* What one manifest may ask for (validateManifest). It can come from a
+   stranger, and a single number in it (an atom 20 million cells wide) could
+   print megabytes on every tick and freeze the webapp for good. Real bars
+   use a tenth of each. */
+const LIMITS = { characters: 200000, rows: 50, items: 1000, cells: 1000, separatorCharacters: 10000, frameCharacters: 100 };
 
 const deepCopy = value => JSON.parse(JSON.stringify(value));
 const isPositiveInteger = value => Number.isInteger(value) && value > 0;
@@ -442,7 +448,7 @@ function sensorsOf(def) {
   const all = atomSensors(def).concat(
     templateSensors(JSON.stringify(def.tooltip === undefined ? "" : def.tooltip)),
     templateSensors(typeof def.action === "string" ? def.action : ""));
-  return all.filter((id, index) => id && all.indexOf(id) === index);
+  return [...new Set(all.filter(Boolean))];
 }
 
 /* widgetWidth(def) = Σ atom widths (layout never depends on content) */
@@ -537,23 +543,55 @@ function cleanUri(text) {
         file://host/… would reach out to another machine (on Windows, an SMB
         connection that sends the user's NTLM hash), and on Windows a file://
         click RUNS a .bat or .exe, which is why Windows paths go through
-        claudectl://open instead.
+        claudectl://open instead. isLocalFileLink also refuses the paths
+        that name another machine. With a handler ("unix") the link printed
+        is claudectl://open too (composeUri): the handler only ever reveals a
+        file, while the OS would run an .app or a .desktop file.
      3. https://<host>…  everywhere; opening a web page is nothing a web page
         cannot already do.
 
    platform             claudectl://<verb>/   file:///   https://
      "windows"          yes                   no         yes
-     "unix"             yes                   yes        yes     macOS / Linux, handler installed
+     "unix"             yes                   as open    yes     macOS / Linux, handler installed
      "other"            no                    yes        yes     macOS / Linux, no handler
    No platform, or an unknown one, reads as "windows": the stricter one for
    file://. The engine passes its own (statusline.js LINK_PLATFORM). */
 const CLAUDECTL_VERBS = ["open", "vsexplorer", "copy", "spawn", "tip"];
 
+/* Folders where merely looking makes the machine contact another one: the
+   automounter reads /net/<host>/… as "mount that host". The handler refuses
+   the same ones (claudectl-handler.js NETWORK_ROOTS; tests/engine.tests.js
+   compares the two), here without case on every system: a Linux folder
+   named /NET is only a click lost. */
+const NETWORK_ROOTS = ["/net", "/network", "/afs", "/coda", "/smb", "/.automount", "/.vol", "/.file",
+  "/system/volumes/data/net", "/system/volumes/data/network"];
+
+/* isLocalFileLink("file:///home/you/x") -> true when the path is a plain local one:
+     1. exactly file:/// and then neither another slash (file:////host/…, also as
+        \ %2F %5C) nor a drive letter (C: C%3A C|), both Windows' ways out
+     2. read as whatever opens it may read it (no query, percent-decoded, "\" as
+        "/", "." and ".." followed, case and invisible characters ignored), it is
+        in no network root */
+function isLocalFileLink(text) {
+  if (!/^file:\/\/\/(?![\/\\]|%2f|%5c|[a-z](?::|%3a|\||%7c))/i.test(text)) return false;
+  const decoded = text.slice(7).replace(/[?#].*$/s, "").replace(/(?:%[0-9a-f]{2})+/gi, run => {
+    try { return decodeURIComponent(run); } catch (error) { return run; }
+  });
+  const folders = [];
+  for (const name of decoded.normalize("NFD").replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "").toUpperCase().toLowerCase().split(/[\/\\]/)) {
+    if (name === "..") folders.pop();
+    else if (name !== "" && name !== ".") folders.push(name);
+  }
+  const path = "/" + folders.join("/");
+  return !NETWORK_ROOTS.some(root => path === root || path.startsWith(root + "/"));
+}
+
 function isAllowedAction(action, platform) {
   const text = String(action);
+  if (text.length > ACTION_MAX) return false;
   /* a host, then the end or a path / query / fragment: so no userinfo trick (https://good.com@evil.com) */
   if (/^https:\/\/[^\/?#\s@]+(?:[\/?#]|$)/i.test(text)) return true;
-  if ((platform === "unix" || platform === "other") && /^file:\/\/\//i.test(text)) return true;
+  if ((platform === "unix" || platform === "other") && isLocalFileLink(text)) return true;
   if (platform === "other") return false;                         /* no handler: no claudectl:// verb can run */
   const verb = /^claudectl:\/\/([a-z]+)\//i.exec(text);
   return Boolean(verb) && CLAUDECTL_VERBS.includes(verb[1].toLowerCase());
@@ -561,8 +599,9 @@ function isAllowedAction(action, platform) {
 
 /* the import warning (Q1): every widget whose action template is literal text
    (no {placeholder} in front) and could never pass isAllowedAction on any
-   platform ("unix" accepts exactly what the other two do together). A template that starts with a placeholder is judged only once it
-   is filled, in resolveWidget. -> [{ id, action }] in manifest order. */
+   platform ("unix" accepts exactly what the other two do together). A
+   template that starts with a placeholder is judged only once it is filled,
+   in resolveWidget. -> [{ id, action }] in manifest order. */
 function disallowedActions(manifest) {
   const found = [];
   (manifest && Array.isArray(manifest.rows) ? manifest.rows : []).forEach(rowDef =>
@@ -581,9 +620,14 @@ function disallowedActions(manifest) {
      both            claudectl://tip/<tooltip>/do/<encoded action>, which the
                      handler unwraps. On "other" there is no handler to unwrap
                      it, so the link is the plain action and the tooltip is
-                     not shown: a click that works beats a hover that breaks it. */
+                     not shown: a click that works beats a hover that breaks it.
+   On "unix" a file:///path action is first turned into claudectl://open/path
+   (less any ?query or #fragment, which are no part of a path; the root folder
+   is claudectl://open//), so no click there ever opens a file, only shows it. */
 function composeUri(tooltip, action, platform) {
-  const tip = tooltip || "", act = action || "";
+  const tip = tooltip || "";
+  let act = action || "";
+  if (platform === "unix" && /^file:\/\/\//i.test(act)) act = "claudectl://open/" + (act.slice(8).replace(/[?#].*$/s, "") || "/");
   if (!act) return "claudectl://tip/" + tip;                                /* action empty  */
   if (!tip || platform === "other") return act;                             /* tooltip empty, or no handler */
   return "claudectl://tip/" + tip + "/do/" + encodeURIComponent(act);       /* both present  */
@@ -668,7 +712,7 @@ function resolveWidget(def, manifest, readings, now, platform) {
   manifest = manifest && typeof manifest === "object" ? manifest : {};
   try {
     const known = readings && typeof readings === "object" ? readings : {};
-    const sensors = atomSensors(def).filter((id, index, all) => all.indexOf(id) === index);
+    const sensors = [...new Set(atomSensors(def))];
     if (sensors.length > 0 && sensors.every(id => !hasOwn(known, id) || known[id] === undefined || known[id] === null)) return absentWidget(def, manifest, now);
     /* 2. fit each atom, then string them: content colored, padding bare */
     const pieces = (Array.isArray(def.atoms) ? def.atoms : []).map(atom => {
@@ -748,11 +792,15 @@ function previewRows(manifest, readings, now, platform) {
 /* ---------- validation ----------
    Order and wording are pinned by contract/manifest.vectors.json; the
    engine reports the same reasons. First failure wins: the document, then
-   the separators, then every row's shape, then each item in order. */
+   the separators, then every row's shape, then each item in order. Every
+   size is held to LIMITS, each checked where its part is. */
 function validateManifest(doc) {
   const fail = reason => ({ ok: false, reason });
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return fail("manifest must be a JSON object");
   if (doc.version !== 2) return fail("version must be 2");
+  let characters;
+  try { characters = JSON.stringify(doc).length; } catch (error) { return fail("nested too deeply"); }
+  if (characters > LIMITS.characters) return fail("larger than " + LIMITS.characters + " characters");
   /* the pre-atom shape: widgets[] that has widgets in it, or rows of the old
      kind (a `row` number, no items). An empty leftover widgets[] beside valid
      rows is just an unknown field. */
@@ -760,6 +808,10 @@ function validateManifest(doc) {
   const oldRows = Array.isArray(doc.rows) && doc.rows.some(rowDef => rowDef && typeof rowDef === "object" && (hasOwn(rowDef, "row") || !Array.isArray(rowDef.items)));
   if (Array.isArray(doc.widgets) && !hasItems && (doc.widgets.length > 0 || oldRows)) return fail("this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp");
   if (!Array.isArray(doc.rows)) return fail("rows must be an array");
+  if (doc.rows.length > LIMITS.rows) return fail("more than " + LIMITS.rows + " rows");
+  const frames = doc.placeholder && Array.isArray(doc.placeholder.frames) ? doc.placeholder.frames : [];
+  const longFrame = frames.findIndex(frame => typeof frame === "string" && frame.length > LIMITS.frameCharacters);
+  if (longFrame >= 0) return fail("placeholder frame " + longFrame + " is longer than " + LIMITS.frameCharacters + " characters");
   if (doc.separators !== undefined) {
     if (!doc.separators || typeof doc.separators !== "object" || Array.isArray(doc.separators)) return fail("separators must be an object");
     for (const name of Object.keys(doc.separators)) {
@@ -767,21 +819,29 @@ function validateManifest(doc) {
       if (!type || typeof type.text !== "string" || !Number.isInteger(type.width)) return fail("separator \"" + name + "\" needs text and an integer width");
       const actual = cellWidth(type.text);
       if (type.width !== actual) return fail("separator \"" + name + "\" declares width " + type.width + " but its text is " + actual + " cells");
+      if (actual > LIMITS.cells) return fail("separator \"" + name + "\" is wider than " + LIMITS.cells + " cells");
     }
   }
   for (let index = 0; index < doc.rows.length; index++) {
     const rowDef = doc.rows[index];
     if (!rowDef || !isPositiveInteger(rowDef.budget) || !Array.isArray(rowDef.items)) return fail("rows[" + index + "] needs a positive integer budget and an items array");
+    if (rowDef.items.length > LIMITS.items) return fail("rows[" + index + "] has more than " + LIMITS.items + " items");
   }
   const seen = new Set();
   for (let rowIndex = 0; rowIndex < doc.rows.length; rowIndex++) {
     const items = doc.rows[rowIndex].items;
+    let cells = 0, separatorCharacters = 0;                        /* what this row will print, as layoutBar counts it */
     for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
       const item = items[itemIndex];
       const isSeparator = item && typeof item.sep === "string";
       const isWidget = item && typeof item === "object" && !Array.isArray(item) && (hasOwn(item, "id") || hasOwn(item, "atoms"));
       if (!isSeparator && !isWidget) return fail("rows[" + rowIndex + "].items[" + itemIndex + "] must be a widget or a separator");
-      if (isSeparator) continue;
+      if (isSeparator) {
+        const type = separatorOf(item.sep, doc);
+        cells += isPositiveInteger(type.width) ? type.width : 0;
+        separatorCharacters += type.text.length;
+        continue;
+      }
       if (typeof item.id !== "string" || !item.id) return fail("widget at rows[" + rowIndex + "].items[" + itemIndex + "] needs a non-empty string id");
       if (seen.has(item.id)) return fail("duplicate widget id \"" + item.id + "\"");
       seen.add(item.id);
@@ -790,8 +850,12 @@ function validateManifest(doc) {
         const atom = item.atoms[atomIndex];
         if (!isAtom(atom)) return fail("widget \"" + item.id + "\" atom " + atomIndex + " must be one label, value or glyph");
         if (!isPositiveInteger(atom.width)) return fail("widget \"" + item.id + "\" atom " + atomIndex + " needs a positive integer width");
+        if (atom.width > LIMITS.cells) return fail("widget \"" + item.id + "\" atom " + atomIndex + " is wider than " + LIMITS.cells + " cells");
       }
+      cells += widgetWidth(item);
     }
+    if (cells > LIMITS.cells) return fail("rows[" + rowIndex + "] is wider than " + LIMITS.cells + " cells");
+    if (separatorCharacters > LIMITS.separatorCharacters) return fail("rows[" + rowIndex + "] prints more than " + LIMITS.separatorCharacters + " characters of separators");
   }
   return { ok: true };
 }

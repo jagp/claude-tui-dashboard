@@ -2,7 +2,7 @@
   "$comment": [
       "PURPOSE: Tests whether dashboard.json files are rejected, and the exact error each one gets.",
       "Used by: engine tests (and, from the atoms plan's Task 5, webapp tests). reason null means valid; otherwise validateManifest reports this exact reason.",
-      "Checks run in this order: object, version, the pre-atom shape (widgets[]), rows, separators, each row (positive integer budget, items array), then each item in order (widget or separator, id, duplicate id, atoms, each atom's kind and width).",
+      "Checks run in this order: object, version, the pre-atom shape (widgets[]), rows, separators, each row (positive integer budget, items array), then each item in order (widget or separator, id, duplicate id, atoms, each atom's kind and width). A size over a limit is its own reason, checked where that thing is: the whole document after the version, the number of rows, the placeholder frames, each separator, each row's items, each atom, then the row's total width.",
       "Atom and widget indexes in a reason are 0-based."
   ],
   "cases": [
@@ -168,6 +168,28 @@
       "name": "atom-width-fraction",
       "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1.5}]}]}]},
       "reason": "widget \"a\" atom 0 needs a positive integer width"
+    },
+    {
+      "name": "valid-widest-row",
+      "note": "1000 cells is the limit for one atom, one separator and a whole row; a shown bar is about 150",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1000}]}]}]},
+      "reason": null
+    },
+    {
+      "name": "atom-too-wide",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1},{"label":"b","width":20000000}]}]}]},
+      "reason": "widget \"a\" atom 1 is wider than 1000 cells"
+    },
+    {
+      "name": "separator-too-wide",
+      "manifest": {"version":2,"separators":{"wide":{"text":"-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------","width":1001}},"rows":[]},
+      "reason": "separator \"wide\" is wider than 1000 cells"
+    },
+    {
+      "name": "row-too-wide",
+      "note": "separators count too: 600 + 3 + 398 = 1001",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[]},{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":600}]},{"sep":"pipe"},{"id":"b","atoms":[{"label":"b","width":398}]}]}]},
+      "reason": "rows[1] is wider than 1000 cells"
     }
   ]
 }

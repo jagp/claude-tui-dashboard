@@ -65,6 +65,29 @@ const os = require("os");
 const path = require("path");
 const cp = require("child_process");
 
+// Windows looks for a program in the current folder before PATH, and a tick's
+// current folder can be a repo someone else made, with a git.exe in it. Two
+// guards, since either can be missed: this variable switches that lookup off (for
+// what we start too), but older Node versions ignore it, so git and gh are also
+// started by the full path findProgram gives.
+process.env.NoDefaultCurrentDirectoryInExePath = "1";
+
+// findProgram("git") -> what to start, or null when it is not installed.
+//   Windows: the first <name>.exe in an absolute folder on PATH
+//   macOS / Linux: the bare name (the OS looks on PATH only)
+function findProgram(name, system = process.platform, list = process.env.PATH || "") {
+  if (system !== "win32") return name;
+  for (const entry of list.split(";")) {
+    const folder = entry.replace(/^"(.*)"$/, "$1");
+    if (!path.isAbsolute(folder)) continue;                        // ".", "", "C:tools": relative to the current folder
+    const file = path.join(folder, name + ".exe");
+    try {
+      if (fs.statSync(file).isFile()) return file;
+    } catch {}
+  }
+  return null;
+}
+
 // Run as a program (Claude Code pipes session JSON in) vs. required by the
 // engine tests, which only want the functions exported at the end of the file.
 const RUN_AS_PROGRAM = require.main === module;
@@ -99,7 +122,9 @@ try {
 if (RUN_AS_PROGRAM && process.argv[2] === "--ci-refresh") {
   const [, , , ciCwd, prRef, cacheFile, lockFile] = process.argv;
   const ghJson = (args) => {                                     // run gh, parse its JSON, null on any failure
-    const r = cp.spawnSync("gh", args, {
+    const gh = findProgram("gh");
+    if (!gh) return null;
+    const r = cp.spawnSync(gh, args, {
       cwd: ciCwd || undefined,
       encoding: "utf8",
       timeout: 20000,
@@ -783,6 +808,23 @@ function burnSensor(d) {
 //   3. commondir = the main repo's git dir for a worktree (the stash is there),
 //      else the same dir
 // Only stat calls, two per level, so it can run on every tick.
+//
+// A repo can come from anyone (an unpacked archive), so what is read straight
+// from its .git goes through readSmall(file) -> its text, which throws for
+// anything but an ordinary file of at most 1 MB: a named pipe would hang the
+// tick, and a link to /dev/zero never ends.
+function readSmall(file) {
+  const st = fs.statSync(file);
+  if (!st.isFile() || st.size > 1048576) throw new Error("not a small file: " + file);
+  const buf = Buffer.alloc(st.size);
+  const fd = fs.openSync(file, "r");
+  try {
+    return buf.toString("utf8", 0, fs.readSync(fd, buf, 0, st.size, 0));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function gitDirIn(folder) {
   const dotgit = path.join(folder, ".git");
   let isFile;
@@ -792,7 +834,9 @@ function gitDirIn(folder) {
     return null;                                                   // no .git here: look in the parent
   }
   try {
-    const gitdir = isFile ? path.resolve(folder, fs.readFileSync(dotgit, "utf8").match(/^gitdir:\s*(.+?)\s*$/m)[1]) : dotgit;
+    const target = isFile ? readSmall(dotgit).match(/^gitdir:(.*)$/m)[1].trim() : dotgit;
+    if (!target) return "";
+    const gitdir = path.resolve(folder, target);
     fs.statSync(path.join(gitdir, "HEAD"));
     return gitdir;
   } catch {
@@ -812,7 +856,7 @@ function findRepo(cwd) {
   if (!gitdir) return null;
   let commondir = gitdir;
   try {
-    const c = fs.readFileSync(path.join(gitdir, "commondir"), "utf8").trim();
+    const c = readSmall(path.join(gitdir, "commondir")).trim();
     if (c) commondir = path.resolve(gitdir, c);
   } catch {}
   return { root, gitdir, commondir };
@@ -843,12 +887,30 @@ function parsePorcelainV2(out) {
 // runGitStatus(root, wait) -> { data, took }: the parsed counts (null when git
 // failed or was killed after `wait` ms) and how long it ran. 64 MB of output is
 // about 400,000 changed files; Node's own limit of 1 MB is reached at 7,000.
+//
+// Nobody asked for this run: it happens because a session is in the folder. The
+// repo's own .git/config can name programs for git to start, so those are off:
+//   core.fsmonitor=false        the file-watcher command (submodules' too)
+//   GIT_ALLOW_PROTOCOL=none     no remote may be contacted: a partial clone
+//                               fetches missing objects, and an ext:: or ssh
+//                               remote is a command
+// What stays: "clean" filters (filter.<name>.clean / .process, as Git LFS uses).
+// git runs one for a file whose date changed, and has no general switch for them.
 function runGitStatus(root, wait) {
+  const git = findProgram("git");
+  if (!git) return { data: null, took: 0 };
   const began = Date.now();
   const r = cp.spawnSync(
-    "git",
-    ["--no-optional-locks", "status", "--porcelain=v2", "--branch"],
-    { cwd: root, encoding: "utf8", timeout: wait, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+    git,
+    ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: wait,
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+      env: { ...process.env, GIT_ALLOW_PROTOCOL: "none" },
+    },
   );
   return { data: !r.error && r.status === 0 ? parsePorcelainV2(r.stdout) : null, took: Date.now() - began };
 }
@@ -941,8 +1003,7 @@ function gitIntel(cwd) {
             : null;
     let stash = 0;
     try {
-      stash = fs
-        .readFileSync(path.join(g.commondir, "logs", "refs", "stash"), "utf8")
+      stash = readSmall(path.join(g.commondir, "logs", "refs", "stash"))
         .split("\n")
         .filter(Boolean).length;
     } catch {}
@@ -1458,4 +1519,4 @@ function renderBar(manifest, payload, raw, now, ignored) {
 // For tests/engine.tests.js: when required (not run as a program), hand over
 // the contract functions this engine runs on, plus the engine's own.
 if (!RUN_AS_PROGRAM)
-  module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget, renderBar, loadManifest, SENSORS, LINK_PLATFORM, pruneState }) : {};
+  module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget, renderBar, loadManifest, SENSORS, LINK_PLATFORM, pruneState, findProgram }) : {};

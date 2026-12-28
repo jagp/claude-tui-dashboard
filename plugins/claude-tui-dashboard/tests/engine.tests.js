@@ -26,6 +26,7 @@ const { PLATFORMS, LINK, RERUN, localPath, fullPayload, pathLink, finish } = req
 const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), "engine-tests-"));
 process.env.HOME = process.env.USERPROFILE = SANDBOX;
 process.env.CLAUDE_TUI_DASHBOARD_NO_SPAWN = "1";
+delete process.env.NoDefaultCurrentDirectoryInExePath;           /* the engine sets it, and a check says so */
 process.on("exit", () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch (error) { /* temp folder: left to the OS */ } });
 
 /* statusline.js only reads stdin when run as a program; required, it hands
@@ -367,7 +368,7 @@ check("tooltip and action: tip/do URI where a handler unwraps it, else the plain
   const wrapped = action => link("claudectl://tip/t/do/" + encodeURIComponent(action), "hi");
   assert.strictEqual(both("claudectl://copy/abc"), HANDLER ? wrapped("claudectl://copy/abc") : link("claudectl://tip/t", "hi"));
   assert.strictEqual(both("https://x"), HANDLER ? wrapped("https://x") : link("https://x", "hi"));
-  assert.strictEqual(both("file:///home/x"), { windows: link("claudectl://tip/t", "hi"), unix: wrapped("file:///home/x"), other: link("file:///home/x", "hi") }[LINK]);
+  assert.strictEqual(both("file:///home/x"), { windows: link("claudectl://tip/t", "hi"), unix: wrapped("claudectl://open/home/x"), other: link("file:///home/x", "hi") }[LINK]);
 });
 check("composeUri: the three shapes, per platform", () => {
   for (const platform of [undefined, ...PLATFORMS]) {
@@ -653,6 +654,42 @@ check("an ignored manifest puts a one-cell ⚠ in front of the first line only",
     assert.strictEqual(marked[1], plain.split("\n")[1], reason + ": line 2 untouched");
     assert.ok(marked[0].includes("claudectl://tip/your+dashboard.json+is+ignored+(" + reason.replace(" ", "+") + "):+run+/claude-tui-dashboard:diagnose"), marked[0]);
     assert.ok(marked[0].includes("\x1b[33m\u26A0"), "painted yellow");
+  }
+});
+/* sizes (contract/manifest.vectors.json pins the small cases): a manifest can
+   come from a stranger, and one line of JSON must not print megabytes */
+check("size limits: what a manifest may not ask for, and that the limits are far above real use", () => {
+  const reason = doc => E.validateManifest(doc).reason || "";
+  const label = (id, text, width) => ({ id, atoms: [{ label: text, width }] });
+  const rows = (count, items) => ({ version: 2, rows: Array.from({ length: count }, () => ({ budget: 1, items })) });
+  assert.strictEqual(reason(rows(50, [])), "");
+  assert.strictEqual(reason(rows(51, [])), "more than 50 rows");
+  assert.strictEqual(reason(rows(1, Array(1000).fill({ sep: "zero" }))), "", "the unknown separator is one space");
+  const zero = { separators: { zero: { text: "", width: 0 } } };
+  assert.strictEqual(reason(Object.assign(rows(1, Array(1000).fill({ sep: "zero" })), zero)), "");
+  assert.strictEqual(reason(Object.assign(rows(1, Array(1001).fill({ sep: "zero" })), zero)), "rows[0] has more than 1000 items");
+  const marks = { separators: { m: { text: "a" + "\u0301".repeat(200), width: 1 } } };                /* one cell, 201 characters */
+  assert.strictEqual(reason(Object.assign(rows(1, Array(40).fill({ sep: "m" })), marks)), "");
+  assert.strictEqual(reason(Object.assign(rows(1, Array(60).fill({ sep: "m" })), marks)), "rows[0] prints more than 10000 characters of separators");
+  assert.strictEqual(reason(oneRow([label("a", "x".repeat(199000), 5)])), "");
+  assert.strictEqual(reason(oneRow([label("a", "x".repeat(200000), 5)])), "larger than 200000 characters");
+  assert.strictEqual(reason(Object.assign(oneRow([]), { placeholder: { frames: ["x".repeat(101)] } })), "placeholder frame 0 is longer than 100 characters");
+  let deep = [];
+  for (let level = 0; level < 200000; level++) deep = [deep];
+  assert.strictEqual(reason(oneRow([{ id: "a", atoms: [{ label: "a", width: 1 }], tooltip: deep }])), "nested too deeply");
+  /* real bars use a tenth of any of it */
+  assert.ok(JSON.stringify(DEFAULT_MANIFEST).length < 20000 && DEFAULT_MANIFEST.rows.length <= 5);
+  for (const row of E.layoutBar(DEFAULT_MANIFEST, () => ({}), 0)) assert.ok(row.used <= 200);
+});
+check("size limits: the largest valid bars render in moments", () => {
+  const atoms = Array.from({ length: 4 }, () => ({ value: "session.name", color: "256:{session.hue}", width: 250 }));
+  const wide = { version: 2, rows: Array.from({ length: 50 }, (none, row) => ({ budget: 1, items: [{ id: "w" + row, atoms }] })) };
+  const sensors = { version: 2, rows: [{ budget: 1, items: [{ id: "s", tooltip: Array.from({ length: 15000 }, (none, index) => "{" + index.toString(36) + "}"), atoms: [{ label: "x", width: 1 }] }] }] };
+  for (const manifest of [wide, sensors]) {
+    assert.deepStrictEqual(E.validateManifest(manifest), { ok: true });
+    const began = Date.now(), printed = withSensors(SAMPLE, () => E.renderBar(manifest, {}, "", 0));
+    assert.ok(printed.length > 0 && printed.length < 1e6, "printed " + printed.length);
+    assert.ok(Date.now() - began < 2000, "took " + (Date.now() - began) + " ms");
   }
 });
 check("the shipped dashboard.default.json is a valid v2 manifest", () =>
@@ -1578,6 +1615,43 @@ check("allowlist: the shapes each platform accepts", () => {
   }
 });
 
+/* a file: link is opened by the OS itself, so its path must be a plain local one */
+check("allowlist: file: links that could leave the machine are refused, however they are spelled", () => {
+  const refused = ["file:////evil.example/share/a", "file:///\\evil.example\\share", "file:///%2Fevil.example/x", "file:///%2fevil.example/x",
+    "file:///%5C%5Cevil.example/x", "file:///%5cevil", "file:///C:/Windows/System32/calc.exe", "file:///c%3A/x", "file:///c%3a/x", "file:///C|/x", "file:///C%7C/x",
+    "file:///net", "file:///net/evil.example/x", "file:///NET/evil.example/x", "file:///%6eet/evil.example/x", "file:///Network/Servers/evil", "file:///net%77ork/x",
+    "file:///afs/evil.example/x", "file:///net%2Fevil.example/x", "file:///net?q", "file:///net#f", "file:///home/../net/evil/x", "file:///home/%2e%2E/net/evil",
+    "file:///./net/evil", "file:///home//..//../net//evil", "file:///home\\..\\..\\net\\evil", "file:///%E2%80%8Bnet/evil", "file:///Networ%E2%84%AA/evil",
+    "file:///System/Volumes/Data/Network/x"];
+  const fine = ["file:///", "file:///home/u/a%20b", "file:///home/net/x", "file:///network-notes/x", "file:///nets", "file:///c/x", "file:///home/u/%2F", "file:///home/%zz/x", "FILE:///home/x"];
+  for (const platform of ["unix", "other"]) {
+    for (const action of refused) assert.strictEqual(E.isAllowedAction(action, platform), false, platform + ": " + action);
+    for (const action of fine) assert.strictEqual(E.isAllowedAction(action, platform), true, platform + ": " + action);
+  }
+  /* so the webapp's import warning names them */
+  assert.strictEqual(E.disallowedActions(oneRow([{ id: "a", action: "file:///net/evil/x", atoms: [{ label: "a", width: 1 }] }])).length, 1);
+});
+check("allowlist: every folder the macOS / Linux handler calls a network root is refused in a file: link too", () => {
+  const listed = /^const NETWORK_ROOTS = \{([\s\S]*?)^\};/m.exec(handlerSource("claudectl-handler.js"));
+  assert.ok(listed, "claudectl-handler.js has a block: const NETWORK_ROOTS = {...};");
+  const roots = [...listed[1].matchAll(/"(\/[^"]+)"/g)].map(match => match[1]);
+  assert.ok(roots.length >= 5, "read " + roots);
+  for (const root of roots) assert.strictEqual(E.isAllowedAction("file://" + root + "/x", "other"), false, root);
+});
+check("unix: a file: link becomes the handler's open, with or without a tooltip, so a file is only ever revealed", () => {
+  const uri = (action, tooltip) => E.resolveWidget({ id: "a", action, tooltip, atoms: [{ label: "hi", width: 2 }] }, { version: 2 }, {}, 0, "unix").uri;
+  assert.strictEqual(uri("file:///Applications/Calculator.app"), "claudectl://open/Applications/Calculator.app");
+  assert.strictEqual(uri("FILE:///home/u/a%20b?q=1#f"), "claudectl://open/home/u/a%20b", "a query is no part of the path");
+  assert.strictEqual(uri("file:///"), "claudectl://open//", "the root folder");
+  assert.strictEqual(uri("file:///home/x", ["t"]), "claudectl://tip/t/do/" + encodeURIComponent("claudectl://open/home/x"));
+  assert.strictEqual(uri("file:///net/evil/x"), "");
+  assert.strictEqual(uri("https://x/file:///a"), "https://x/file:///a", "only the scheme counts");
+});
+check("an action too long to be a link is dropped", () => {
+  assert.strictEqual(E.isAllowedAction("https://x/" + "a".repeat(4000)), true);
+  assert.strictEqual(E.isAllowedAction("https://x/" + "a".repeat(9000)), false);
+});
+
 check("allowlist: a disallowed action prints its atoms but makes no link", () => {
   const def = { id: "a", dress: "link", action: "search-ms:query=x", atoms: [{ label: "hi", width: 2 }] };
   const shown = E.resolveWidget(def, { version: 2 }, {}, 0, "windows");
@@ -1603,7 +1677,7 @@ check("allowlist: the platform decides claudectl:// vs file:///", () => {
   const manifest = { version: 2, rows: [{ budget: 10, items: [def("file:///home/x")] }] };
   assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "other")[0].items[0].widget.uri, "file:///home/x");
   assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "windows")[0].items[0].widget.uri, "");
-  assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "unix")[0].items[0].widget.uri, "file:///home/x");
+  assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "unix")[0].items[0].widget.uri, "claudectl://open/home/x", "with a handler, never a raw file link");
   assert.strictEqual(E.resolveWidget(def("claudectl://open/home/x"), { version: 2 }, {}, 0, "unix").uri, "claudectl://open/home/x");
 });
 
@@ -1771,10 +1845,13 @@ else {
     assert.strictEqual(gitAt(repo).staged, 7, "15 s later: tried again, failed again, the old counts stay");
     assert.ok(readRecord(state).at > first.at);
   }));
-  /* a slow git on any OS: git asks core.fsmonitor's command which files changed, and waits for it */
+  /* a slow git on any OS: a.txt's date no longer matches the index, so `git status` reads the file again, through
+     its "clean" filter, which is a shell line git runs with its own sh. (Filters run by design: see runGitStatus.) */
   checkOnce("git: one tick waits for a slow repo, 1.5 s at most; after that a worker does", () => withWorkers(() => withHome((home, state) => {
     const repo = newRepo(path.join(home, "repo"));
-    git(repo, "config", "core.fsmonitor", "sleep 3; echo");
+    git(repo, "config", "filter.slow.clean", "sleep 3; cat");
+    fs.writeFileSync(path.join(repo, ".git", "info", "attributes"), "* filter=slow\n");
+    fs.utimesSync(path.join(repo, "a.txt"), 1600000000, 1600000000);
     const [shown, waited] = timed(() => gitAt(repo));
     assert.strictEqual(shown, null, "nothing known yet");
     assert.ok(waited >= 1400, "it did wait: " + waited);
@@ -1789,6 +1866,87 @@ else {
     while (fs.readdirSync(state).some(name => name.endsWith(".lock")) && Date.now() - began < 20000) pause(50);
     assert.deepStrictEqual(fs.readdirSync(state).filter(name => name.endsWith(".lock")), [], "the worker removed its lock");
   })));
+  /* a folder someone else made (an unpacked archive) brings its own .git/config; showing the bar in it must not run what it names */
+  checkOnce("git: a repo's config can not start its own programs from a tick: fsmonitor, a submodule's, a lazy fetch", () => withHome(home => {
+    const flag = path.join(home, "ran"), touch = "echo x >> '" + flag.replace(/\\/g, "/") + "'";
+    const inner = newRepo(path.join(home, "inner"));
+    git(inner, "commit", "-qm", "one");
+    const repo = newRepo(path.join(home, "repo"));
+    git(repo, "submodule", "add", "-q", inner.replace(/\\/g, "/"), "lib");
+    for (const folder of [repo, path.join(repo, "lib")]) git(folder, "config", "core.fsmonitor", touch + "; echo");
+    git(repo, "status");
+    assert.ok(fs.existsSync(flag), "the trap works: plain git runs it");
+    fs.rmSync(flag);
+    assert.strictEqual(gitAt(repo).staged, 3, "a.txt, .gitmodules, lib");
+    assert.ok(!fs.existsSync(flag), "the tick does not");
+    /* a "partial clone" fetches what it lacks from a remote its config names, and ext:: remotes are commands */
+    const partial = path.join(home, "partial"), tree = git(inner, "rev-parse", "HEAD^{tree}").trim();
+    fs.cpSync(inner, partial, { recursive: true });
+    fs.rmSync(path.join(partial, ".git", "objects", tree.slice(0, 2), tree.slice(2)), { force: true });
+    for (const [name, value] of [["core.repositoryformatversion", "1"], ["extensions.partialClone", "origin"], ["remote.origin.promisor", "true"],
+                                 ["remote.origin.url", "ext::sh " + path.join(home, "fetch.sh").replace(/\\/g, "/")], ["protocol.ext.allow", "always"]]) git(partial, "config", name, value);
+    fs.writeFileSync(path.join(home, "fetch.sh"), touch + "\n");
+    spawnSync("git", ["status"], { cwd: partial });
+    assert.ok(fs.existsSync(flag), "the trap works: plain git fetches");
+    fs.rmSync(flag);
+    gitAt(partial);
+    assert.ok(!fs.existsSync(flag), "the tick does not");
+  }));
+  checkOnce("git: a `git` lying in the repo itself is never the one that runs", () => withHome(home => {
+    assert.strictEqual(process.env.NoDefaultCurrentDirectoryInExePath, "1", "Windows: programs are not looked up in the current folder");
+    const repo = newRepo(path.join(home, "repo"));
+    /* a real program, which answers `git status` with an error; Windows alone would look here first */
+    const fake = path.join(repo, process.platform === "win32" ? "git.exe" : "git");
+    fs.copyFileSync(process.execPath, fake);
+    assert.strictEqual(gitAt(repo).staged, 1);
+  }));
+  checkOnce("Windows: programs come from the absolute folders on PATH only", () => withHome(home => {
+    const tools = path.join(home, "tools"), other = path.join(home, "other");
+    for (const folder of [tools, other]) { fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, "git.exe"), ""); }
+    fs.mkdirSync(path.join(home, "dir", "git.exe"), { recursive: true });
+    const find = (list, os) => E.findProgram("git", os || "win32", list.join(";"));
+    assert.strictEqual(find([".", "", "tools", '"' + tools + '"', other]), path.join(tools, "git.exe"));
+    assert.strictEqual(find([path.join(home, "dir"), path.join(home, "none"), other]), path.join(other, "git.exe"));
+    assert.strictEqual(find([".", ""]), null, "nowhere: not installed");
+    assert.strictEqual(find([tools], "linux"), "git", "elsewhere the OS never looks in the current folder");
+  }));
+  /* the files read straight from .git: in a child with a deadline, since the failure is a hang */
+  checkOnce("git: .git, commondir and the stash log are read only when they are ordinary files of a sane size", () => withHome(home => {
+    const tick = folder => {
+      const run = spawnSync(process.execPath, ["-e", "const E = require(" + JSON.stringify(STATUSLINE) + "); console.log(JSON.stringify(E.SENSORS.git({ workspace: { current_dir: " + JSON.stringify(folder) + " } }, {}, {})))"],
+        { encoding: "utf8", timeout: 10000 });
+      assert.strictEqual(run.status, 0, folder + ": " + (run.error ? run.error.code : run.stderr.slice(0, 300)));
+      return JSON.parse(run.stdout);
+    };
+    const repo = newRepo(path.join(home, "repo")), stash = path.join(repo, ".git", "logs", "refs", "stash"), common = path.join(repo, ".git", "commondir");
+    const pointer = (name, text) => { fs.mkdirSync(path.join(home, name)); fs.writeFileSync(path.join(home, name, ".git"), text); return path.join(home, name); };
+    fs.mkdirSync(path.dirname(stash), { recursive: true });
+    fs.writeFileSync(stash, "one\ntwo\n");
+    assert.strictEqual(tick(repo).stash, 2);
+    fs.writeFileSync(stash, "line\n".repeat(400000));                /* 2 MB */
+    assert.strictEqual(tick(repo).stash, null, "too large: no count, the rest still shows");
+    assert.strictEqual(tick(repo).staged, 1);
+    const target = path.join(repo, ".git");
+    fs.rmSync(path.join(home, ".claude"), { recursive: true });     /* so git itself runs for the next one */
+    assert.strictEqual(tick(pointer("good", "gitdir: " + target + "\r\n")).staged, 1, "an ordinary pointer, CRLF ending, is followed");
+    assert.strictEqual(tick(pointer("big", "gitdir: " + target + "\n" + "x\n".repeat(1000000))), null);
+    assert.strictEqual(tick(pointer("slow", "gitdir:" + " a".repeat(300000) + "\u2028\n")), null, "a long line is read in one pass");
+    assert.strictEqual(tick(pointer("empty", "gitdir:   \n")), null);
+    if (process.platform !== "win32") {                              /* named pipes and devices are not files there */
+      const swap = (file, make) => { fs.rmSync(file, { force: true }); make(file); };
+      const pipe = file => assert.strictEqual(spawnSync("mkfifo", [file]).status, 0), endless = file => fs.symlinkSync("/dev/zero", file);
+      for (const make of [pipe, endless]) {
+        swap(stash, make);
+        assert.strictEqual(tick(repo).staged, 1, "stash log");
+        fs.mkdirSync(path.join(home, "odd-" + make.name));
+        make(path.join(home, "odd-" + make.name, ".git"));
+        assert.strictEqual(tick(path.join(home, "odd-" + make.name)), null, ".git");
+        swap(common, make);
+        assert.doesNotThrow(() => tick(repo), "commondir");
+        fs.rmSync(common);
+      }
+    }
+  }));
   checkOnce("git: a tick killed while waiting counts as slow; without workers, a slow repo is asked once a minute", () => withHome((home, state) => {
     const repo = newRepo(path.join(home, "repo"));
     gitAt(repo);
@@ -1899,11 +2057,11 @@ checkOnce("the shipped bar never builds the segmenter (it costs a fifth of a tic
    reads its $script:ClaudectlVerbs line and its switch branches; the macOS / Linux
    one is Node, but runs on require, so its CLAUDECTL_VERBS line is read as text
    too. Both are compared to the contract's CLAUDECTL_VERBS. */
-const handlerSource = name => {
+function handlerSource(name) {
   const file = path.join(__dirname, "..", "statusline", name);
   assert.ok(fs.existsSync(file), "statusline/" + name + " is missing: every verb the contract links to needs a handler that runs it");
   return fs.readFileSync(file, "utf8");
-};
+}
 check("allowlist: the contract's verbs are exactly the Windows handler's", () => {
   const handler = handlerSource("claudectl-handler.ps1");
   const listed = /\$script:ClaudectlVerbs\s*=\s*@\(([^)]*)\)/.exec(handler);
