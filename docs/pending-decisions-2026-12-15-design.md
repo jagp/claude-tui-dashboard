@@ -117,6 +117,13 @@ PowerShell (PSParser) do. The two rules (what the
 dialog shows and what the filter refuses) live in the handler and must stay
 in step.
 
+**Added 2026-12-28, after a security review; can be overridden:** a prompt that
+is one plain word is refused (`prompt-is-command`), on Windows too. `claude`
+runs a lone word such as `purge` or `update` as a subcommand, so the dialog's
+"it will start with this prompt" was not true. `--` in front does not help
+(tried). A prompt starting with `/` stays allowed, for the `/security-review`
+buttons above: it runs as soon as the person confirms, and the dialog shows it.
+
 ### Q4 — What else joins the allowlist?
 
 Q1 settled the scheme allowlist. The question was which additions to make,
@@ -280,6 +287,9 @@ the decision is **one always-latest page that states its version**.
   states the tag it was built from. The exact subdomain is not yet named, and
   the deploy itself still needs the user's explicit yes before it is wired or
   run.
+  *Built 2026-12-28, the part that needs no address:* `node webapp/build.js`
+  makes the folder to host, with the contract beside the page and the plugin
+  version on it. No deploy workflow exists yet.
 - **Q13 — Old Todoist items: close all three.**
   - Usage-window and burn spinners with no data: settled 12-10, when the
     showcase kept the placeholder and hiding became the per-widget
