@@ -55,7 +55,14 @@
 //           the default button where the dialog tool allows one. Refused
 //           outright: a folder with ";", a prompt with ; & | ` or a line
 //           break, a prompt starting with "-" (a claude flag), a prompt over
-//           SPAWN_PROMPT_MAX characters. No dialog tool: refused.
+//           SPAWN_PROMPT_MAX characters, and a prompt of one plain word:
+//           claude runs its subcommand of that name instead of starting a
+//           session (purge deletes a project's data), "--" does not stop it,
+//           and later versions may add more names. "mcp list" is one argument
+//           with a space in it, which claude takes as a prompt; so is text
+//           after "!". A prompt that starts with "/" does run that slash
+//           command, on purpose: the dialog shows it (grill Q2 wants it).
+//           No dialog tool: refused.
 //           The folder and prompt never appear on a command line a shell could
 //           read. They travel as one token of [A-Za-z0-9_-] to this program's
 //           second mode (--session <token>), which runs inside the new
@@ -302,12 +309,16 @@ const parseMacMounts = text => text.split("\n").map(line => /^.* on (\/.*) \(([^
 // innermost mount that holds it is an automount point. A share that is ALREADY
 // mounted passes: someone with the right to mount chose that host, a web page
 // cannot name a new one. `asParent`: only the folders above the path count
-// (an lstat of the automount point itself starts nothing).
-function wouldAutomount(file, mounts, asParent) {
+// (an lstat of the automount point itself starts nothing). On macOS names are
+// compared the way its file systems do, as in underNetworkRoot.
+function wouldAutomount(file, mounts, asParent, system) {
+  const fold = system === "darwin" ? foldName : text => text;
+  const name = fold(file);
   let inner = null;
   for (const mount of mounts || []) {
-    if (!isAtOrUnder(file, mount.point) || (asParent && file === mount.point && mount.type === "autofs")) continue;
-    if (!inner || mount.point.length >= inner.point.length) inner = mount;
+    const point = fold(mount.point);
+    if (!isAtOrUnder(name, point) || (asParent && name === point && mount.type === "autofs")) continue;
+    if (!inner || point.length >= inner.point.length) inner = { point, type: mount.type };
   }
   return Boolean(inner) && inner.type === "autofs";
 }
@@ -332,7 +343,7 @@ function parsePath(raw, system) {
 function resolveLocal(file, system, mounts) {
   // macOS serves /home from the automounter by default; without the mount
   // table there is no telling whether it is in use.
-  const refused = (name, asParent) => underNetworkRoot(name, system) || wouldAutomount(name, mounts, asParent) ||
+  const refused = (name, asParent) => underNetworkRoot(name, system) || wouldAutomount(name, mounts, asParent, system) ||
     (system === "darwin" && !mounts && isAtOrUnder(foldName(name), "/home"));
   if (refused(file, false)) return { reason: "network-path" };
   let pending = file.split("/").filter(Boolean), at = "/", links = 0;
@@ -585,6 +596,7 @@ function spawnRefusal(dir, prompt) {
   if (/[;&|`\r\n]/.test(prompt)) return "unsafe-prompt";
   if (prompt.startsWith("-")) return "prompt-flag";
   if (prompt.length > SPAWN_PROMPT_MAX) return "prompt-too-long";
+  if (/^[a-z][a-z0-9_-]*$/i.test(prompt)) return "prompt-is-command";
   return null;
 }
 

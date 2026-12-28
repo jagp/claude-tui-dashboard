@@ -218,7 +218,10 @@ for (const system of ["darwin", "linux"]) {
   spawns("spawn dir (no prompt)", L, P, null);
   spawns("spawn dir with prompt", L + "/prompt/fix%20the%20bug", P, "fix the bug");
   spawns("spawn prompt with a hyphen inside", L + "/prompt/fix%20the%20pre-commit%20hook", P, "fix the pre-commit hook");
-  spawns("spawn prompt of exactly 500 characters", L + "/prompt/" + "a".repeat(500), P, "a".repeat(500));
+  spawns("spawn prompt of exactly 500 characters", L + "/prompt/a%20" + "a".repeat(498), P, "a " + "a".repeat(498));
+  /* claude takes a subcommand only when its whole first argument is the name */
+  for (const prompt of ["mcp list", "purge this folder", "explain purge", "/help", "! purge", "purge.", "2purge", "mcp:list"])
+    spawns("spawn prompt that is no subcommand: " + prompt, L + "/prompt/" + enc(prompt), P, prompt);
   spawns("spawn root folder", "/prompt/x%20cmd%20%2Fc%20calc".replace("%2F", "%5C"), "/", "x cmd \\c calc");
   spawns("spawn prompt ending in a backslash", L + "/prompt/path%20C%3A%5C", P, "path C:\\");
   spawns("spawn backslashes before a removed quote", L + "/prompt/a%5C%5C%22b", P, "a\\\\ b");
@@ -234,6 +237,9 @@ for (const system of ["darwin", "linux"]) {
     ["leading flag", "--dangerously-skip-permissions", "prompt-flag"], ["leading flag after spaces", "%20%20-p%20x", "prompt-flag"],
     ["leading flag behind a quote", "%22--dangerously-skip-permissions", "prompt-flag"], ["leading flag behind a control char", "%01-p%20x", "prompt-flag"],
     ["leading flag behind a curly quote", "%E2%80%9C-p%20x", "prompt-flag"], ["leading flag behind an invisible character", "%E2%80%8B-p%20x", "prompt-flag"],
+    ["the subcommand purge", "purge", "prompt-is-command"], ["the subcommand setup-token", "setup-token", "prompt-is-command"], ["a subcommand in capitals", "MCP", "prompt-is-command"],
+    ["a subcommand in quotes and spaces", "%20%22update%22%20", "prompt-is-command"], ["a subcommand behind an invisible character", "%E2%80%8Bimport", "prompt-is-command"],
+    ["any one word (a later claude may have it as a subcommand)", "some_word-2", "prompt-is-command"],
     ["over 500 characters", "a".repeat(501), "prompt-too-long"]])
     rejects(system, "spawn prompt refused: " + name, "claudectl://spawn/" + L + "/prompt/" + prompt, "rejected action=spawn reason=" + reason);
   rejects(system, "spawn folder with ;", "claudectl://spawn/a%3Bnt%20cmd", "rejected action=spawn reason=unsafe-dir");
@@ -362,6 +368,9 @@ check("macOS mount list", () => {
   const mounts = H.parseMacMounts("/dev/disk3s1s1 on / (apfs, sealed, local, read-only)\nmap auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)\n//you@nas/My Share on /Volumes/My Share (smbfs, nodev)");
   assert.deepStrictEqual(mounts, [{ point: "/", type: "apfs" }, { point: "/System/Volumes/Data/home", type: "autofs" }, { point: "/Volumes/My Share", type: "smbfs" }]);
   assert.deepStrictEqual(H.resolveLocal("/System/Volumes/Data/home/evil", "darwin", mounts), { reason: "network-path" });
+  assert.deepStrictEqual(H.resolveLocal("/system/VOLUMES/data/Home/evil", "darwin", mounts), { reason: "network-path" }, "macOS ignores case");
+  assert.deepStrictEqual(H.resolveLocal("/System/Volumes/Data/ho\u200dme/evil", "darwin", mounts), { reason: "network-path" }, "and invisible characters");
+  assert.deepStrictEqual(H.resolveLocal("/HOME/evil", "linux", [{ point: "/home", type: "autofs" }]), { missing: true }, "Linux does not");
   assert.deepStrictEqual(H.resolveLocal("/home/evil", "darwin", null), { reason: "network-path" }, "no mount list: /home may be the automounter");
 });
 
@@ -427,7 +436,7 @@ else {
       assert.strictEqual(session(H.packSession({ dir: NASTY_DIR, prompt }), bin("claude")).status, 0);
       assert.deepStrictEqual(readCalls(), [{ name: "claude", args: prompt ? [prompt] : [], cwd: NASTY_DIR }]);
     });
-  for (const [name, token] of [["not a token", "%%%"], ["a flag", H.packSession({ dir: DIR, prompt: "--dangerously-skip-permissions" })], ["a relative folder", H.packSession({ dir: "x", prompt: null })],
+  for (const [name, token] of [["not a token", "%%%"], ["a subcommand", H.packSession({ dir: DIR, prompt: "purge" })], ["a flag", H.packSession({ dir: DIR, prompt: "--dangerously-skip-permissions" })], ["a relative folder", H.packSession({ dir: "x", prompt: null })],
     ["a folder with ;", H.packSession({ dir: DIR + ";", prompt: null })], ["no folder", H.packSession({})], ["null", H.packSession(null)], ["a list", H.packSession({ dir: DIR, prompt: ["-p"] })]])
     check("second mode refuses " + name, () => {
       assert.strictEqual(session(token, bin("claude")).status, 1);

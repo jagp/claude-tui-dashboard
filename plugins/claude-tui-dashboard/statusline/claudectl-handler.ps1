@@ -53,7 +53,14 @@
 #           ";" (Windows Terminal splits on it), a prompt with ; & | ` or a
 #           line break, a prompt starting with "-" (it would be a claude
 #           flag), a prompt over $script:SpawnPromptMax chars (the dialog
-#           could not show it all). What is left of the prompt is stripped of
+#           could not show it all), and a prompt of one plain word: claude
+#           runs its subcommand of that name instead of starting a session
+#           (purge deletes a project's data), "--" does not stop it, and
+#           later versions may add more names. "mcp list" is one argument
+#           with a space in it, which claude takes as a prompt; so is text
+#           after "!". A prompt that starts with "/" does run that slash
+#           command, on purpose: the dialog shows it.
+#           What is left of the prompt is stripped of
 #           quotes (ASCII and curly) and control chars, and Get-SpawnLaunch
 #           builds the one argument string Start-Process gets: for wt every
 #           argument is double-quoted by ConvertTo-QuotedArg (Windows argv
@@ -404,6 +411,8 @@ function Invoke-Claudectl {
       #        e.g. --dangerously-skip-permissions.
       #      - it may not be longer than $script:SpawnPromptMax, so the
       #        dialog shows all of it.
+      #      - it may not be one plain word: claude would run the subcommand
+      #        of that name (purge, update, ...).
       $refusal = $null
       if ($dir.Contains(';')) { $refusal = 'unsafe-dir' }
       elseif ($null -ne $prompt -and $prompt -match '[;&|`\r\n]') { $refusal = 'unsafe-prompt' }
@@ -414,6 +423,7 @@ function Invoke-Claudectl {
       if (-not $refusal -and $prompt) {
         if ($prompt.StartsWith('-')) { $refusal = 'prompt-flag' }
         elseif ($prompt.Length -gt $script:SpawnPromptMax) { $refusal = 'prompt-too-long' }
+        elseif ($prompt -match '^[a-z][a-z0-9_-]*$') { $refusal = 'prompt-is-command' }
       }
       if ($refusal) {
         if ($script:DryRun) { Write-HandlerOut "rejected action=spawn reason=$refusal" }
