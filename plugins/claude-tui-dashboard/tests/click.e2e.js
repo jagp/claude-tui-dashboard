@@ -39,7 +39,14 @@ const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(MAC ? os.homedir() : os.tmpdir(), "claudectl-e2e-")));
 const ENV = Object.assign({}, process.env);
 delete ENV.CLAUDECTL_DRYRUN;
-if (!MAC) Object.assign(ENV, { HOME: ROOT, XDG_DATA_HOME: path.join(ROOT, "data"), XDG_CONFIG_HOME: path.join(ROOT, "config") });
+const DATA = path.join(ROOT, "data"), CONFIG = path.join(ROOT, "config");
+const SHOWN = path.join(ROOT, "shown.txt"), BROWSED = path.join(ROOT, "browsed.txt");
+/* Linux: this test brings its own desktop. No session bus, so no installed
+   file manager answers first; BROWSER, because xdg-open falls back to a web
+   browser when nothing else fits, and a browser fills the folders this test
+   checks with its profile. */
+if (!MAC) Object.assign(ENV, { HOME: ROOT, XDG_DATA_HOME: DATA, XDG_CONFIG_HOME: CONFIG, DBUS_SESSION_BUS_ADDRESS: "disabled:",
+  BROWSER: path.join(ROOT, "browser-stand-in") });
 
 let pass = 0, fail = 0;
 function check(name, fn) {
@@ -72,6 +79,29 @@ const link = file => file.slice(1).split("/").map(encodeURIComponent).join("/");
 const tree = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true })
   .flatMap(e => (e.isDirectory() ? [e.name + "/"].concat(tree(path.join(dir, e.name)).map(n => e.name + "/" + n)) : [e.name])).sort() : []);
 
+/* files and their text: what install and uninstall must leave alone. Blank
+   lines do not count; xdg-mime moves them. */
+const snapshot = () => [DATA, CONFIG].flatMap(dir => tree(dir).filter(name => !name.endsWith("/")).map(name =>
+  [path.join(path.basename(dir), name), fs.readFileSync(path.join(dir, name), "utf8").split("\n").filter(Boolean)]));
+const linesOf = file => { try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean); } catch { return []; } };
+
+/* A program registered for folders, as a file manager is: it writes down what
+   it is asked to show. A CI runner has none, and then xdg-open starts a browser. */
+function registerStandIns() {
+  const recorder = (name, file) => {
+    fs.writeFileSync(path.join(ROOT, name), "#!" + process.execPath + "\nrequire('fs').appendFileSync(" + JSON.stringify(file) + ", process.argv.slice(2).join(' ') + '\\n');\n");
+    fs.chmodSync(path.join(ROOT, name), 0o755);
+  };
+  recorder("files-stand-in", SHOWN);
+  recorder("browser-stand-in", BROWSED);
+  fs.mkdirSync(path.join(DATA, "applications"), { recursive: true });
+  fs.mkdirSync(CONFIG);
+  fs.writeFileSync(path.join(DATA, "applications", "files-stand-in.desktop"),
+    "[Desktop Entry]\nType=Application\nName=Files stand-in\nExec=" + path.join(ROOT, "files-stand-in") + " %f\nMimeType=inode/directory;\n");
+  fs.writeFileSync(path.join(CONFIG, "mimeapps.list"), "[Default Applications]\ninode/directory=files-stand-in.desktop\n");
+  if (find("update-desktop-database")) run([find("update-desktop-database"), path.join(DATA, "applications")]);
+}
+
 /* ---------- one install, its links, its uninstall ---------- */
 function round(folder, openers) {
   const dest = path.join(ROOT, folder);
@@ -81,6 +111,11 @@ function round(folder, openers) {
   fs.mkdirSync(dest);
   const before = "// a statusline of your own\n";
   fs.writeFileSync(path.join(dest, "statusline.js"), before);
+  const desktopBefore = snapshot();
+  /* macOS: the app quits after each link, and one sent in that moment is lost */
+  const settled = () => {
+    for (let i = 0; MAC && i < 50 && run(["/usr/bin/pgrep", "-f", path.join(ROOT, folder, "claudectl.app").replace(/[$.]/g, "\\$&")]).status === 0; i++) sleep(200);
+  };
 
   const installed = check("[" + folder + "] install", () => {
     const { code, text } = setup("install", dest);
@@ -92,6 +127,7 @@ function round(folder, openers) {
 
     for (const [name, argv] of openers) {
       const send = uri => {
+        settled();
         const result = run([...argv, uri]);
         assert.ok(!result.error, name + " cannot be started");
         return result;
@@ -139,6 +175,8 @@ function round(folder, openers) {
         }
         arrives("reveal  " + trap, "claudectl://open/" + link(trap));
         neverSprung();
+        if (!MAC) assert.deepStrictEqual(linesOf(SHOWN), [ROOT], "the file manager gets the folder around the trap, once");
+        fs.rmSync(SHOWN, { force: true });
         /* and the trap does work, or the lines above prove nothing */
         run(start);
         until("the trap runs when really opened", () => fs.existsSync(SPRUNG));
@@ -148,13 +186,14 @@ function round(folder, openers) {
     }
   }
 
+  settled();
   check("[" + folder + "] uninstall, from the installed copy, leaves only what was there", () => {
     const copy = path.join(dest, "claudectl-setup.js");
     const { code, text } = setup("uninstall", dest, fs.existsSync(copy) ? copy : SETUP);
     assert.strictEqual(code, 0, text);
     assert.deepStrictEqual(tree(dest), ["statusline.js"]);
     assert.strictEqual(fs.readFileSync(path.join(dest, "statusline.js"), "utf8"), before);
-    assert.deepStrictEqual(tree(path.join(ROOT, "data")).concat(tree(path.join(ROOT, "config"))).filter(name => !name.endsWith("/")), []);
+    assert.deepStrictEqual(snapshot(), desktopBefore);
   });
   check("[" + folder + "] after uninstall the system has no program for the link", () => {
     if (MAC) until("macOS forgets the app", () => { const app = require(SETUP).macDefault(); return app !== null && !app.startsWith(ROOT); });
@@ -190,12 +229,15 @@ try {
   if (!fail) {
     /* xdg-open without a desktop splits the command at spaces, a limit of
        xdg-open; so the folder with spaces goes through gio only */
+    if (!MAC) registerStandIns();
     round("plain", OPENERS);
     round("My $HOME 100%", MAC ? OPENERS : OPENERS.slice(1));
     if (MAC) macOnly();
+    else check("no browser was started", () => assert.deepStrictEqual(linesOf(BROWSED), []));
   }
 } finally {
-  fs.rmSync(ROOT, { recursive: true, force: true });
+  /* Finder may still be writing about the folder it was asked to show */
+  fs.rmSync(ROOT, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 }
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

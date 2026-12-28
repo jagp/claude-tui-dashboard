@@ -1,11 +1,13 @@
 # Runs every test suite on pushes and pull requests.
 #   test (Windows)    — the statusline, engine and webapp suites, plus the
 #                       PowerShell suite for the Windows claudectl:// handler
-#   unix (Linux, macOS) — the same Node suites on real machines, the macOS/Linux
-#                       handler suite, and a real click: claudectl-setup.js
-#                       registers the scheme, a link goes through the system's
-#                       own opener (xdg-open, gio or open), and the handler's
-#                       log must show it arrived unchanged
+#   unix (Linux, macOS) — the same Node suites on real machines, plus the
+#                       macOS/Linux handler suite (that handler refuses to
+#                       install on Windows, so there is nothing to prove there)
+#                       and a real click: claudectl-setup.js registers the
+#                       scheme, a link goes through the system's own opener
+#                       (xdg-open, gio or open), and the handler's log must
+#                       show it arrived unchanged
 #   webapp (Linux)    — the builder page and its hosted build in a real browser
 # Each Node suite covers all three link platforms (windows, unix, other) in one
 # run. The job named "test" gates the interface-layer pipeline's release PRs:
@@ -30,8 +32,6 @@ jobs:
         run: node plugins/claude-tui-dashboard/tests/engine.tests.js
       - name: Webapp contract suite
         run: node tests/webapp/contract.tests.js
-      - name: macOS and Linux handler suite (dry run)
-        run: node plugins/claude-tui-dashboard/tests/handler.tests.js
       - name: Protocol handler suite
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File plugins/claude-tui-dashboard/tests/handler.tests.ps1
@@ -59,8 +59,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb dbus xdg-utils libglib2.0-bin xclip desktop-file-utils
-          xvfb-run -a dbus-run-session -- node plugins/claude-tui-dashboard/tests/click.e2e.js
+          sudo apt-get install -y xvfb xdg-utils libglib2.0-bin xclip desktop-file-utils
+          xvfb-run -a node plugins/claude-tui-dashboard/tests/click.e2e.js
       - name: Real click (macOS)
         if: runner.os == 'macOS'
         run: node plugins/claude-tui-dashboard/tests/click.e2e.js
