@@ -171,7 +171,9 @@ after a Yes/No confirmation that shows the directory and the whole prompt.
 `spawn` refuses a prompt containing `;`, `&`, `|`, a backtick or a line
 break, a prompt starting with `-` (it would be read as a `claude` flag), a
 prompt over 500 characters, and a directory containing `;` (Windows Terminal
-splits its command line there). `tip` is a hover target that does nothing on
+splits its command line there). The prompt needs at least two words, because
+`claude` would run a single one such as `purge` as a subcommand; a slash command
+such as `/security-review` is allowed, and runs as soon as you confirm. `tip` is a hover target that does nothing on
 click, unless its address ends in `/do/<action>`: an `open`, `vsexplorer`,
 `copy` or `spawn` action then runs after a confirmation dialog naming it, and an
 `https://` address opens in your browser without one (a web page can already
@@ -191,9 +193,10 @@ app or a `.desktop` file in its folder instead of launching it.
 A manifest can come from anyone, so `statusline-contract.js` only turns a
 widget's action into a link when it is one of: a `claudectl://` link to a
 verb the handler implements (Windows, or macOS/Linux with the click handler
-installed), a `file:///` path with no host (macOS/Linux; a host would reach
-another machine), or an `https://` URL with
-a host. Any other scheme (`search-ms:`, `vscode://`, `http://`, …) is
+installed), a `file:///` path that stays on this machine (macOS/Linux; no host,
+second slash, drive letter, or network folder such as `/net`), or an `https://`
+URL with a host. With the click handler, a file link only shows the file; without
+it, your system decides, so check a stranger's bar for `file:///` links. Any other scheme (`search-ms:`, `vscode://`, `http://`, …) is
 dropped: the widget still prints, it just doesn't click, and the webapp names
 each such widget when you import a manifest.
 

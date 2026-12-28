@@ -74,9 +74,22 @@ All notable changes to the claude-tui-dashboard plugin.
   when you import a manifest.
 - **`spawn` shows the whole prompt** in its confirmation, and refuses a
   prompt containing `;`, `&`, `|`, a backtick or a line break, one starting
-  with `-`, one over 500 characters, and a directory containing `;`.
+  with `-`, one over 500 characters, and a directory containing `;`. It also
+  refuses a prompt that is one plain word: Claude Code would have run a
+  subcommand of that name, such as `purge` or `update`, instead of starting a
+  session.
 - **Tip links can open web pages.** A widget with a tooltip and an `https://`
   action now opens in the browser (no confirmation) instead of doing nothing.
+- **File links stay on this machine.** On macOS and Linux, a `file:///` link is
+  refused when its path could reach another computer (a second slash, a drive
+  letter, or `/net`, `/Network`, `/afs`). With the click handler installed, a
+  file link shows the file instead of opening it.
+- **The bar's own `git status`** no longer runs a repository's
+  `core.fsmonitor` command or contacts a remote. Clean filters, such as Git
+  LFS, still run.
+- **Size limits.** A `dashboard.json` is refused when an atom, a separator or a
+  row is wider than 1000 cells, or when it has more than 50 rows or 200,000
+  characters.
 
 ### Widget engine v2: the bar is a manifest of atoms
 
