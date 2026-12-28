@@ -7,6 +7,9 @@
      - start from default, edit, undo, redo, import (paste, file, drop), export
      - the bar stays in view while editing; no control is too small to press
      - a copy without its contract file says so instead of going blank
+     - a bar too big to draw is refused by every way in, and a saved one does
+       not stop the page
+     - the built page's security policy blocks foreign scripts and nothing else
 
    Every flow runs on both forms of the page:
      source  webapp/index.html, served from the repository root
@@ -86,8 +89,8 @@ const SCREENS = {
   const browser = await playwright[engineName].launch();
 
   /* a first visit: a fresh profile, with everything that goes wrong written down */
-  async function visit(address, screen, extra) {
-    const options = Object.assign({ acceptDownloads: true }, SCREENS[screen], extra);
+  async function visit(address, screen, storage) {
+    const options = Object.assign({ acceptDownloads: true }, SCREENS[screen]);
     if (options.hasTouch && engineName !== "firefox") options.isMobile = true;       /* Firefox has no such switch */
     const context = await browser.newContext(options);
     const page = await context.newPage(), trouble = [];
@@ -97,6 +100,11 @@ const SCREENS = {
     page.on("response", response => { if (response.status() >= 400) trouble.push(response.status() + " " + response.url()); });
     page.on("request", request => { if (!/^(data|blob|file):/.test(request.url()) && new URL(request.url()).origin !== new URL(address).origin) trouble.push("outside request: " + request.url()); });
     page.on("dialog", dialog => dialog.accept());
+    /* runs before the page's own scripts: every refusal of the security policy is trouble */
+    await page.addInitScript(saved => {
+      document.addEventListener("securitypolicyviolation", event => console.error("blocked by policy: " + event.violatedDirective + " " + event.blockedURI));
+      if (saved && !sessionStorage.getItem("seeded")) { sessionStorage.setItem("seeded", "1"); Object.keys(saved).forEach(name => localStorage.setItem(name, saved[name])); }
+    }, storage || null);
     await page.goto(address);
     return { page, context, trouble };
   }
@@ -128,6 +136,9 @@ const SCREENS = {
   };
   const SMALL = JSON.stringify({ version: 2, rows: [{ budget: 20, items: [{ id: "one", atoms: [{ label: "hello", color: "red", width: 6 }] }] }] });
 
+  /* a bar no browser can draw in reasonable time: a missing check hangs the page, and the test times out */
+  const wide = JSON.stringify({ version: 2, rows: [{ budget: 10, items: [{ id: "wide", atoms: [{ label: "x", width: 1000000 }] }] }] });
+
   for (const form of Object.keys(PAGES)) {
     for (const screen of ["phone", "laptop"]) {
       const where = form + ", " + screen + ": ";
@@ -151,7 +162,7 @@ const SCREENS = {
       });
 
       await check(where + "the bar is in the terminal's colors, and columns are whole cells", async () => {
-        const { page, context } = await visit(PAGES[form], screen);
+        const { page, context, trouble } = await visit(PAGES[form], screen);
         await startDefault(page);
         const seen = await page.evaluate(() => {
           const look = (text, color) => {
@@ -169,6 +180,7 @@ const SCREENS = {
         assert.strictEqual(seen.link, "underline");
         assert.strictEqual(seen.cells, 150);
         assert.ok(Math.abs(seen.width - seen.cells) < 0.5, "the row is " + seen.width + " cells wide on screen");
+        assert.deepStrictEqual(trouble, []);
         await context.close();
       });
 
@@ -214,7 +226,7 @@ const SCREENS = {
       });
 
       await check(where + "text the bar does not hold yet keeps the browser's own undo", async () => {
-        const { page, context } = await visit(PAGES[form], screen);
+        const { page, context, trouble } = await visit(PAGES[form], screen);
         await startDefault(page);
         const before = await exported(page);
         await page.locator("#label-text").click();
@@ -222,6 +234,7 @@ const SCREENS = {
         await page.keyboard.press("ControlOrMeta+z");
         await page.waitForTimeout(100);
         assert.strictEqual(await exported(page), before, "undo in a draft label changed the bar");
+        assert.deepStrictEqual(trouble, []);
         await context.close();
       });
 
@@ -257,7 +270,7 @@ const SCREENS = {
       });
 
       await check(where + "exports the file it shows, and a reload keeps the bar", async () => {
-        const { page, context } = await visit(PAGES[form], screen);
+        const { page, context, trouble } = await visit(PAGES[form], screen);
         await startDefault(page);
         const [download] = await Promise.all([page.waitForEvent("download"), page.click("#export-download")]);
         assert.strictEqual(download.suggestedFilename(), "dashboard.json");
@@ -266,11 +279,12 @@ const SCREENS = {
         await page.reload();
         assert.deepStrictEqual(JSON.parse(await exported(page)), JSON.parse(DEFAULT_TEXT));
         assert.strictEqual(await page.locator("#platform").inputValue(), "other");
+        assert.deepStrictEqual(trouble, []);
         await context.close();
       });
 
       await check(where + "the link address follows the platform", async () => {
-        const { page, context } = await visit(PAGES[form], screen);
+        const { page, context, trouble } = await visit(PAGES[form], screen);
         await startDefault(page);
         const address = async (platform, id) => {
           await page.selectOption("#platform", platform);
@@ -284,13 +298,84 @@ const SCREENS = {
         assert.match(await address("unix", "session"), /^claudectl:\/\/tip\/session\+.*\/do\/claudectl%3A%2F%2Fcopy%2F/);
         assert.match(await address("other"), /^claudectl:\/\/tip\/session\+[\w-]+ /);
         assert.match(await page.locator("#editor-uri-note").textContent(), /only the click handler can run it/);
+        assert.deepStrictEqual(trouble, []);
         await context.close();
       });
     }
 
+    await check(form + ": a bar a million cells wide is refused by paste, file and drop", async () => {
+      const { page, context, trouble } = await visit(PAGES[form], "laptop");
+      await startDefault(page);
+      const bar = await exported(page);
+      const refused = async () => {
+        await until(page, () => /^import rejected:/.test(document.querySelector("#import-errors").textContent));
+        assert.match(await page.locator("#import-errors").textContent(), /wide/);
+        assert.strictEqual(await exported(page), bar);
+        await page.evaluate(() => { document.querySelector("#import-errors").textContent = ""; });
+      };
+      for (const mode of ["add", "replace"]) {
+        await page.check('input[name="import-mode"][value="' + mode + '"]');
+        await page.fill("#import-input", wide);
+        await page.click('[data-act="import-apply"]');
+        await refused();
+        await page.setInputFiles("#import-file", { name: "wide.json", mimeType: "application/json", buffer: Buffer.from(wide) });
+        await refused();
+        await drop(page, "wide.json", wide);
+        await refused();
+      }
+      assert.deepStrictEqual(trouble, []);
+      await context.close();
+    });
+    await check(form + ": a huge width, separator or tooltip typed in the editor is refused, and leaving the field puts the old one back", async () => {
+      const { page, context, trouble } = await visit(PAGES[form], "laptop");
+      await startDefault(page);
+      await select(page, "cost");
+      const bar = await exported(page);
+      const fields = { '[data-input="atom-width"]': "1000000", '[data-k="sep-text:pipe"]': "|".repeat(5000), '[data-k="widget-tooltip"]': "x".repeat(200000) };
+      for (const selector of Object.keys(fields)) {
+        const field = page.locator(selector).first(), old = await field.inputValue();
+        await field.fill(fields[selector]);
+        assert.match(await page.locator("#status").textContent(), /^not changed: /, selector);
+        assert.strictEqual(await field.getAttribute("aria-invalid"), "true", selector);
+        assert.strictEqual(await exported(page), bar, selector);
+        await field.press("Tab");
+        await until(page, ([where, value]) => document.querySelector(where).value === value, [selector, old]);
+        assert.notStrictEqual(await field.getAttribute("aria-invalid"), "true", selector);
+      }
+      /* a good value afterwards is taken */
+      await page.locator('[data-input="atom-width"]').first().fill("7");
+      await until(page, text => document.querySelector("#export-json").value !== text, bar);
+      assert.deepStrictEqual(trouble, []);
+      await context.close();
+    });
+    await check(form + ": a saved bar over the limits does not freeze the page, and can be repaired", async () => {
+      const saved = { "actionmoji.v2": JSON.stringify({ schemaVersion: 3, manifest: JSON.parse(wide), log: [], selectedId: null, targetRow: 0 }) };
+      const { page, context, trouble } = await visit(PAGES[form], "phone", saved);
+      await page.waitForSelector("#rescue", { state: "visible" });
+      assert.match(await page.locator("#rescue-text").textContent(), /could not be opened: .*wide/);
+      assert.ok(await page.locator("#bar-empty").isVisible());
+      await page.reload();                                          /* and not on the next visit either */
+      await page.waitForSelector("#rescue", { state: "visible" });
+      const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-act="rescue-download"]')]);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(await download.path(), "utf8")), JSON.parse(wide));
+      await page.click('[data-act="rescue-edit"]');
+      const text = await page.locator("#import-input").inputValue();
+      assert.deepStrictEqual(JSON.parse(text), JSON.parse(wide));
+      await page.fill("#import-input", text.replace("1000000", "4"));
+      await page.click('[data-act="import-apply"]');
+      await until(page, () => (document.querySelector(".bar__line") || { getAttribute() {} }).getAttribute("aria-label") === "x   ");
+      await page.click('[data-act="rescue-discard"]');
+      await page.waitForSelector("#rescue", { state: "hidden" });
+      await page.reload();
+      assert.deepStrictEqual(await rowsOf(page), ["x   "]);
+      assert.ok(!(await page.locator("#rescue").isVisible()));
+      assert.deepStrictEqual(trouble, []);
+      await context.close();
+    });
+
     for (const screen of Object.keys(SCREENS)) {
       await check(form + ", " + screen + ": every control is big enough, and the page never scrolls sideways", async () => {
-        const { page, context } = await visit(PAGES[form], screen);
+        const { page, context, trouble } = await visit(PAGES[form], screen);
         await startDefault(page);
         await select(page, "git");
         await page.evaluate(() => document.querySelectorAll("details").forEach(group => { group.open = true; }));
@@ -309,9 +394,39 @@ const SCREENS = {
         assert.deepStrictEqual(found.under24, []);
         if (screen !== "laptop") assert.deepStrictEqual(found.under40, []);
         assert.strictEqual(found.wide, 0, "the page is wider than the screen by " + found.wide);
+        assert.deepStrictEqual(trouble, []);
         await context.close();
       });
     }
+  }
+
+  /* the same attack on both forms: the source page has no policy, so there it
+     works, which shows the attack is real and the policy is what stops it */
+  for (const form of ["built", "source"]) {
+    await check(form + ": an injected script " + (form === "built" ? "is blocked, and so is any connection" : "runs (the control for the built page's check)"), async () => {
+      const { page, context, trouble } = await visit(PAGES[form], "laptop");
+      await startDefault(page);
+      assert.deepStrictEqual(trouble, []);
+      const got = await page.evaluate(async () => {
+        window.ran = [];
+        const script = document.createElement("script");
+        script.textContent = "window.ran.push('inline script')";
+        document.body.append(script);
+        const holder = document.createElement("div");
+        document.body.append(holder);
+        holder.innerHTML = '<img src="data:,x" onerror="window.ran.push(\'event attribute\')">';
+        const outside = document.createElement("script");
+        outside.src = "data:text/javascript,window.ran.push('outside script')";
+        document.body.append(outside);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const connected = await fetch(location.href).then(() => true, () => false);
+        await new Promise(resolve => setTimeout(resolve, 100));      /* the reports come a moment after the refusals */
+        return { ran: window.ran.sort(), connected };
+      });
+      assert.deepStrictEqual(got, form === "built" ? { ran: [], connected: false } : { ran: ["event attribute", "inline script", "outside script"], connected: true });
+      if (form === "built") assert.ok(trouble.filter(line => /blocked by policy: script-src/.test(line)).length >= 3 && trouble.some(line => /blocked by policy: connect-src/.test(line)), trouble.join("\n"));
+      await context.close();
+    });
   }
 
   /* a page that lost its contract file: said in words, nothing else on screen */

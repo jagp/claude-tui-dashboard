@@ -477,13 +477,13 @@ function bootPage(options) {
   options = options || {};
   const elements = new Map();
   const stubElement = () => ({
-    hidden: false, innerHTML: "", textContent: "", value: "", className: "", disabled: false, dataset: {}, options: [],
+    hidden: false, innerHTML: "", textContent: "", value: "", className: "", disabled: false, dataset: {}, options: [], sheet: { cssRules: [], insertRule() {} },
     setAttribute() {}, removeAttribute() {}, getAttribute() { return null; }, addEventListener() {},
     querySelector() { return null; }, querySelectorAll() { return []; }, contains() { return false; }, closest() { return null; },
     focus() {}, select() {}
   });
   const elementFor = selector => { if (!elements.has(selector)) elements.set(selector, stubElement()); return elements.get(selector); };
-  const stored = new Map(options.saved ? [["actionmoji.v2", JSON.stringify(options.saved)]] : []);
+  const stored = new Map(options.saved ? [["actionmoji.v2", typeof options.saved === "string" ? options.saved : JSON.stringify(options.saved)]] : []);
   const sandbox = {
     document: {
       activeElement: null, documentElement: stubElement(),
@@ -721,7 +721,7 @@ check("every character has the color and underline the engine prints, on all thr
   assert.ok(colored > 300 && underlined > 100, "colored " + colored + ", underlined " + underlined + ": too few to prove anything");
 });
 check("256:N is the fixed palette terminals share", () => {
-  const rules = pageValue(bootPage(), "xtermRules()").split("\n");
+  const rules = pageValue(bootPage(), "xtermRules()");
   assert.strictEqual(rules.length, 256);
   const colorOf = index => /color: ([^;]+);/.exec(rules[index])[1];
   assert.ok(rules.every((rule, index) => rule.startsWith('.cell[data-color="256:' + index + '"] {')));
@@ -843,6 +843,77 @@ check("the page asks no other site for anything", () => {
   loads.forEach(address => assert.ok(fs.existsSync(path.join(path.dirname(HTML_PATH), address)), address + " does not exist"));
 });
 
+/* Size limits. They are the contract's (validateManifest); what is checked
+   here is that every way into the page asks it before anything is laid out,
+   and that the page then holds the bar it had. A bar this wide takes minutes
+   to draw, so a missing check shows as a hang. */
+const HUGE = 1000000;
+const wideBar = () => ({ version: 2, rows: [{ budget: 10, items: [{ id: "wide", atoms: [{ label: "x", width: HUGE }] }] }] });
+const contractRefuses = manifest => { const check = C.validateManifest(manifest); assert.strictEqual(check.ok, false, "the contract has no size limit"); return check.reason; };
+check("an oversized bar is refused by every import, with the contract's reason", () => {
+  const reason = contractRefuses(wideBar()), page = bootPage();
+  [true, false].forEach(replace => {
+    const result = pageValue(page, "importManifest(args[0], args[1], args[2])", C.defaultManifest(), JSON.stringify(wideBar()), replace);
+    assert.deepStrictEqual(result, { ok: false, message: "import rejected:\n  ! " + reason });
+  });
+  assert.match(pageValue(page, "importManifest(args[0], ' '.repeat(2000000) + '{}', true)", oneRow([])).message, /over 1 MB/);
+  /* each fits, the two together do not: rows are added until the contract stops it */
+  const bar = C.fromManifest(oneRow([W("a")])).manifest;
+  const row = index => ({ budget: 150, items: [W("r" + index)] });
+  while (bar.rows.length < 5000 && C.validateManifest(bar).ok) bar.rows.push(row(bar.rows.length));
+  assert.ok(bar.rows.length < 5000, "the contract does not limit the number of rows");
+  bar.rows.pop();
+  const both = pageValue(page, "importManifest(args[0], args[1], false)", bar, JSON.stringify(oneRow([W("z")])));
+  assert.strictEqual(both.ok, false);
+  assert.match(both.message, /with its rows below yours/);
+});
+check("a bar with too much text or far too deep a nesting is refused, narrow as it is", () => {
+  const page = bootPage(), bar = C.defaultManifest();
+  const one = widget => JSON.stringify({ version: 2, rows: [{ budget: 10, items: [Object.assign({ id: "a", atoms: [{ label: "x", width: 1 }] }, widget)] }] });
+  const refusal = text => pageValue(page, "importManifest(args[0], args[1], true)", bar, text).message;
+  assert.match(refusal(one({ atoms: [{ label: "e" + "\u0301".repeat(200000), width: 1 }] })), /larger than \d+ characters/);
+  assert.match(refusal(one({}).replace('"id"', '"tooltip":' + "[".repeat(20000) + '"x"' + "]".repeat(20000) + ',"id"')), /nested more than 40 deep/);
+  assert.strictEqual(refusal(one({ tooltip: ["a", ["b", ["c"]]] })), undefined);
+});
+check("an edit over the limits is taken back: nothing saved, nothing to undo, the reason on screen", () => {
+  const page = bootPage({ saved: savedBar(SHOWCASE) });
+  const before = page.stored.get("actionmoji.v2");
+  const kept = pageValue(page, "actionmoji.mutate(state => { state.manifest.rows[0].items[0].atoms[0].width = " + HUGE + "; actionmoji.note('widened'); })");
+  assert.strictEqual(kept, false);
+  assert.deepStrictEqual(pageValue(page, "toManifest(actionmoji.state)"), SHOWCASE);
+  assert.deepStrictEqual(pageValue(page, "[actionmoji.undone.length, actionmoji.state.log.length]"), [0, 0]);
+  assert.strictEqual(page.stored.get("actionmoji.v2"), before);
+  assert.match(page.element("#status").textContent, /^not changed: /);
+  assert.strictEqual(page.element("#status").dataset.tone, "err");
+});
+check("a saved bar that can't be opened is set aside with the reason, and the page starts empty", () => {
+  const empty = C.fromManifest(C.defaultManifest()).manifest;
+  /* saved by a page without the limit, and too deep to be written out again */
+  const deep = JSON.stringify(savedBar(oneRow([W("a")]))).replace('"id"', '"tooltip":' + "[".repeat(20000) + '"x"' + "]".repeat(20000) + ',"id"');
+  const cases = [
+    [savedBar(wideBar()), contractRefuses(wideBar()), JSON.stringify(wideBar(), null, 2)],
+    [{ schemaVersion: 2, widgets: [1] }, "older version", JSON.stringify({ schemaVersion: 2, widgets: [1] })],
+    ["{not json", "could not be read", "{not json"],
+    [deep, "nested more than 40 deep", deep]];
+  cases.forEach(([saved, reason, text]) => {
+    const page = bootPage({ saved });
+    assert.deepStrictEqual(pageValue(page, "actionmoji.manifest"), empty);
+    assert.strictEqual(page.element("#rescue").hidden, false);
+    assert.ok(page.element("#rescue-text").textContent.includes(reason), page.element("#rescue-text").textContent);
+    assert.ok(!page.stored.has("actionmoji.v2"), "the next load would meet it again");
+    assert.strictEqual(JSON.parse(page.stored.get("actionmoji.v2.aside")).text, text);
+    vm.runInContext("window.confirm = () => true; actionmoji.rescueDiscard(); actionmoji.renderAll();", page.context);
+    assert.strictEqual(page.element("#rescue").hidden, true);
+    assert.ok(!page.stored.has("actionmoji.v2.aside"));
+  });
+  assert.strictEqual(bootPage({ saved: savedBar(SHOWCASE) }).element("#rescue").hidden, true);
+});
+check("a saved bar that passes the check but can't be drawn does not stop the page", () => {
+  const page = bootPage({ saved: savedBar(SHOWCASE), before: "const realLayout = layoutBar; window.layoutBar = (manifest, ...rest) => { if (manifest.rows[0].items.length) throw new Error('too deep'); return realLayout(manifest, ...rest); };" });
+  assert.match(page.element("#rescue-text").textContent, /could not be drawn \(too deep\)/);
+  assert.deepStrictEqual(JSON.parse(JSON.parse(page.stored.get("actionmoji.v2.aside")).text), SHOWCASE);
+});
+
 /* the folder for hosting: complete, on its own, and safe to run again */
 check("webapp/build.js makes a folder that needs nothing outside it", () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "moodline-build-"));
@@ -860,6 +931,15 @@ check("webapp/build.js makes a folder that needs nothing outside it", () => {
     [...page.matchAll(/(?:<script src="|url\(")([^"]+)"/g)].map(match => match[1].replace(/\?.*/, "")).forEach(name => assert.ok(fs.existsSync(path.join(out, name)), name + " is missing"));
     assert.deepStrictEqual(fs.readFileSync(path.join(out, "statusline-contract.js")), fs.readFileSync(SHARED_PATH));
     assert.strictEqual(fs.readFileSync(path.join(out, "CNAME"), "utf8"), "mine", "a file of the host's was touched");
+    /* its security policy names what the page has and nothing more */
+    const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(page);
+    assert.ok(policy && policy.index < page.indexOf("<style>"), "the policy must come before what it governs");
+    const rules = Object.fromEntries(policy[1].split("; ").map(rule => [rule.split(" ")[0], rule.split(" ").slice(1)]));
+    const hashes = tag => [...page.matchAll(new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">", "g"))].map(match => "'sha256-" + require("crypto").createHash("sha256").update(match[1]).digest("base64") + "'");
+    assert.strictEqual(hashes("script").length, 3);
+    assert.deepStrictEqual(rules, { "default-src": ["'none'"], "script-src": ["'self'"].concat(hashes("script")), "style-src": hashes("style"), "font-src": ["'self'"], "img-src": ["data:"],
+      "connect-src": ["'none'"], "object-src": ["'none'"], "base-uri": ["'none'"], "form-action": ["'none'"] });
+    assert.ok(!page.includes("\r"), "a browser hashes LF text");
     /* again, with an address */
     assert.strictEqual(run("--out", "site", "--url", "https://example.com/bar/?a=1&b=2").status, 0);
     assert.ok(fs.readFileSync(path.join(out, "index.html"), "utf8").includes('<link rel="canonical" href="https://example.com/bar/?a=1&amp;b=2">'));

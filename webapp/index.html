@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- build:security (webapp/build.js puts the page's Content-Security-Policy here) -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Moodline — statuslines with feelings</title>
 <meta name="description" content="Build a Claude Code statusline in your browser: pick what it shows, see it in your terminal's colors, and export the dashboard.json. For Windows, macOS and Linux.">
@@ -573,7 +574,6 @@ body { background: radial-gradient(120% 90% at 50% 0%, var(--bg-glow) 0%, var(--
 a { color: var(--link); }
 .log__time { color: var(--accent); }
 </style>
-<style id="xterm-colors"></style>
 </head>
 <body>
 
@@ -607,6 +607,15 @@ a { color: var(--link); }
 <noscript><section class="stopped panel"><h2 class="stopped__title">this page needs JavaScript</h2><p>it builds the statusline in your browser. nothing is sent anywhere.</p></section></noscript>
 
 <div class="bar-section notice" id="save-warning" role="alert" hidden>this bar could not be saved in this browser (its storage is full or blocked), so it will be gone when the page is reloaded. to keep it, use export below: copy the JSON or download dashboard.json.</div>
+
+<div class="bar-section notice" id="rescue" role="alert" hidden>
+  <p id="rescue-text"></p>
+  <div class="import__tools">
+    <button class="btn" data-act="rescue-edit">put it in the import box</button>
+    <button class="btn" data-act="rescue-download">download it</button>
+    <button class="btn btn--danger" data-act="rescue-discard" title="deletes the kept copy (asks first)">discard it</button>
+  </div>
+</div>
 
 <section class="bar-section bar-section--scrollback" aria-label="Preview of the statusline">
   <div class="bar-section__head">
@@ -659,7 +668,7 @@ a { color: var(--link); }
       <p class="panel__hint">text you type. it always prints.</p>
       <div class="palette__label">
         <label class="field"><span class="field__label">label text</span>
-          <input type="text" class="field__input" id="label-text" placeholder="e.g. ctx  or  [  or  &rarr;"></label>
+          <input type="text" class="field__input" id="label-text" maxlength="10000" placeholder="e.g. ctx  or  [  or  &rarr;"></label>
         <button class="btn" data-act="atom-add-label">add label</button>
       </div>
     </div>
@@ -1021,7 +1030,10 @@ const CUSTOM = "(typed by hand)";   /* the action menu's entry for a template it
 const INLINE = "(inline set)";      /* the glyph menu's entry for a set written in the atom itself */
 const UNDO_MAX = 200;               /* changes kept for undo, in this page only: a reload forgets them */
 const TYPING_GAP = 1500;            /* ms: keystrokes in one field closer than this undo together */
-const FILE_MAX = 1024 * 1024;       /* bytes: a dashboard.json is a few KB, so a bigger file is a wrong pick */
+const TEXT_MAX = 1024 * 1024;       /* bytes, or characters pasted: a dashboard.json is a few KB, so more is a wrong pick */
+const TOO_BIG = "it is over 1 MB, and a dashboard.json is a few KB.";
+const DEPTH_MAX = 40;               /* lists and objects inside one another (the shipped bar: 10) */
+const FIELD_MAX = 10000;            /* characters one field takes */
 /* the three link platforms of the contract (isAllowedAction): id, the menu's
    entry (told apart by its first 16 characters, all a phone shows), and the
    words for a sentence */
@@ -1173,7 +1185,7 @@ function xtermRules() {
     const parts = index >= 232 ? [grey, grey, grey] : [level(Math.floor(cube / 36)), level(Math.floor(cube / 6) % 6), level(cube % 6)];
     return "rgb(" + parts.join(",") + ")";
   };
-  return Array.from({ length: 256 }, (unused, index) => '.cell[data-color="256:' + index + '"] { color: ' + colorOf(index) + "; }").join("\n");
+  return Array.from({ length: 256 }, (unused, index) => '.cell[data-color="256:' + index + '"] { color: ' + colorOf(index) + "; }");
 }
 
 /* text with its spaces made visible, for a separator's menu entry */
@@ -1238,6 +1250,21 @@ function uniqueName(base, taken) {
 const widgetIdsOf = manifest => manifest.rows.flatMap(rowDef => rowDef.items.filter(item => !isSep(item)).map(item => item.id));
 /* every separator type its rows place, in row order (repeats included) */
 const separatorTypesPlaced = manifest => manifest.rows.flatMap(rowDef => rowDef.items.filter(isSep).map(item => item.sep));
+
+/* checkBar(manifest) -> { ok: true } | { ok: false, reason }
+   Whether the page may hold this bar: the contract's validateManifest, sizes
+   and all, plus one limit of the page's own. The page writes the bar out
+   indented and walks its tooltips, and a few thousand lists inside one
+   another overflow the stack while doing it. */
+function checkBar(manifest) {
+  const open = [[manifest, 0]];
+  while (open.length) {
+    const [value, depth] = open.pop();
+    if (depth > DEPTH_MAX) return { ok: false, reason: "it has lists nested more than " + DEPTH_MAX + " deep" };
+    if (value && typeof value === "object") Object.keys(value).forEach(key => open.push([value[key], depth + 1]));
+  }
+  return validateManifest(manifest);
+}
 
 /* does any row hold anything? */
 const isEmptyBar = manifest => manifest.rows.every(rowDef => rowDef.items.length === 0);
@@ -1343,35 +1370,62 @@ function addRowsBelow(bar, incoming) {
      { ok: true, manifest, summary, renamed, dropped }  the bar to show next
    1. parse the text
    2. validate the whole manifest (one reason, the same as the engine's)
-   3. replace: the file becomes the bar | add: addRowsBelow
+   3. replace: the file becomes the bar | add: addRowsBelow, and the two
+      together must be valid as well (each may be within the size limits when
+      both are not)
    4. dropped: the imported widgets whose action can never be a link (a
       scheme or claudectl verb outside the contract's list: disallowedActions,
       grill 2026-12-16 Q1). They still import and print; they just won't click,
       and importApply names each one so a dead click has a reason. */
 function importManifest(bar, text, replace) {
   if (!String(text).trim()) return { ok: false, message: "nothing to import: paste a dashboard.json first." };
+  if (text.length > TEXT_MAX) return { ok: false, message: "import rejected:\n  ! " + TOO_BIG };
   let doc;
   try { doc = JSON.parse(text); }
   catch (error) { return { ok: false, message: "import rejected:\n  ! not JSON: " + error.message }; }
-  const check = validateManifest(doc);
+  const check = checkBar(doc);
   if (!check.ok) return { ok: false, message: "import rejected:\n  ! " + check.reason };
   const incoming = fromManifest(doc).manifest;
   const merged = replace ? { manifest: incoming, renamed: [] } : addRowsBelow(bar, incoming);
+  const whole = checkBar(toManifest(merged));
+  if (!whole.ok) return { ok: false, message: "import rejected, because with its rows below yours the bar would not be valid:\n  ! " + whole.reason };
   return { ok: true, manifest: merged.manifest, renamed: merged.renamed, dropped: disallowedActions(incoming),
     summary: plural(widgetIdsOf(incoming).length, "widget") + " in " + plural(incoming.rows.length, "row") };
 }
 
 /* ---------------- StateStore: ALL persistence goes through here ----------------
    localStorage today; a remote backend tomorrow. Swap the internals,
-   keep load()/save()/clear() and the app never notices. */
+   keep the methods and the app never notices.
+   A saved bar the page can't open is moved aside, not deleted: setAside keeps
+   it under a second name until dropAside, so a reload is safe and the bar is
+   still there to repair. */
 class StateStore {
-  constructor(key) { this.key = key; }
+  constructor(key) { this.key = key; this.kept = null; }
+  /* aside = { reason, text } */
+  setAside(aside) {
+    this.kept = aside;                                  /* in this page at least, should storage refuse */
+    this.clear();
+    try { localStorage.setItem(this.key + ".aside", JSON.stringify(aside)); } catch (error) {}
+  }
+  aside() {
+    if (this.kept) return this.kept;
+    try {
+      const aside = JSON.parse(localStorage.getItem(this.key + ".aside"));
+      if (aside && typeof aside.text === "string") this.kept = { reason: String(aside.reason), text: aside.text };
+    } catch (error) {}
+    return this.kept;
+  }
+  dropAside() {
+    this.kept = null;
+    try { localStorage.removeItem(this.key + ".aside"); } catch (error) {}
+  }
   /* -> the saved state | undefined (nothing saved) | null (saved, unreadable) */
   load() {
     let text;
     try { text = localStorage.getItem(this.key); }
     catch (error) { return undefined; }                 /* storage blocked: act as if empty */
     if (text === null) return undefined;
+    this.raw = text;                                    /* what setAside is given when nothing in it can be read */
     try { return JSON.parse(text); }
     catch (error) { return null; }
   }
@@ -1411,7 +1465,10 @@ function defaultState() {
 class PreviewView {
   constructor(app) {
     this.app = app; this.el = $("#bar"); this.shown = null; this.followed = null;
-    $("#xterm-colors").textContent = xtermRules();
+    /* added rule by rule: text written into a style element would be refused by the
+       built page's security policy, which only knows the styles it was built with */
+    const sheet = $("style").sheet;
+    xtermRules().forEach(rule => sheet.insertRule(rule, sheet.cssRules.length));
   }
   render() {
     const app = this.app, selectedId = app.state.selectedId;
@@ -1722,7 +1779,7 @@ class SettingsView {
           '<button class="btn btn--ghost btn--mini" data-act="sep-type-remove" data-sep="' + esc(name) + '" data-k="sep-type-remove:' + esc(name) + '"' + (inUse.has(name) ? ' disabled title="in use"' : ' title="remove this type"') + ' aria-label="remove separator type ' + esc(name) + '">&#10005;</button></div>';
       }).join("") +
       '<div class="rows__item"><input type="text" class="field__input" id="sep-new-name" data-k="sep-new-name" placeholder="name" aria-label="new separator type: name">' +
-      '<input type="text" class="field__input" id="sep-new-text" data-k="sep-new-text" placeholder="text, e.g. &quot; · &quot;" aria-label="new separator type: text">' +
+      '<input type="text" class="field__input" id="sep-new-text" maxlength="10000" data-k="sep-new-text" placeholder="text, e.g. &quot; · &quot;" aria-label="new separator type: text">' +
       '<button class="btn" data-act="sep-type-add" data-k="sep-type-add">+ add type</button></div>';
   }
   /* while a separator's text is being typed: only its measured width moves */
@@ -1732,6 +1789,17 @@ class SettingsView {
       const type = separators[readout.dataset.sepWidth];
       if (type) readout.textContent = plural(type.width, "cell");
     });
+  }
+}
+
+/* The notice about a saved bar that could not be opened (loadState) */
+class RescueView {
+  constructor(app) { this.app = app; this.el = $("#rescue"); }
+  render() {
+    const aside = this.app.store.aside();
+    this.el.hidden = !aside;
+    if (aside) $("#rescue-text").textContent = "the bar saved in this browser could not be opened: " + aside.reason +
+      ". it is not lost. put it in the import box to repair it there, or download it. it is kept until you discard it.";
   }
 }
 
@@ -1779,22 +1847,27 @@ class ExportView {
 class App {
   constructor() {
     this.store = new StateStore("actionmoji.v2");
-    this.startNotice = "";
     this.state = this.loadState();
+    this.refused = false;             /* the last mutate was taken back (see there) */
     this.undone = [];                 /* the states undo goes back to, oldest first (see remember) */
     this.redone = [];                 /* the states redo goes forward to */
     this.typing = null;               /* { field, at }: the keystroke the last undo step came from */
     this.preview = new PreviewView(this);
     this.editor = new EditorView(this);
-    this.views = [this.preview, new DockView(this), new RowsView(this), new PaletteView(this), this.editor, new SettingsView(this), new LogView(this), new ExportView(this)];
+    this.views = [this.preview, new DockView(this), new RescueView(this), new RowsView(this), new PaletteView(this), this.editor, new SettingsView(this), new LogView(this), new ExportView(this)];
     this.statusTimer = null;
     this.renderTimer = null;
     this.focusAfterRender = null;
     this.bringAfterRender = null;     /* a selector to scroll to once the redraw is done */
     this.pressedAt = 0;               /* when a pointer press began, 0 when none is held */
     this.bindEvents();
-    this.renderAll();
-    if (this.startNotice) this.toast(this.startNotice, "warn", 15000);
+    /* a saved bar can pass the check and still be more than a view can draw:
+       it must not stop the page now, nor on every later visit */
+    try { this.renderAll(); }
+    catch (error) {
+      this.state = this.startOver("it could not be drawn (" + error.message + ")", this.state);
+      this.renderAll();
+    }
     setInterval(() => this.preview.render(), 1000);   /* placeholder animation (D13) */
   }
 
@@ -1802,8 +1875,11 @@ class App {
        nothing saved                       -> an empty bar, no message
        a saved bar this page can open      -> that bar (repaired by fromManifest)
        anything else (the pre-atom shape with widgets[], another editor
-       version, unreadable JSON)           -> discarded, with a status message
-                                              and a history entry naming why
+       version, unreadable JSON, a bar over the contract's size limits)
+                                           -> an empty bar; the saved one is set
+                                              aside, with a notice naming why
+     checkBar comes before anything lays the bar out, so a bar too big
+     to draw is never drawn.
      Nothing here may throw: a bad save must never stop the page loading. */
   loadState() {
     const saved = this.store.load();
@@ -1812,7 +1888,7 @@ class App {
     try {
       if (saved.schemaVersion !== STATE_VERSION) reason = "it was made by an older version of this page, before widgets were built from atoms";
       else {
-        const check = validateManifest(saved.manifest);
+        const check = checkBar(saved.manifest);
         if (check.ok) {
           return {
             schemaVersion: STATE_VERSION,
@@ -1826,10 +1902,17 @@ class App {
         reason = check.reason;
       }
     } catch (error) { /* not an object at all: the first reason stands */ }
-    this.store.clear();
+    return this.startOver(reason, saved);
+  }
+  /* set a saved state aside and give an empty one. What is kept is the bar as
+     a dashboard.json where there is one, else the saved text as it was. */
+  startOver(reason, saved) {
+    let text = String(this.store.raw || "");
+    try { if (saved.manifest && typeof saved.manifest === "object") text = JSON.stringify(saved.manifest, null, 2); }
+    catch (error) { /* not an object, or nested too deeply to write out: the text as it was */ }
+    this.store.setAside({ reason, text });
     const fresh = defaultState();
-    fresh.log.push({ time: stamp(), msg: "discarded the saved bar: " + reason });
-    this.startNotice = "the bar saved in this browser could not be opened and was discarded: " + reason + ". starting from an empty bar.";
+    fresh.log.push({ time: stamp(), msg: "set the saved bar aside: " + reason });
     return fresh;
   }
 
@@ -1837,14 +1920,27 @@ class App {
        live: true   the user is typing in a field: draw around it now (renderLive)
        otherwise    a full redraw, a moment later (scheduleRender)
      focus: the data-k of the control that should hold the keyboard afterwards
-     (a list: the first one that exists and is enabled wins). */
+     (a list: the first one that exists and is enabled wins).
+     A change that leaves the bar invalid (a width, a row or a count over the
+     contract's limits) is taken back before it is saved or drawn, with the
+     contract's reason on screen. -> true when the change was kept */
   mutate(change, options) {
-    const before = this.snapshot();
+    const before = this.snapshot(), log = this.state.log.slice();
     change(this.state);
+    const check = checkBar(toManifest(this.state));
+    this.refused = !check.ok;
+    if (this.refused) {
+      this.restore(before);
+      this.state.log = log;
+      this.toast("not changed: " + check.reason + ".", "err", 8000);
+      if (!(options && options.live)) this.scheduleRender();       /* a menu goes back to what the bar holds */
+      return false;
+    }
     this.remember(before, options && options.live ? document.activeElement : null);
     this.showSaved(this.store.save(this.state));
     if (options && options.live) this.renderLive();
     else this.scheduleRender(options && options.focus);
+    return true;
   }
   /* -------- undo and redo --------
      A step is the bar as it was before a change, with the widget that was
@@ -1853,6 +1949,11 @@ class App {
      pause (TYPING_GAP), so undo takes back a word, not a letter. */
   snapshot() {
     return { manifest: JSON.stringify(this.manifest), selectedId: this.state.selectedId, targetRow: this.state.targetRow };
+  }
+  restore(step) {
+    this.state.manifest = JSON.parse(step.manifest);
+    this.state.selectedId = step.selectedId;
+    this.state.targetRow = step.targetRow;
   }
   remember(before, field) {
     if (before.manifest === JSON.stringify(this.manifest)) return;
@@ -1868,9 +1969,7 @@ class App {
     if (!step) { this.toast("nothing to " + word, "warn"); return; }
     to.push(this.snapshot());
     this.typing = null;
-    this.state.manifest = JSON.parse(step.manifest);
-    this.state.selectedId = step.selectedId;
-    this.state.targetRow = step.targetRow;
+    this.restore(step);
     this.note(word === "undo" ? "undid a change" : "redid a change");
     this.showSaved(this.store.save(this.state));
     this.scheduleRender();
@@ -2083,13 +2182,34 @@ class App {
       $("#import-errors").textContent = "import rejected:\n  ! " + reason;
       this.toast(file.name + " was not imported: " + reason, "err", 10000);
     };
-    if (file.size > FILE_MAX) { refuse("it is over 1 MB, and a dashboard.json is a few KB."); return Promise.resolve(); }
+    if (file.size > TEXT_MAX) { refuse(TOO_BIG); return Promise.resolve(); }
     return file.text().then(text => {
       $("#import-input").value = text;
       const done = this.importApply(), message = $("#import-errors").textContent;
       if (done) this.toast(file.name + ": " + message, message.includes("\n") ? "warn" : "ok", 8000);
       else this.toast(file.name + " was not imported. " + message.replace(/^import rejected:\s*!?\s*/, ""), "err", 10000);
     }, () => refuse("the browser could not read it."));
+  }
+
+  /* -------- a saved bar that was set aside -------- */
+  rescueEdit() {
+    const box = $("#import-input");
+    box.value = this.store.aside().text;
+    box.scrollIntoView({ block: "center" });
+    box.focus({ preventScroll: true });
+    this.toast("change what the notice names, then import. the kept copy stays until you discard it.", "ok", 8000);
+  }
+  rescueDownload() {
+    const link = document.createElement("a"), address = URL.createObjectURL(new Blob([this.store.aside().text], { type: "application/json" }));
+    link.href = address;
+    link.download = "dashboard-saved.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(address), 1000);          /* the browser reads it after the click returns */
+  }
+  rescueDiscard() {
+    if (!window.confirm("Discard the kept bar?\n\nThis deletes the bar that could not be opened. It can't be undone.\n\nProceed?")) return;
+    this.store.dropAside();
+    this.scheduleRender();
   }
 
   /* the plugin's own bar, as a start. It replaces what is there, so it asks
@@ -2216,13 +2336,17 @@ class App {
       "import-apply":   () => this.importApply(),
       "import-pick":    () => $("#import-file").click(),
       "start-default":  () => this.startDefault(),
+      "rescue-edit":    () => this.rescueEdit(),
+      "rescue-download": () => this.rescueDownload(),
+      "rescue-discard": () => this.rescueDiscard(),
       "undo":           () => this.undo(),
       "redo":           () => this.redo()
     };
   }
   /* Typed fields. A value the manifest can't hold (a width that isn't a whole
-     number of cells) is not stored: the field is marked invalid and the
-     manifest keeps its last good value, so what is saved is always valid. */
+     number of cells, or one over the contract's limits) is not stored: the
+     field is marked invalid and the manifest keeps its last good value, so what
+     is saved is always valid. */
   inputHandlers() {
     const live = change => this.mutate(change, { live: true });
     const wholeCells = (el, store) => {
@@ -2337,7 +2461,16 @@ class App {
     });
     document.addEventListener("input", event => {
       const el = event.target;
-      if (el.dataset && inputs[el.dataset.input]) inputs[el.dataset.input](el);
+      if (!el.dataset || !inputs[el.dataset.input]) return;
+      this.refused = false;
+      el.removeAttribute("aria-invalid");
+      if (el.value.length > FIELD_MAX) {
+        el.setAttribute("aria-invalid", "true");
+        this.toast("not changed: a field takes up to " + FIELD_MAX.toLocaleString("en") + " characters.", "err", 8000);
+        return;
+      }
+      inputs[el.dataset.input](el);
+      if (this.refused) el.setAttribute("aria-invalid", "true");     /* put back on leaving, like any value the bar can't hold */
     });
     /* a typed field was already drawn live, so leaving it redraws nothing,
        unless it holds something the manifest refused: then the redraw puts

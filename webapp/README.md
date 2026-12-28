@@ -46,7 +46,10 @@ browser.
 State autosaves to `localStorage` on every change and restores on load. When
 the browser cannot save (its storage is full or blocked), a notice at the top
 says the bar will be gone when the page reloads and points to **Export**: copy
-the JSON or download `dashboard.json` to keep it. A
+the JSON or download `dashboard.json` to keep it. A saved bar the page cannot
+open (too big, damaged, or from an older version) is set aside, not deleted: a
+notice names the reason and offers to put it in the import box, download it,
+or discard it. A
 **skin** menu in the header switches the page's color scheme.
 
 The preview uses **sample readings**
@@ -66,6 +69,12 @@ in a subfolder. It holds the page, the contract file, the fonts and their
 licenses, and it also opens from disk. The page's title shows the plugin
 version it was built from. `--url` adds the page's address to its link-preview
 tags and changes nothing else.
+
+The built page carries a Content-Security-Policy: the browser runs only the
+page's own scripts and connects to nothing. A host that adds scripts of its own
+(analytics, for example) will find them blocked. To say which sites may show
+the page in a frame, set `frame-ancestors` in the host's headers; a page cannot
+say that itself.
 
 The build only copies files. It uses no network, needs no packages, deletes
 nothing, and refuses to write over the source. Build again for each plugin
@@ -153,12 +162,15 @@ release, so the page and the statusline stay in step.
    with the reason shown, while a row is over its budget or the manifest is
    invalid.
 8. **Import**: choose a `dashboard.json`, drop one anywhere on the page, or
-   paste one. A chosen or dropped file is imported at once; undo takes it back.
-   The whole file is checked first; an invalid manifest is rejected with the same reason the statusline would give.
-   A file in the old shape (with a top-level `widgets` list) is rejected too:
-   rebuild that bar here. **Add its rows below mine** or **replace my bar** says
-   where it goes (an empty bar is always replaced). When adding, a separator type in the file that shares a name with
-   one of yours but prints differently is added under a new name (such as
+   paste one. A chosen or dropped file is imported at once; undo takes it
+   back. The whole file is checked first; an invalid manifest is rejected with
+   the same reason the statusline would give. A file in the old shape (with a
+   top-level `widgets` list) is rejected too: rebuild that bar here. **Add its
+   rows below mine** or **replace my bar** says where it goes (an empty bar is
+   always replaced). A bar over the statusline's size limits (1000 cells for
+   an atom or a row, for example) is refused, and the editor refuses such a
+   value too. When adding, a separator type in the file that shares a name
+   with one of yours but prints differently is added under a new name (such as
    `pipe-2`), and the history line says so.
 
 ## The manifest

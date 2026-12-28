@@ -16,11 +16,14 @@
      fonts/                 the two typefaces and their licenses
 
    What changes in index.html, each at exactly one place (anything else stops
-   the build, so a page that would load nothing is never written):
+   the build, so a page that would load nothing is never written). Its line
+   endings become LF, which is how a browser reads them for the hashes in 4.
      1. the contract's <script src>: beside the page, plus a ?v=<hash of the
         file> so a browser never pairs a new page with a cached old contract
      2. the version beside the title: "source copy" -> v<plugin.json version>
      3. with --url, the address tags
+     4. a Content-Security-Policy (securityPolicy below): the browser runs the
+        page's own scripts and nothing else, and connects to nothing
 
    It copies files and nothing more: no network, no dependencies, and no
    deleting. Files already in the output folder that it does not write stay. */
@@ -71,6 +74,26 @@ function replaceOnce(html, pattern, what, replacement) {
   return html.replace(pattern, () => replacement);
 }
 
+/* securityPolicy(html) -> the policy for this very page. All is refused except:
+     scripts  the inline ones in the page now, each by the hash of its text,
+              and files beside the page ('self': the contract)
+     styles   the inline sheet, by hash
+     fonts    files beside the page
+     images   data: (the tab icon is written into the page)
+   connect-src and object-src are named although default-src covers them, and
+   base-uri and form-action because it does not. A page made of markup alone
+   can't say who may frame it (frame-ancestors): that needs a host's header. */
+function securityPolicy(html) {
+  const hashesOf = tag => {
+    const opened = (html.match(new RegExp("<" + tag + "[\\s>]", "g")) || []).length - (html.match(new RegExp("<" + tag + " src=", "g")) || []).length;
+    const inline = [...html.matchAll(new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">", "g"))].map(match => match[1]);
+    if (!inline.length || inline.length !== opened) stop("found " + opened + " inline <" + tag + "> tags in index.html but could read " + inline.length);
+    return inline.map(text => "'sha256-" + crypto.createHash("sha256").update(text, "utf8").digest("base64") + "'").join(" ");
+  };
+  return ["default-src 'none'", "script-src 'self' " + hashesOf("script"), "style-src " + hashesOf("style"), "font-src 'self'", "img-src data:",
+    "connect-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'"].join("; ");
+}
+
 /* which file on disk a path is, however it is spelled (links, letter case); "" when there is none yet */
 function identity(file) {
   try { const found = fs.statSync(file, { bigint: true }); return found.dev + ":" + found.ino; } catch (error) { return ""; }
@@ -82,11 +105,13 @@ function build(options) {
   if (!/^\d+\.\d+\.\d+[\w.+-]*$/.test(version)) stop("plugin.json has no usable version: " + version);
   const hash = crypto.createHash("sha256").update(contract).digest("hex").slice(0, 10);
 
-  let html = fs.readFileSync(SOURCES["index.html"], "utf8");
+  let html = fs.readFileSync(SOURCES["index.html"], "utf8").replace(/\r\n/g, "\n");
   html = replaceOnce(html, /<script src="[^"]*statusline-contract\.js">/, "contract script tag", '<script src="statusline-contract.js?v=' + hash + '">');
   html = replaceOnce(html, /<!--build:version-->[^<]*<!--\/build:version-->/, "version mark", "v" + escapeHtml(version));
   html = replaceOnce(html, /<!-- build:address [^>]*-->/, "address mark", !options.url ? "" :
     '<link rel="canonical" href="' + escapeHtml(options.url) + '">\n<meta property="og:url" content="' + escapeHtml(options.url) + '">');
+  /* last: the hashes are of the page as it will be served */
+  html = replaceOnce(html, /<!-- build:security [^>]*-->/, "security mark", '<meta http-equiv="Content-Security-Policy" content="' + securityPolicy(html) + '">');
 
   const files = [["index.html", Buffer.from(html)], ["statusline-contract.js", contract]]
     .concat(fs.readdirSync(FONTS).sort().map(name => ["fonts/" + name, fs.readFileSync(path.join(FONTS, name))]));
