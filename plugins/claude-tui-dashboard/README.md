@@ -58,7 +58,8 @@ A widget waiting for data shows a dim spinning ◐ at its width. See
 The sensors also read the account (email and organization), the other git
 counts (behind, untracked, conflicts, stash, an operation in progress) and the
 repository's URLs. The shipped bar leaves them out; add them with the
-[webapp](../../webapp/README.md).
+webapp, the project's public bar builder (its address is in the
+[repository README](../../README.md#customizing)).
 
 ## The manifest
 
@@ -68,7 +69,7 @@ an old `version: 1` export, or a file in the earlier version 2 shape (one with
 a top-level `widgets` list) all fall back to the default. When the file exists
 but is ignored, the bar starts with a yellow ⚠ that says "old shape" or
 "invalid" on hover. To find out why, import it in
-the [webapp](../../webapp/README.md) (it names the reason), or run
+the webapp (it names the reason), or run
 `/claude-tui-dashboard:diagnose`, or `/claude-tui-dashboard:activate-dashboard`
 with the file's JSON as its argument (config mode: validates, deploys
 nothing). Then rebuild the bar in the webapp or rewrite the file by hand.

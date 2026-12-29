@@ -4,8 +4,8 @@ Statusline and session tooling for [Claude Code](https://code.claude.com).
 This repo is a **Claude Code plugin marketplace**; its first plugin,
 **claude-tui-dashboard**, turns the status bar into a two-row dashboard where
 every destination is a clickable link. You build the bar from atoms (text,
-sensor readings and glyphs) in a manifest, or in the included webapp, which
-runs in any current browser on a computer, tablet or phone.
+sensor readings and glyphs) in the webapp, a public web page that works in any
+current browser, or in a manifest you write by hand.
 
 ```
 🏆● ▅ 42%  ⚠ │ 5h 77% 14:40 7d 39%  │ 🔋 4.2%/h → 18:40  │ Σ 96310     $3.42    $2.28/h   ⏱ 1h30m   🔥 4:12  │ dashboard-possibility  🐉 +120  -30
@@ -50,16 +50,15 @@ removes the click handler.
 ## Customizing
 
 The bar is a manifest: `~/.claude/dashboard.json` when it is valid, else the
-shipped `dashboard.default.json`. Build one in the [webapp](webapp/README.md):
-open `webapp/index.html` from a clone, start from the default bar, change it
-and export. Or write it by hand; the plugin README explains the format. The badge scales
-are glyph sets you can swap. A catalog of ready-made alternative scales
+shipped `dashboard.default.json`. Build one in the
+**webapp**, a public web page with nothing to install: start from the default
+bar, change it, and save the exported file as `~/.claude/dashboard.json`. Its
+address will be listed here when it goes online with 2.0.0. You can also write
+the file by hand; the plugin README explains the format. The badge scales are
+glyph sets you can swap. A catalog of ready-made alternative scales
 (psychology 😴🙂🤔🧐🤯, caffeine, creature-size,
 gemstones, …) plus terminal-rendering caveats:
 [`plugins/claude-tui-dashboard/docs/customizing-glyphs.md`](plugins/claude-tui-dashboard/docs/customizing-glyphs.md).
-
-To host the page yourself, run `node webapp/build.js` and upload the folder it
-makes to any static host. The page sends your bar nowhere.
 
 ## Repo layout
 
@@ -69,7 +68,7 @@ plugins/claude-tui-dashboard/    the installable plugin (single source of truth)
   skills/activate-dashboard, skills/deactivate-dashboard  the /claude-tui-dashboard:* skills
   docs/customizing-glyphs.md        glyph sets and alternative scales
   CHANGELOG.md · LICENSE · README.md
-webapp/                             the manifest builder page; `node webapp/build.js` makes a folder to host
+webapp/                             source of the public builder page (users open the site, not this folder)
 docs/superpowers/                   design specs and implementation plans
 ```
 

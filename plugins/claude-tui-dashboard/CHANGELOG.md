@@ -30,10 +30,10 @@ All notable changes to the claude-tui-dashboard plugin.
 - State files untouched for 7 days are removed once a day.
 - Each refresh is about 8 ms faster (measured on Linux).
 
-### The webapp is ready to host
+### The webapp is a public web page
 
-- `node webapp/build.js` makes a self-contained folder for any static host. It
-  shows the plugin version it was built from.
+- You build your bar on a public page, with nothing to download or run. It shows
+  the plugin version it matches, and your bar never leaves your browser.
 - The preview prints the terminal's colors, and each rate-limit window shows its
   own number. You can start from the default bar, undo and redo, import from a
   file, and choose which system's links to preview. On a phone the preview stays

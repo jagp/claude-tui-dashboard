@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* BUILD THE WEBAPP FOR HOSTING
+/* BUILD THE PUBLIC WEBAPP (a maintainer's release step; users open the site)
    Purpose: turn webapp/index.html, which reads the contract from the plugin
    folder beside it, into one folder that works on any static host (or opened
    from disk) with nothing else around it.

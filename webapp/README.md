@@ -28,16 +28,15 @@ where this README and the spec disagree, the spec wins.
 - **Export**: the current bar as a `dashboard.json` manifest. **Import**: load
   one back in.
 
-## How to open
+## Who runs it
 
-**From a clone:** open `webapp/index.html` from disk in a current browser, on
-Windows, macOS, Linux, a tablet or a phone. There is no build step and no
-server. Keep the whole repository together: the page loads one shared script,
-`../plugins/claude-tui-dashboard/statusline/statusline-contract.js` (see
-[Tests](#tests)). Without that file it shows a message naming it, and nothing
-else.
+The webapp is **one public web page**, published by this project from its own
+domain. People who use the plugin open that page; they don't download, build or
+run anything. It works in a current browser on a computer, a tablet or a phone.
+(The address goes here when the page is online.)
 
-**Hosted:** see [Host it](#host-it).
+This folder is the page's source, for people working on the project. See
+[Work on the page](#work-on-the-page) and [Publish it](#publish-it).
 
 The page asks no other site for anything. Its two typefaces are in `fonts/`
 (SIL Open Font License, texts beside them), and your bar never leaves the
@@ -56,19 +55,28 @@ The preview uses **sample readings**
 (`plugins/claude-tui-dashboard/contract/sensors.sample.json`), not your live
 session, so you can see how an atom fills its width before you export.
 
-## Host it
+## Work on the page
+
+For maintainers and contributors only. Open `webapp/index.html` in a browser;
+there is no server to start. Keep the whole repository together: the source
+loads one shared script,
+`../plugins/claude-tui-dashboard/statusline/statusline-contract.js` (see
+[Tests](#tests)).
+
+## Publish it
+
+For the maintainer. The page and the plugin are released together, so the page
+is built again for each plugin release:
 
 ```bash
-node webapp/build.js                         # writes webapp/dist/
-node webapp/build.js --out ../site           # or a folder you name
-node webapp/build.js --url https://bar.example.com/   # when you know the address
+node webapp/build.js --url https://bar.example.com/   # the site's address
 ```
 
-Upload everything in that folder to any static host, at the top of a site or
-in a subfolder. It holds the page, the contract file, the fonts and their
-licenses, and it also opens from disk. The page's title shows the plugin
-version it was built from. `--url` adds the page's address to its link-preview
-tags and changes nothing else.
+This writes `webapp/dist/`: the page, the contract file, the fonts and their
+licenses. Everything in that folder goes to the web host. The page's title shows
+the plugin version it was built from. `--url` adds the page's address to its
+link-preview tags and changes nothing else; `--out <folder>` writes somewhere
+else.
 
 The built page carries a Content-Security-Policy: the browser runs only the
 page's own scripts and connects to nothing. A host that adds scripts of its own
@@ -77,8 +85,7 @@ the page in a frame, set `frame-ancestors` in the host's headers; a page cannot
 say that itself.
 
 The build only copies files. It uses no network, needs no packages, deletes
-nothing, and refuses to write over the source. Build again for each plugin
-release, so the page and the statusline stay in step.
+nothing, and refuses to write over the source.
 
 ## The panels
 

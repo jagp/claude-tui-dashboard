@@ -595,10 +595,9 @@ a { color: var(--link); }
 
 <!-- shown by the check below the page when it cannot run at all -->
 <section class="stopped panel" id="stopped-missing" role="alert" hidden>
-  <h2 class="stopped__title">this page is missing a file</h2>
-  <p>it needs <code>statusline-contract.js</code>, the statusline's own layout rules, and did not find it at <code id="stopped-where"></code></p>
-  <p><strong>opened from a copy of the repository?</strong> keep the whole repository together: the page reads that file from the plugin folder beside <code>webapp/</code>.</p>
-  <p><strong>hosting the page?</strong> run <code>node webapp/build.js</code> and upload everything in the folder it makes, not only <code>index.html</code>.</p>
+  <h2 class="stopped__title">this page did not load completely</h2>
+  <p>reload it. if you see this again, please report it at github.com/jagp/claude-tui-dashboard, with this line:</p>
+  <p><code>statusline-contract.js</code> (the statusline's own layout rules) was not found at <code id="stopped-where"></code></p>
 </section>
 <section class="stopped panel" id="stopped-old" role="alert" hidden>
   <h2 class="stopped__title">this browser is too old for the page</h2>
