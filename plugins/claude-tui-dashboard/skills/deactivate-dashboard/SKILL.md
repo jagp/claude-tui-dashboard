@@ -1,14 +1,14 @@
 ---
 name: deactivate-dashboard
-description: This skill should be used when the user asks to "deactivate the dashboard", "deactivate dashboard", "uninstall the clickable statusline", "restore my old statusline", "unregister claudectl", or runs /claude-tui-dashboard:deactivate-dashboard. Restores the pre-activation statusline and settings and removes the Windows claudectl:// protocol.
+description: This skill should be used when the user asks to "deactivate the dashboard", "deactivate dashboard", "uninstall the clickable statusline", "restore my old statusline", "unregister claudectl", or runs /claude-tui-dashboard:deactivate-dashboard. Restores the pre-activation statusline and settings and removes the claudectl:// click handler.
 allowed-tools: Read, Write, Edit, Bash
 ---
 
 # Deactivate the dashboard
 
 Fully reverse `/claude-tui-dashboard:activate-dashboard`: restore whatever
-statusline was live before, restore the previous `statusLine` setting, and on
-Windows remove the `claudectl://` protocol registration and its deployed files.
+statusline was live before, restore the previous `statusLine` setting, and
+remove the `claudectl://` registration and its deployed files.
 
 ## Step 1 — Windows: run the unregister script
 
@@ -35,15 +35,24 @@ Then there was no statusline before activation: delete `~/.claude/statusline.js`
 `HKCU:\Software\Classes\claudectl` and the Settings > Apps entry, and deletes
 the deployed handler files. It is idempotent — safe to run twice.
 
-## Step 2 — macOS/Linux: restore the statusline file
+## Step 2 — macOS/Linux: run the setup program's uninstall
 
-If `~/.claude/statusline.js.pre-claudectl.bak` exists and is not the
-dashboard's own (it does not contain `claude-tui-dashboard:deployed-statusline`
-or `claudectl://`), move it over `~/.claude/statusline.js`. Otherwise delete
-the backup if there is one, and delete `~/.claude/statusline.js` (there was no
-statusline before activation). Either way, delete
+Prefer the deployed copy; if it is missing, run the plugin's copy
+(`${CLAUDE_PLUGIN_ROOT}/statusline/claudectl-setup.js`) the same way:
+
+```bash
+node ~/.claude/claudectl-setup.js uninstall
+```
+
+It removes the `claudectl://` registration, the handler files and the marker,
+and restores `~/.claude/statusline.js` from
+`statusline.js.pre-claudectl.bak` by the same rules as on Windows. If it prints
+`statusline.js left as-is`, there was no statusline before activation: delete
+`~/.claude/statusline.js` (only if it contains
+`claude-tui-dashboard:deployed-statusline` or `claudectl://`),
 `~/.claude/statusline-contract.js` and `~/.claude/dashboard.default.json`
-(leave `~/.claude/dashboard.json`: it is the user's own design).
+yourself. `~/.claude/dashboard.json` is the user's own and is never deleted. It
+is safe to run twice, and on a machine where the handler was never installed.
 
 ## Step 3 — Restore settings.json
 
@@ -61,6 +70,7 @@ statusline before activation). Either way, delete
 
 - Windows: confirm `HKCU:\Software\Classes\claudectl` no longer exists
   (`Test-Path 'HKCU:\Software\Classes\claudectl'` → False).
+- macOS/Linux: confirm `~/.claude/claudectl-installed.json` is gone.
 - Confirm settings.json parses as valid JSON after the edit.
 - Tell the user the previous statusline (or no statusline) is back on the next
   refresh, and that the plugin itself can be removed with

@@ -103,15 +103,25 @@ foreach ($case in @(
     @('leading flag after spaces', '%20%20-p%20x', 'prompt-flag'),
     @('leading flag behind a quote', '%22--dangerously-skip-permissions', 'prompt-flag'),
     @('leading flag behind a control char', '%01-p%20x', 'prompt-flag'),
-    @('leading flag behind a curly quote', '%E2%80%9C-p%20x', 'prompt-flag'))) {
+    @('leading flag behind a curly quote', '%E2%80%9C-p%20x', 'prompt-flag'),
+    @('the subcommand purge', 'purge', 'prompt-is-command'),
+    @('the subcommand setup-token', 'setup-token', 'prompt-is-command'),
+    @('a subcommand in capitals', 'MCP', 'prompt-is-command'),
+    @('a subcommand in quotes and spaces', '%20%22update%22%20', 'prompt-is-command'),
+    @('any one word', 'some_word-2', 'prompt-is-command'))) {
   Invoke-Case ('spawn prompt refused: ' + $case[0]) "claudectl://spawn/$dirUri/prompt/$($case[1])" 1 @(
     "^rejected action=spawn reason=$($case[2])$")
 }
 $long = 'a' * 501
 Invoke-Case 'spawn prompt over 500 chars refused' "claudectl://spawn/$dirUri/prompt/$long" 1 @(
   '^rejected action=spawn reason=prompt-too-long$')
-Invoke-Case 'spawn prompt of exactly 500 chars allowed' "claudectl://spawn/$dirUri/prompt/$('a' * 500)" 0 @(
+Invoke-Case 'spawn prompt of exactly 500 chars allowed' "claudectl://spawn/$dirUri/prompt/a%20$('a' * 498)" 0 @(
   '(?m)^action=spawn ')
+# claude takes a subcommand only when its whole first argument is the name
+Invoke-Case 'spawn prompt of two words that starts with a subcommand allowed' "claudectl://spawn/$dirUri/prompt/mcp%20list" 0 @(
+  '(?m)^action=spawn .*prompt=mcp list ')
+Invoke-Case 'spawn slash-command prompt allowed' "claudectl://spawn/$dirUri/prompt/%2Fhelp" 0 @(
+  '(?m)^action=spawn .*prompt=/help ')
 Invoke-Case 'spawn folder with ; refused' 'claudectl://spawn/C:/a%3Bnt%20cmd' 1 @(
   '^rejected action=spawn reason=unsafe-dir$')
 Invoke-Case 'spawn prompt with a hyphen inside allowed' "claudectl://spawn/$dirUri/prompt/fix%20the%20pre-commit%20hook" 0 @(

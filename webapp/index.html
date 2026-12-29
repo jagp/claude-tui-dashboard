@@ -2,12 +2,42 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- build:security (webapp/build.js puts the page's Content-Security-Policy here) -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Moodline — statuslines with feelings</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<meta name="description" content="Build a Claude Code statusline in your browser: pick what it shows, see it in your terminal's colors, and export the dashboard.json. For Windows, macOS and Linux.">
+<meta name="theme-color" content="#111111">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Moodline">
+<meta property="og:title" content="Moodline — statuslines with feelings">
+<meta property="og:description" content="Build a Claude Code statusline in your browser: pick what it shows, see it in your terminal's colors, and export the dashboard.json.">
+<meta name="twitter:card" content="summary">
+<!-- build:address (webapp/build.js --url puts the page's own address here) -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='9' fill='%23d97757'/%3E%3Ccircle cx='12' cy='13.5' r='2' fill='%23141210'/%3E%3Ccircle cx='22' cy='13.5' r='2' fill='%23141210'/%3E%3Cpath d='M11 19.5c1.8 2.5 4 3.6 6 3.6s4.2-1.1 6-3.6' stroke='%23141210' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
+/* -- the two typefaces, from fonts/ beside this page (SIL Open Font License,
+   text in the same folder), so the page asks no other site for anything -- */
+@font-face {
+  font-family: "Space Grotesk"; font-weight: 300 700; font-display: swap;
+  src: url("fonts/space-grotesk-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap;
+  src: url("fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+D, U+20-7E, U+A0-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC, U+300-304, U+308-309, U+323, U+1EA0-1EA1, U+1EA4-1EAD, U+1EB8-1EB9, U+1EBE-1EC7, U+1ECC-1ECD, U+1ED0-1ED9, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF;
+}
+/* Greek: the bar's Σ */
+@font-face {
+  font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap;
+  src: url("fonts/jetbrains-mono-greek.woff2") format("woff2");
+  unicode-range: U+374-375, U+37E, U+384-38A, U+38C, U+38E-3A1, U+3A3-3CF, U+3D7;
+}
+/* box drawing, arrows and shapes: the bar's own marks (│ ▅ ● → ⚠) */
+@font-face {
+  font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap;
+  src: url("fonts/jetbrains-mono-symbols.woff2") format("woff2");
+  unicode-range: U+2D8-2D9, U+2DB, U+307, U+30A-30C, U+30F, U+312, U+325-328, U+336, U+338, U+2010, U+2021, U+2024, U+2030, U+2070, U+2074-207A, U+2080-2089, U+2115, U+212E, U+2190, U+2192, U+2194-2199, U+21E7, U+2200, U+2202-2203, U+2208-2209, U+220B-220C, U+220F-2211, U+2218-221A, U+221E, U+2223, U+2225, U+2227-2228, U+222B, U+2237, U+223C, U+2248-2249, U+2260-2261, U+2264-2265, U+2282-2287, U+2302-2305, U+2318, U+2325, U+2374, U+23FB-23FE, U+2500-25A1, U+25AA-25AB, U+25B2-25C7, U+25CA, U+25CC, U+25CE-25CF, U+25D4-25D5, U+25E7-25EB, U+25EF, U+26A0-26A1, U+2715, U+276E-2771, U+27E8-27E9, U+27F5-27F7, U+2B58, U+E0A0-E0A2, U+E0B0-E0B3;
+}
 /* ============================================================
    Moodline — functional/neutral base layer.
    The visual skin is being designed separately (Design mode).
@@ -51,7 +81,18 @@
   --fs: 0.95rem;
   --fs-s: 0.8rem;
   --fs-title: 1.5rem;
+  /* -- touch: the least height (and, for a one-mark button, width) of any
+        control. 24px for a mouse; a finger gets more, below. -- */
+  --tap: 1.5rem;
+  /* -- the terminal's colors. A terminal theme picks its own shades, so these
+        are stand-ins for the names the engine prints (red, 256:N, ...) -- */
+  --ansi-red: #ec7268;
+  --ansi-green: #5ccb87;
+  --ansi-yellow: #e2b95a;
+  --ansi-magenta: #cb95e6;
+  --ansi-cyan: #62c6d8;
 }
+@media (pointer: coarse), (max-width: 1100px) { :root { --tap: 2.5rem; } }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #17181a;
@@ -76,6 +117,7 @@
 
 /* -- base -- */
 * { box-sizing: border-box; }
+html { scroll-padding-top: 9rem; }   /* the preview dock covers the top: what is scrolled to lands below it */
 body {
   margin: 0;
   padding: var(--gap-l);
@@ -99,14 +141,15 @@ textarea, input[type="text"] { font: inherit; color: inherit; }
   font-family: var(--mono);
   font-size: var(--fs-s);
   text-decoration: none;
-  display: inline-block;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: var(--tap);
 }
 .btn:hover { border-color: var(--accent); color: var(--accent); }
 .btn--primary { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
 .btn--primary:hover { color: var(--accent-contrast); filter: brightness(1.1); }
 .btn--danger { color: var(--danger); border-color: var(--danger); background: transparent; }
 .btn--danger:hover { color: var(--danger); border-color: var(--danger); filter: brightness(1.15); }
-.btn--mini { padding: 0.05rem 0.4rem; }
+.btn--mini { padding: 0.05rem 0.4rem; min-width: var(--tap); }
 .btn--ghost { border-color: transparent; background: transparent; color: var(--fg-muted); }
 .btn--ghost:hover { color: var(--danger); border-color: transparent; }
 
@@ -129,6 +172,7 @@ textarea, input[type="text"] { font: inherit; color: inherit; }
   padding: 0.3rem 0.45rem;
   font-family: var(--mono);
   font-size: var(--fs-s);
+  min-height: var(--tap);
   resize: vertical;
 }
 .field__input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -138,8 +182,25 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 /* every control shows where the keyboard is */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }   /* hidden wins over a class that sets display (.btn) */
-.check { display: block; font-size: var(--fs-s); margin-top: var(--gap-s); }
+.check { display: block; padding: calc((var(--tap) - 1.5rem) / 2) 0; font-size: var(--fs-s); margin-top: var(--gap-s); }
 .check input { margin: 0 var(--gap-s) 0 0; vertical-align: middle; }
+/* a drawn 1rem box in the middle of a 1.5rem target */
+input[type="checkbox"], input[type="radio"] {
+  appearance: none; width: 1.5rem; height: 1.5rem; cursor: pointer;
+  display: inline-grid; place-content: center; background: transparent; border: none;
+}
+input[type="checkbox"]::before, input[type="radio"]::before {
+  content: ""; width: 1rem; height: 1rem; display: grid; place-content: center; line-height: 1;
+  font-family: var(--mono); font-size: 0.8rem; font-weight: 700; color: var(--accent-contrast);
+  background: var(--card-bg); border: var(--border-w) solid var(--border-strong); border-radius: 4px;
+}
+input[type="radio"]::before { border-radius: 50%; }
+input[type="checkbox"]:checked::before { content: "\2713"; background: var(--accent); border-color: var(--accent); }
+input[type="radio"]:checked::before { background: radial-gradient(circle, var(--accent-contrast) 0 28%, var(--accent) 34%); border-color: var(--accent); }
+@media (forced-colors: active) {   /* high contrast repaints backgrounds: use the browser's own boxes */
+  input[type="checkbox"], input[type="radio"] { appearance: auto; }
+  input[type="checkbox"]::before, input[type="radio"]::before { content: none; }
+}
 .check .field__hint { display: inline; }
 .notice {
   margin: var(--gap-s) 0; padding: var(--gap-s) var(--gap);
@@ -156,8 +217,18 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 
 /* -- the preview: the rows exactly as previewRows returns them (D20) -- */
 .bar-section { max-width: var(--maxw); margin: 0 auto var(--gap-l); }
-.bar-section__head { display: flex; align-items: baseline; gap: var(--gap); margin-bottom: var(--gap-s); }
-.bar-section__title { font-size: 1rem; font-family: var(--mono); flex: 1; }
+.bar-section__head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-s) var(--gap); margin-bottom: var(--gap-s); }
+.bar-section__title { font-size: 1rem; font-family: var(--mono); flex: 1 1 18rem; }
+/* the dock: the bar and its tools, a child of the body so it stays in view
+   for the whole page while the scrollback above it scrolls away */
+.dock { position: sticky; top: 0; z-index: 20; max-width: var(--maxw); margin: 0 auto var(--gap-l); }
+.dock__card { background: var(--terminal-bg); }
+.dock:has(#bar-empty:not([hidden])) { position: static; }   /* nothing to keep in view yet */
+.dock__tools { display: flex; align-items: center; gap: var(--gap-s); margin-top: var(--gap-s); }
+.dock__links { display: flex; align-items: center; justify-content: flex-end; gap: var(--gap-s); flex: 1; min-width: 0; font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); }
+.dock__name { white-space: nowrap; }
+.dock__links .field__input { width: auto; min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; }
+.dock__empty { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-s) var(--gap); }
 .bar {
   display: block;          /* rows stack; each row is one terminal line */
   min-height: 3.2rem;
@@ -167,7 +238,9 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
   border: var(--border-w) solid var(--border-strong);
   border-radius: var(--radius);
   font-family: var(--mono);
-  overflow-x: auto;        /* a row wider than the page scrolls; it never wraps */
+  overflow: auto;          /* a row wider than the page scrolls; it never wraps */
+  max-height: 40vh;        /* a bar of many rows must not fill the screen it is docked to */
+  position: relative;
 }
 .bar__line { font-family: var(--mono); white-space: pre; font-size: 0.85rem; line-height: 1.7; width: max-content; }
 .bar__meter { font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); }
@@ -178,7 +251,18 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .cell[data-w="0"] { width: 0; }
 .cell[data-w="1"] { width: 1ch; }
 .cell[data-w="2"] { width: 2ch; }
-.bar-section__empty { color: var(--fg-muted); font-size: var(--fs-s); font-family: var(--mono); margin: var(--gap-s) 0 0; }
+/* what the engine paints (paintOf): a color by name, and the link look.
+   256:N rules are written once at startup (xtermRules), not listed here. */
+.cell[data-color="dim"] { opacity: 0.6; }
+.cell[data-color="red"] { color: var(--ansi-red); }
+.cell[data-color="green"] { color: var(--ansi-green); }
+.cell[data-color="yellow"] { color: var(--ansi-yellow); }
+.cell[data-color="magenta"] { color: var(--ansi-magenta); }
+.cell[data-color="cyan"] { color: var(--ansi-cyan); }
+.cell[data-link] { text-decoration: underline; text-underline-offset: 0.2em; }
+/* the widget being edited, where it sits in the bar */
+.bar__widget[data-selected="true"] { background: var(--accent-soft); outline: 1px solid var(--accent); border-radius: 2px; }
+.bar-section__empty { color: var(--fg-muted); font-size: var(--fs-s); font-family: var(--mono); margin: 0; flex: 1 1 14rem; }
 
 /* -- rows: each row's items in order, separators as placed items (D17) -- */
 .strip { max-width: var(--maxw); margin: 0 auto var(--gap-l); }
@@ -187,18 +271,18 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .strip__name { font-weight: 700; min-width: 3.2rem; }
 .strip__row[data-over="true"] .strip__name { color: var(--danger); }
 .strip__spacer { flex: 1; }
-.strip__items { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: var(--gap-s); }
+.strip__items { --item-h: max(1.9rem, calc(var(--tap) + 2 * var(--border-w))); display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: var(--gap-s); }
 .strip__vacant { color: var(--fg-muted); font-family: var(--mono); font-size: var(--fs-s); margin-left: var(--gap-s); }
 /* the gap between two items: a place a separator can go */
 .strip__add {
-  min-width: 1.5rem; height: 1.9rem; padding: 0 0.3rem;
+  min-width: var(--tap); height: var(--item-h); padding: 0 0.3rem;
   background: transparent; color: var(--fg-muted);
   border: var(--border-w) dashed var(--border-strong); border-radius: var(--radius-s);
   font-family: var(--mono); font-size: var(--fs-s);
 }
 .strip__add:hover { border-color: var(--accent); color: var(--accent); }
 .chip {
-  display: inline-flex; align-items: center; gap: 1px; height: 1.9rem; padding: 0 2px;
+  display: inline-flex; align-items: center; gap: 1px; height: var(--item-h); padding: 0 2px;
   background: var(--card-bg); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-s);
   font-family: var(--mono); font-size: var(--fs-s);
 }
@@ -207,7 +291,7 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .chip__name { background: transparent; border: none; padding: 0 0.35rem; font-family: inherit; font-size: inherit; height: 100%; }
 .chip__name:hover { color: var(--accent); }
 .chip__width { color: var(--fg-muted); }
-.chip__tool { background: transparent; border: none; color: var(--fg-muted); min-width: 1.3rem; height: 100%; padding: 0 0.2rem; font-family: var(--mono); font-size: var(--fs-s); }
+.chip__tool { background: transparent; border: none; color: var(--fg-muted); min-width: var(--tap); min-height: var(--tap); height: 100%; padding: 0 0.2rem; font-family: var(--mono); font-size: var(--fs-s); }
 .chip__tool:hover { color: var(--accent); }
 .chip__tool--danger:hover { color: var(--danger); }
 .chip__tool[disabled] { opacity: 0.3; cursor: not-allowed; }
@@ -254,13 +338,13 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .palette__group { margin-top: var(--gap-s); padding: var(--gap-s); }
 .palette__label { display: flex; gap: var(--gap-s); align-items: end; }
 .palette__label .field { flex: 1; margin-top: 0; }
-.palette__sensor { margin-top: var(--gap-s); }
-.palette__summary { cursor: pointer; font-family: var(--mono); font-size: var(--fs-s); }
+.palette__sensor { margin-top: max(0px, calc(1.9rem - var(--tap))); }   /* the taller touch line needs no gap */
+.palette__summary { cursor: pointer; font-family: var(--mono); font-size: var(--fs-s); line-height: var(--tap); }
 .palette__count { color: var(--fg-muted); }
 .palette__items { display: flex; flex-wrap: wrap; gap: var(--gap-s); margin-top: var(--gap-s); }
 .palette__atom {
   background: var(--panel-bg); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-s);
-  padding: 0.15rem 0.45rem; font-family: var(--mono); font-size: var(--fs-s); text-align: left;
+  padding: 0.15rem 0.45rem; font-family: var(--mono); font-size: var(--fs-s); text-align: left; min-height: var(--tap);
   max-width: 100%; overflow-wrap: anywhere;   /* a long sample wraps inside the panel instead of widening the page */
 }
 .palette__atom:hover { border-color: var(--kind); color: var(--kind); }
@@ -285,6 +369,7 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .editor__preview .readout { background: transparent; color: inherit; }   /* on the terminal card: the outline alone */
 .editor__meta { font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); margin-top: var(--gap-s); }
 .editor__subtitle { font-size: var(--fs-s); font-family: var(--mono); margin-top: var(--gap); }
+.editor__uri-note { font-size: var(--fs-s); color: var(--hint); margin: var(--gap-s) 0 0; }
 .editor__uri { margin-top: var(--gap-s); padding: var(--gap-s); background: var(--inset-bg); border-radius: var(--radius-s); font-size: var(--fs-s); font-family: var(--mono); color: var(--link); word-break: break-all; }
 .editor__action { display: flex; gap: var(--gap-s); }
 .editor__action select { flex: 0 0 11rem; }
@@ -303,7 +388,8 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .field__input[aria-invalid="true"] { border-color: var(--danger); outline-color: var(--danger); }
 .atom__tools { display: inline-flex; gap: 1px; }
 .atom__face { grid-column: 2 / -1; font-family: var(--mono); font-size: var(--fs-s); color: var(--fg-muted); display: flex; gap: var(--gap); align-items: center; flex-wrap: wrap; }
-@media (max-width: 760px) { .atom { grid-template-columns: 1fr 1fr; } .atom__face { grid-column: 1 / -1; } }
+/* the editor column is narrow from the two-column layout down: two fields a line */
+@media (max-width: 1100px) { .atom { grid-template-columns: 1fr 1fr; } .atom__face { grid-column: 1 / -1; } }
 
 /* -- settings: separator types -- */
 .rows__item { display: flex; align-items: center; gap: var(--gap-s); margin-top: var(--gap-s); font-family: var(--mono); font-size: var(--fs-s); flex-wrap: wrap; }
@@ -329,7 +415,13 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 @media (max-width: 900px) { .transfer { grid-template-columns: 1fr; } }
 .export__json, .import__input { width: 100%; font-family: var(--mono); font-size: var(--fs-s); background: var(--inset-bg); border: var(--border-w) solid var(--border); border-radius: var(--radius-s); padding: var(--gap-s); }
 .export__tools, .import__tools { display: flex; align-items: center; gap: var(--gap); margin-top: var(--gap-s); flex-wrap: wrap; }
-.import__mode { font-size: var(--fs-s); font-family: var(--mono); display: inline-flex; align-items: center; gap: 0.2rem; }
+.import__mode { font-size: var(--fs-s); font-family: var(--mono); display: inline-flex; align-items: center; gap: 0.2rem; min-height: var(--tap); cursor: pointer; }
+/* a file is over the page: says what letting go will do */
+.drop-hint {
+  position: fixed; inset: var(--gap); z-index: 60; display: grid; place-items: center; padding: var(--gap-l); text-align: center;
+  background: var(--panel-bg); color: var(--accent); border: 2px dashed var(--accent); border-radius: var(--radius);
+  font-family: var(--mono); pointer-events: none; opacity: 0.94;
+}
 .import__errors { margin-top: var(--gap-s); font-family: var(--mono); font-size: var(--fs-s); color: var(--danger); white-space: pre-wrap; }
 .import__ok { color: var(--ok); }
 
@@ -337,7 +429,7 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .footnote { max-width: var(--maxw); margin: var(--gap-l) auto 0; color: var(--fg-muted); font-size: var(--fs-s); font-family: var(--mono); }
 .status {
   position: fixed; bottom: var(--gap); left: 50%; transform: translateX(-50%);
-  z-index: 50; max-width: 40rem;
+  z-index: 50; width: max-content; max-width: min(40rem, calc(100vw - 2 * var(--gap)));
   background: var(--panel-bg); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius);
   padding: var(--gap-s) var(--gap); font-family: var(--mono); font-size: var(--fs-s);
   box-shadow: 0 4px 14px rgba(0,0,0,0.25);
@@ -346,6 +438,27 @@ select option, select optgroup { background: var(--panel-bg); color: var(--fg); 
 .status[data-tone="warn"] { border-color: var(--warn); color: var(--warn); }
 .status[data-tone="err"] { border-color: var(--danger); color: var(--danger); }
 .status[data-tone="ok"] { border-color: var(--ok); color: var(--ok); }
+
+/* -- the page cannot run: only the brand row and the reason stay -- */
+.stopped { max-width: 46rem; margin: 0 auto; }
+.stopped__title { font-size: 1.1rem; }
+.stopped code { overflow-wrap: anywhere; color: var(--link); }
+html[data-stopped] body > :not(.masthead):not(.stopped),
+html[data-stopped] .masthead__theme, html[data-stopped] .masthead__hint, html[data-stopped] .masthead__version { display: none; }
+
+/* -- touch: a phone zooms into any field whose text is under 16px -- */
+@media (pointer: coarse) {
+  .field__input, .atom .field__input, .import__input, .chip__select { font-size: 16px; }
+}
+@media (max-width: 760px) {
+  body { padding: var(--gap); }
+  .bar__line { font-size: 0.8rem; }
+  .dock__name { display: none; }   /* the menu needs the room; it keeps its spoken name */
+  /* a row's items on one line that scrolls sideways, as the bar above does:
+     wrapped, each would take a line of its own and the page would triple */
+  .strip__items { flex-wrap: nowrap; overflow-x: auto; padding-bottom: var(--gap-s); }
+  .strip__items > * { flex: none; }
+}
 
 /* ============================================================
    THEME SKIN SLOT
@@ -426,13 +539,20 @@ body { background: radial-gradient(120% 90% at 50% 0%, var(--bg-glow) 0%, var(--
 .masthead__theme { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: var(--fs-s); color: var(--fg-muted); }
 .masthead__theme select {
   font: inherit; color: var(--fg); background: var(--panel-bg);
-  border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; cursor: pointer; min-height: var(--tap);
 }
+.masthead__version { font-family: var(--mono); font-size: var(--fs-s); font-weight: 400; letter-spacing: 0; color: var(--fg-muted); margin-left: 0.4rem; }
 
-/* terminal card: scrollback + bar */
+/* terminal card in two pieces that read as one: the scrollback, which
+   scrolls away, and the dock with the bar, which stays */
+.bar-section--scrollback { margin-bottom: 0; }
 .bar-section__terminal {
-  background: var(--terminal-bg); border: 1px solid var(--terminal-border);
-  border-radius: 14px; padding: 12px 14px 10px;
+  background: var(--terminal-bg); border: 1px solid var(--terminal-border); border-bottom: none;
+  border-radius: 14px 14px 0 0; padding: 12px 14px 8px;
+}
+.dock__card {
+  border: 1px solid var(--terminal-border); border-radius: 0 0 14px 14px; padding: 10px 14px;
+  box-shadow: 0 10px 18px -12px rgba(0,0,0,.7);
 }
 .bar-section__history {
   font-family: var(--mono); font-size: 11px; line-height: 1.75; color: var(--fg-muted);
@@ -441,8 +561,7 @@ body { background: radial-gradient(120% 90% at 50% 0%, var(--bg-glow) 0%, var(--
 }
 .bar-section__history .p { color: var(--accent); }
 .bar-section__history .t { color: var(--terminal-fg); }
-.bar-section__sep { height: 1px; background: var(--terminal-border); margin: 8px 0 10px; }
-.bar { background: transparent; border: none; padding: 0; min-height: 2.6rem; color: var(--terminal-fg); }
+.bar { background: transparent; border: none; border-radius: 0; padding: 2px 0; min-height: 0; color: var(--terminal-fg); }
 
 /* buttons → pills; primary = accent pill (mockup Install) */
 .btn { border-radius: 999px; padding: 0.3rem 0.85rem; }
@@ -461,7 +580,7 @@ a { color: var(--link); }
 <header class="masthead">
   <svg class="masthead__logo" width="36" height="36" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="var(--accent)"></rect><circle cx="12" cy="13.5" r="2" fill="var(--accent-contrast)"></circle><circle cx="22" cy="13.5" r="2" fill="var(--accent-contrast)"></circle><path d="M11 19.5c1.8 2.5 4 3.6 6 3.6s4.2-1.1 6-3.6" stroke="var(--accent-contrast)" stroke-width="2.4" fill="none" stroke-linecap="round"></path></svg>
   <div class="masthead__brandtext">
-    <h1 class="masthead__title">Moodline</h1>
+    <h1 class="masthead__title">Moodline<span class="masthead__version" id="version" title="the plugin version this page was built from"><!--build:version-->source copy<!--/build:version--></span></h1>
     <p class="masthead__tagline">statuslines with feelings &mdash; build &middot; place &middot; export</p>
   </div>
   <label class="masthead__theme">skin
@@ -474,11 +593,33 @@ a { color: var(--link); }
   <p class="masthead__hint">build a statusline from atoms. a widget is a string of atoms (a label, a value or a glyph), each with its own width in cells; a row is widgets and separators in the order you place them. export the JSON when the preview looks right.</p>
 </header>
 
+<!-- shown by the check below the page when it cannot run at all -->
+<section class="stopped panel" id="stopped-missing" role="alert" hidden>
+  <h2 class="stopped__title">this page did not load completely</h2>
+  <p>reload it. if you see this again, please report it at github.com/jagp/claude-tui-dashboard, with this line:</p>
+  <p><code>statusline-contract.js</code> (the statusline's own layout rules) was not found at <code id="stopped-where"></code></p>
+</section>
+<section class="stopped panel" id="stopped-old" role="alert" hidden>
+  <h2 class="stopped__title">this browser is too old for the page</h2>
+  <p>it cannot split text into characters the way a terminal does (<code>Intl.Segmenter</code>). use a current version of Chrome, Edge, Safari or Firefox.</p>
+</section>
+<noscript><section class="stopped panel"><h2 class="stopped__title">this page needs JavaScript</h2><p>it builds the statusline in your browser. nothing is sent anywhere.</p></section></noscript>
+
 <div class="bar-section notice" id="save-warning" role="alert" hidden>this bar could not be saved in this browser (its storage is full or blocked), so it will be gone when the page is reloaded. to keep it, use export below: copy the JSON or download dashboard.json.</div>
 
-<section class="bar-section" aria-label="Preview of the statusline">
+<div class="bar-section notice" id="rescue" role="alert" hidden>
+  <p id="rescue-text"></p>
+  <div class="import__tools">
+    <button class="btn" data-act="rescue-edit">put it in the import box</button>
+    <button class="btn" data-act="rescue-download">download it</button>
+    <button class="btn btn--danger" data-act="rescue-discard" title="deletes the kept copy (asks first)">discard it</button>
+  </div>
+</div>
+
+<section class="bar-section bar-section--scrollback" aria-label="Preview of the statusline">
   <div class="bar-section__head">
     <h2 class="bar-section__title">preview &mdash; what the terminal prints, from sample readings</h2>
+    <button class="btn" data-act="start-default" title="replaces the bar with the one the plugin ships (asks first when yours has something in it)">start from default</button>
     <button class="btn btn--danger" data-act="clear-all" title="removes every widget and separator from every row (asks first)">clear all</button>
   </div>
   <div class="bar-section__terminal">
@@ -489,10 +630,24 @@ a { color: var(--link); }
       <div>&#9226; Update(statusline.js)&nbsp;&nbsp;&#9083;&nbsp;&nbsp;2 additions, 1 removal</div>
       <div class="t">&#10035; Thinking&hellip; (esc to interrupt)</div>
     </div>
-    <div class="bar-section__sep"></div>
-    <div class="bar" id="bar"></div>
   </div>
-  <p class="bar-section__empty" id="bar-empty">nothing placed yet. pick an atom from the palette to start a widget, or paste a dashboard.json into import.</p>
+</section>
+
+<section class="dock" aria-label="The bar and its tools">
+  <div class="dock__card">
+    <div class="bar" id="bar" tabindex="0" role="group" aria-label="the bar, one line for each row"></div>
+    <div class="dock__empty" id="bar-empty">
+      <p class="bar-section__empty">nothing placed yet. start from the bar the plugin ships and change it, or pick an atom below to build your own. a dashboard.json you have can be dropped anywhere on this page.</p>
+      <button class="btn btn--primary" data-act="start-default">start from the default bar</button>
+    </div>
+    <div class="dock__tools">
+      <button class="btn" data-act="undo" id="undo" aria-disabled="true" title="undo the last change (Ctrl+Z, or Cmd+Z on a Mac)" aria-keyshortcuts="Control+Z Meta+Z">undo</button>
+      <button class="btn" data-act="redo" id="redo" aria-disabled="true" title="redo (Ctrl+Shift+Z or Ctrl+Y, or Cmd+Shift+Z on a Mac)" aria-keyshortcuts="Control+Shift+Z Control+Y Meta+Shift+Z">redo</button>
+      <label class="dock__links"><span class="dock__name">links on</span>
+        <select class="field__input" id="platform" data-change="platform" aria-label="links as on which computer" title="which computer the bar runs on: it decides the link addresses the terminal gets"></select>
+      </label>
+    </div>
+  </div>
 </section>
 
 <section class="strip panel" aria-label="Rows">
@@ -512,7 +667,7 @@ a { color: var(--link); }
       <p class="panel__hint">text you type. it always prints.</p>
       <div class="palette__label">
         <label class="field"><span class="field__label">label text</span>
-          <input type="text" class="field__input" id="label-text" placeholder="e.g. ctx  or  [  or  &rarr;"></label>
+          <input type="text" class="field__input" id="label-text" maxlength="10000" placeholder="e.g. ctx  or  [  or  &rarr;"></label>
         <button class="btn" data-act="atom-add-label">add label</button>
       </div>
     </div>
@@ -566,12 +721,14 @@ a { color: var(--link); }
 
   <section class="import panel" aria-label="Import">
     <h2 class="panel__title">import &mdash; dashboard.json</h2>
-    <p class="panel__hint">paste a dashboard.json below. the whole file is checked first: an invalid manifest is rejected, with the same reason the statusline would give.</p>
+    <p class="panel__hint">choose a dashboard.json, drop one anywhere on this page, or paste one below. the whole file is checked first: an invalid manifest is rejected, with the same reason the statusline would give.</p>
     <textarea class="import__input" id="import-input" rows="10" aria-label="paste dashboard.json here" placeholder='{"version":2,"rows":[{"budget":150,"items":[...]}]}'></textarea>
     <div class="import__tools">
       <label class="import__mode"><input type="radio" name="import-mode" value="add" checked> add its rows below mine</label>
       <label class="import__mode"><input type="radio" name="import-mode" value="replace"> replace my bar</label>
       <button class="btn btn--primary" data-act="import-apply">import</button>
+      <button class="btn" data-act="import-pick">choose a file&hellip;</button>
+      <input type="file" id="import-file" data-change="import-file" accept=".json,application/json" aria-label="a dashboard.json file" hidden>
     </div>
     <div class="import__errors" id="import-errors" role="status"></div>
   </section>
@@ -579,16 +736,32 @@ a { color: var(--link); }
 </section>
 
 <footer class="footnote">
+  <p>version: the number beside the title is the plugin version this page was built from. a statusline from an older plugin may not know everything offered here: if it shows &#9888; after an export, update the plugin.</p>
   <p>autosave: every change is kept in this browser (localStorage) and survives a refresh. the preview uses sample readings, not your live session.</p>
   <p>tooltip physics: the terminal's hover tooltip IS the raw link address. any whitespace and VS Code collapses it to the word &quot;Link&quot;; Windows Terminal shows only the first 1024 chars. so a tooltip is ASCII 32&ndash;126 with + for space; the statusline converts it for you.</p>
 </footer>
 
 <div class="status" id="status" role="status" hidden></div>
+<div class="drop-hint" id="drop-hint" hidden></div>
 <datalist id="color-list"></datalist>
 
 <!-- The widget-engine rules, shared with the statusline. One file, two users:
-     see its header. Hosting must serve the repo root so this path resolves. -->
+     see its header. This path is the repository's; webapp/build.js puts the
+     file beside the page and rewrites the path, for hosting. -->
 <script src="../plugins/claude-tui-dashboard/statusline/statusline-contract.js"></script>
+<script>
+/* Can the page run at all? Asked before anything uses the contract, so a
+   copy without it says so instead of going blank. The names are tested, not
+   the request: a host may answer a missing file with a page of its own. */
+(function () {
+  var problem = typeof CATALOG === "undefined" || typeof layoutBar !== "function" ? "missing"
+    : typeof Intl.Segmenter !== "function" ? "old" : "";
+  if (!problem) return;
+  document.documentElement.setAttribute("data-stopped", problem);
+  document.getElementById("stopped-" + problem).hidden = false;
+  document.getElementById("stopped-where").textContent = document.querySelector('script[src*="statusline-contract"]').src;
+})();
+</script>
 <script>
 /* Preview data, webapp-only. Copied from
    plugins/claude-tui-dashboard/contract/sensors.sample.json: one readings
@@ -660,7 +833,8 @@ const SAMPLE_READINGS = {
   "session": {
     "id": "0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b",
     "name": "dashboard-possibility",
-    "hue": 143
+    "hue": 143,
+    "copyHint": "click copies id"
   },
   "churn": {
     "added": 120,
@@ -701,6 +875,8 @@ const SAMPLE_READINGS = {
     "branchShort": "f/dashboard-possibility-space",
     "path": "C:\\Users\\you\\Projects\\my-repo",
     "pathUrl": "claudectl://open/C:/Users/you/Projects/my-repo",
+    "vscodeUrl": "claudectl://vsexplorer/C:/Users/you/Projects/my-repo",
+    "newSessionUrl": "claudectl://spawn/C:/Users/you/Projects/my-repo",
     "basename": "my-repo",
     "folder": null,
     "wtName": "dashboard-possibility-space",
@@ -743,9 +919,81 @@ const SAMPLE_READINGS = {
     "logsUrl": "claudectl://open/C:/Users/you/.claude/projects/C--Users-you-Projects-my-repo"
   }
 };
+/* The bar the plugin ships, for "start from default". Copied from
+   plugins/claude-tui-dashboard/statusline/dashboard.default.json (a page
+   opened from disk may not read a file beside it); the same test asserts
+   equality. One line per row item. webapp/sync.js rewrites both copies. */
+const DEFAULT_BAR = {
+  "$comment": "The shipped showcase bar (lean spec D19, section 3.1): a marquee example of what the atom manifest can do, not a limit and not a catalog of allowed forms. Used when ~/.claude/dashboard.json is missing or invalid. Ornaments (%, %/h) come from the catalog. Fixed text is a label atom; a mark that vanishes with its reading (the git counts, the agent, the style, the branch, the link faces) is a glyph atom with an inline set: a present stop plus a catch-all blank. Tooltips take no cells.",
+  "version": 2,
+  "hideAbsent": false,
+  "placeholder": {"frames":["◐","◓","◑","◒"],"color":"dim"},
+  "separator": "space",
+  "separators": {"space":{"text":" ","width":1},"pipe":{"text":" │ ","width":3}},
+  "rows": [
+    { "budget": 150, "items": [
+      {"id":"badge","tooltip":["model","{identity.model.name}","effort","{identity.effort.level}","v{identity.version}"],"atoms":[{"glyph":"medal","width":2},{"glyph":"effort","color":"effort","width":1}]},
+      {"sep":"space"},
+      {"id":"gauge","tooltip":["ctx","{context.usedTok}/{context.size}","used","{context.used}%",["usable","{context.usablePct}","of","{context.usableSize}","(autocompact-buffer-33k)"],"remaining","{context.remaining}%"],"atoms":[{"glyph":"gauge","color":"context-heat","width":1},{"label":" ","width":1},{"value":"context.percent","color":"context-heat","width":4}]},
+      {"sep":"space"},
+      {"id":"trap","tooltip":["warn","1M-context-burns-usage-credits-fast","switch","via","/model"],"atoms":[{"glyph":"warn","color":"warn","width":1}]},
+      {"sep":"pipe"},
+      {"id":"window-5h","args":{"windows":{"key":"five_hour"}},"tooltip":["{windows.short}","{windows.used}%",["resets","{windows.resetStamp}"],"remaining","{windows.remaining}%"],"atoms":[{"label":"5h ","width":3},{"value":"windows.remaining","color":"fuel","width":4},{"value":"windows.resetStamp","color":"dim","width":5}]},
+      {"sep":"space"},
+      {"id":"window-7d","args":{"windows":{"key":"seven_day"}},"tooltip":["{windows.short}","{windows.used}%",["resets","{windows.resetStamp}"],"remaining","{windows.remaining}%"],"atoms":[{"label":"7d ","width":3},{"value":"windows.remaining","color":"fuel","width":4}]},
+      {"sep":"pipe"},
+      {"id":"burn","tooltip":["burn","{burn.rateText}%/h","5h-empty","~{burn.emptyAt}","{@tank.say}",["7d","{burn.sevenDayUsed}%","used"],"samples","{burn.samples}"],"atoms":[{"glyph":"tank","width":2},{"label":" ","width":1},{"value":"burn.rateText","color":"burn-heat","width":7},{"label":"→ ","width":2},{"value":"burn.emptyAt","width":6}]},
+      {"sep":"pipe"},
+      {"id":"tokens","tooltip":["in","{tokens.in}","out","{tokens.out}","cache-r","{tokens.cacheRead}","cache-w","{tokens.cacheWrite}",["cache-hit","{tokens.cacheHit}"],"total","{tokens.total}"],"atoms":[{"label":"Σ ","width":2},{"value":"tokens.total","width":9}]},
+      {"sep":"space"},
+      {"id":"cost","tooltip":["estimated","{cost.usd}","wall","{cost.wall}","api","{cost.api}"],"atoms":[{"value":"cost.usd","width":8}]},
+      {"sep":"space"},
+      {"id":"spend","tooltip":["spend-rate","{cost.rateText}","session","{cost.wall}","spent","{cost.usd}","(estimate)"],"atoms":[{"value":"cost.rateText","color":"spend","width":9}]},
+      {"sep":"space"},
+      {"id":"clock","tooltip":["session","{cost.wall}","api","{cost.api}","api-share","{cost.apiShare}%"],"atoms":[{"label":"⏱ ","width":2},{"value":"cost.wall","width":7}]},
+      {"sep":"space"},
+      {"id":"cache","tooltip":["cache","{cache.state}",["{cache.left}","left"],"TTL","{cache.ttl}",["expired","{cache.expiredAt}","next-msg-rewrites-cache"]],"atoms":[{"glyph":"icon","color":"icon","width":2},{"label":" ","width":1},{"value":"cache.left","color":"hurry","width":5}]},
+      {"sep":"pipe"},
+      {"id":"session","action":"claudectl://copy/{session.id}","tooltip":["session","{session.id}","{session.copyHint}"],"atoms":[{"value":"session.name","color":"256:{session.hue}","width":22}]},
+      {"sep":"space"},
+      {"id":"pet","tooltip":["buddy","Lv.{pet.level}","{@face.label}","{pet.mood}","fed","{pet.fedK}k","tokens","alive","{pet.alive}","touched","{pet.lines}","lines"],"atoms":[{"glyph":"stage","width":2}]},
+      {"sep":"space"},
+      {"id":"churn","tooltip":["lines","added","{churn.added}","removed","{churn.removed}","net={churn.net}"],"atoms":[{"label":"+","color":"green","width":1},{"value":"churn.added","color":"green","width":5},{"label":"-","color":"red","width":1},{"value":"churn.removed","color":"red","width":6}]}
+    ] },
+    { "budget": 150, "items": [
+      {"id":"vim","tooltip":["vim","{modes.vim}"],"atoms":[{"value":"modes.vim","color":"vimc","width":6}]},
+      {"sep":"space"},
+      {"id":"thinking","tooltip":["thinking","enabled"],"atoms":[{"glyph":"thinking-on","width":2}]},
+      {"sep":"space"},
+      {"id":"fast","tooltip":["fast-mode","on"],"atoms":[{"glyph":"fast-on","width":2}]},
+      {"sep":"space"},
+      {"id":"agent","tooltip":["agent","{modes.agentName}"],"atoms":[{"glyph":{"on":"modes.agentShort","stops":[{"present":true,"glyph":"🤖"},{"glyph":""}]},"width":3},{"value":"modes.agentShort","width":12}]},
+      {"sep":"space"},
+      {"id":"style","tooltip":["output-style","{modes.style}"],"atoms":[{"glyph":{"on":"modes.style","stops":[{"present":true,"glyph":"🎨"},{"glyph":""}]},"width":3},{"value":"modes.style","width":11}]},
+      {"sep":"pipe"},
+      {"id":"branch","dress":"link","action":"{workspace.pathUrl}","atoms":[{"glyph":{"on":"workspace.branchShort","stops":[{"present":true,"glyph":"⑂"},{"glyph":""}]},"width":2},{"value":"workspace.branchShort","width":30}]},
+      {"sep":"space"},
+      {"id":"git","tooltip":["git",["ahead","{git.ahead}"],["behind","{git.behind}"],["staged","{git.staged}"],["modified","{git.modified}"],["untracked","{git.untracked}"],["conflicts","{git.conflicts}"],["stash","{git.stash}"],["{git.op}","in-progress"],"{@state.label}"],"atoms":[{"glyph":"state","color":"state","width":1},{"glyph":{"on":"git.ahead","stops":[{"present":true,"glyph":"↑"},{"glyph":""}]},"color":"green","width":1},{"value":"git.ahead","color":"green","width":3},{"glyph":{"on":"git.staged","stops":[{"present":true,"glyph":"●"},{"glyph":""}]},"color":"green","width":1},{"value":"git.staged","color":"green","width":3},{"glyph":{"on":"git.modified","stops":[{"present":true,"glyph":"✚"},{"glyph":""}]},"color":"yellow","width":1},{"value":"git.modified","color":"yellow","width":5}]},
+      {"sep":"pipe"},
+      {"id":"pr","dress":"link","action":"{pr.url}","atoms":[{"label":"🔗 PR #","color":"review","width":7},{"value":"pr.number","color":"review","width":6}]},
+      {"sep":"space"},
+      {"id":"ci","action":"{ci.checksUrl}","atoms":[{"label":"🚦 ","width":3},{"value":"ci.tally","color":"ci","width":6}]},
+      {"sep":"pipe"},
+      {"id":"cwd","dress":"link","action":"{workspace.pathUrl}","atoms":[{"glyph":{"on":"workspace.path","stops":[{"present":true,"glyph":"📁"}]},"width":2}]},
+      {"sep":"space"},
+      {"id":"logs","dress":"link","action":"{transcript.logsUrl}","atoms":[{"glyph":{"on":"transcript.logsUrl","stops":[{"present":true,"glyph":"[📒]"}]},"width":4}]},
+      {"sep":"space"},
+      {"id":"transcript","dress":"link","action":"{transcript.pathUrl}","atoms":[{"glyph":{"on":"transcript.path","stops":[{"present":true,"glyph":"[📜]"}]},"width":4}]},
+      {"sep":"space"},
+      {"id":"stale","tooltip":["rendered","{stale.stamp}",["payload-frozen","{stale.frozenFor}","(long-turn?)"]],"atoms":[{"value":"stale.hm","color":"mark","width":5}]}
+    ] }
+  ]
+};
 </script>
 <script>
 "use strict";
+/* the check above has already put the reason on the page */
+if (document.documentElement.getAttribute("data-stopped")) throw new Error("Moodline stopped: see the message on the page");
 /* ============================================================
    Moodline: the editing layer. Small classes, each with a
    render() method. No inline styles; state is expressed through
@@ -755,7 +1003,8 @@ const SAMPLE_READINGS = {
    shared file loaded above (statusline-contract.js, the same file
    the statusline runs on). This layer only edits the manifest and
    prints what the contract returns:
-     the preview      previewRows(manifest, SAMPLE_READINGS, now)  (lean D20)
+     the preview      layoutBar(manifest, sampleFor, now, platform): its
+                      text, and its segments' colors              (lean D20)
      the row meters   layoutBar(...).used and .budget              (lean §4)
      a new atom       newAtom(kind, ref, sample): suggested width  (lean D15)
      a new widget     insertWidget: the default separator          (lean D17)
@@ -778,6 +1027,81 @@ const STATE_VERSION = 3;            /* 2 was the pre-atom editor state (widgets[
 const LOG_MAX = 200;
 const CUSTOM = "(typed by hand)";   /* the action menu's entry for a template it doesn't list */
 const INLINE = "(inline set)";      /* the glyph menu's entry for a set written in the atom itself */
+const UNDO_MAX = 200;               /* changes kept for undo, in this page only: a reload forgets them */
+const TYPING_GAP = 1500;            /* ms: keystrokes in one field closer than this undo together */
+const TEXT_MAX = 1024 * 1024;       /* bytes, or characters pasted: a dashboard.json is a few KB, so more is a wrong pick */
+const TOO_BIG = "it is over 1 MB, and a dashboard.json is a few KB.";
+const DEPTH_MAX = 40;               /* lists and objects inside one another (the shipped bar: 10) */
+const FIELD_MAX = 10000;            /* characters one field takes */
+/* the three link platforms of the contract (isAllowedAction): id, the menu's
+   entry (told apart by its first 16 characters, all a phone shows), and the
+   words for a sentence */
+const PLATFORMS = [
+  ["windows", "Windows", "Windows"],
+  ["unix", "macOS/Linux + click handler", "macOS or Linux, with the click handler"],
+  ["other", "macOS/Linux, no handler", "macOS or Linux, without the click handler"]
+];
+
+/* ---------------- the sample, as each bar and computer would read it ----------------
+   SAMPLE_READINGS is one session on Windows. Two things change what a widget
+   reads there, and the preview must follow both:
+     1. the platform: folders and link addresses are written its way
+     2. the widget's own args: only the windows sensor takes any */
+
+/* onPlatform(value, platform, name): a sample value as that platform's engine gives it
+     a Windows folder         C:\Users\you\...             -> /home/you/...
+     a handler link, "unix"   claudectl://open/C:/Users/... -> claudectl://open/home/you/...
+     a handler link, "other"  open -> file:///home/you/...; any other verb -> null (nothing can run it)
+     session.copyHint         null on "other": nothing there copies
+   anything else is the same everywhere */
+function onPlatform(value, platform, name) {
+  if (platform === "windows" || value === null) return value;
+  if (Array.isArray(value)) return value.map(item => onPlatform(item, platform));
+  if (typeof value === "object") return Object.fromEntries(Object.keys(value).map(key => [key, onPlatform(value[key], platform, key)]));
+  if (typeof value !== "string") return value;
+  if (name === "copyHint" && platform === "other") return null;
+  const slug = text => text.replace("C--Users-you-", "-home-you-");           /* Claude Code's folder name for a project */
+  const link = /^claudectl:\/\/([a-z]+)\/C:\/Users(\/.*)$/.exec(value);
+  if (link && platform === "unix") return "claudectl://" + link[1] + "/home" + slug(link[2]);
+  if (link) return link[1] === "open" ? "file:///home" + slug(link[2]) : null;
+  return value.startsWith("C:\\Users\\") ? slug("/home" + value.slice(8).replace(/\\/g, "/")) : value;
+}
+const PLATFORM_SAMPLES = Object.fromEntries(PLATFORMS.map(entry => [entry[0], onPlatform(SAMPLE_READINGS, entry[0])]));
+
+/* the windows sensor's answer for each args.key it can be given (statusline.js,
+   windowsSensor): five_hour is the shared sample; seven_day is the same
+   session's other window (tests/webapp/contract.tests.js runs the engine's
+   sensor on the fixture payload and compares) */
+const SAMPLE_WINDOWS = {
+  five_hour: SAMPLE_READINGS.windows,
+  seven_day: { count: 2, key: "seven_day", short: "7d", used: 61.2, remaining: 39, resetStamp: "8/5 19:20" }
+};
+/* sampleFor(def, platform) -> the readings this one widget gets:
+     no args.windows.key  only the count, as the engine does
+     a key of the sample  that window
+     any other key        null: the sensor is absent */
+function sampleFor(def, platform) {
+  const readings = PLATFORM_SAMPLES[platform] || SAMPLE_READINGS;
+  const args = def && def.args && typeof def.args === "object" ? def.args.windows : null;
+  const key = args && typeof args === "object" ? args.key : "";
+  const windows = !key ? { count: SAMPLE_READINGS.windows.count } : Object.keys(SAMPLE_WINDOWS).includes(key) ? SAMPLE_WINDOWS[key] : null;
+  return Object.assign({}, readings, { windows });
+}
+/* a value of one rate-limit window prints nothing until the widget says which
+   window. An atom added or changed to one gets the 5-hour window, the one its
+   palette button shows, unless the widget already names its own. */
+function nameWindow(def, atom) {
+  const ref = typeof atom.value === "string" ? atom.value : "";
+  if (!ref.startsWith("windows.") || ref === "windows.count" || (def.args && def.args.windows)) return;
+  def.args = Object.assign({}, def.args, { windows: { key: "five_hour" } });
+}
+
+/* the platform to start with, from what the browser says it runs on; a
+   browser that says nothing gets the contract's own default */
+function guessPlatform(nav) {
+  const told = [(nav.userAgentData || {}).platform, nav.platform, nav.userAgent].filter(Boolean).join(" ");
+  return !/\bwin(dows|32|64)/i.test(told) && /mac|linux|x11|cros|android|iphone|ipad/i.test(told) ? "unix" : "windows";
+}
 
 /* ---------------- utils ---------------- */
 
@@ -790,6 +1114,13 @@ const esc = text => String(text).replace(/[&<>"']/g, character => (
 const copyOf = value => JSON.parse(JSON.stringify(value));
 const isWholeCells = value => Number.isInteger(value) && value > 0;
 const isSep = item => !!item && typeof item.sep === "string";      /* a row item is a separator or a widget */
+/* scroll `view` itself, never the page, so that `el` inside it can be seen */
+function showInside(view, el) {
+  if (!view || !el) return;
+  const box = el.getBoundingClientRect(), frame = view.getBoundingClientRect();
+  if (box.left < frame.left || box.right > frame.right) view.scrollLeft += box.left - frame.left - 24;
+  if (box.top < frame.top || box.bottom > frame.bottom) view.scrollTop += box.top - frame.top;
+}
 const plural = (count, word) => count + " " + word + (count === 1 ? "" : "s");
 
 /* history entries are stamped with the local time (HH:MM) */
@@ -801,9 +1132,59 @@ function stamp() {
 /* Draw text as one box per grapheme, each exactly its cell width
    (CSS sizes [data-w] boxes in ch). Browsers don't draw emoji at 2ch, so
    without the boxes the preview would drift from what the terminal prints.
-   The split and the widths are the contract's (graphemes, cellWidth). */
-function cellsHtml(text) {
-  return graphemes(text).map(grapheme => '<span class="cell" data-w="' + cellWidth(grapheme) + '">' + esc(grapheme) + "</span>").join("");
+   The split and the widths are the contract's (graphemes, cellWidth).
+   paint (optional): widgetPaint's list, one entry per character of text;
+   `from` is where in that list this text starts. */
+function cellsHtml(text, paint, from) {
+  let at = from || 0;
+  return graphemes(text).map(grapheme => {
+    const look = (paint && paint[at]) || {};
+    at += grapheme.length;
+    return '<span class="cell" data-w="' + cellWidth(grapheme) + '"' + (look.color ? ' data-color="' + look.color + '"' : "") + (look.link ? " data-link" : "") + ">" + esc(grapheme) + "</span>";
+  }).join("");
+}
+
+/* ---------------- color: what the engine's paint does ----------------
+   The contract says which color each segment has; only the engine turns a
+   color into escape codes (statusline.js: sgrPair, paintWidget). These two
+   say the same thing as data, for the stylesheet. The webapp test paints the
+   shipped bar with the engine and compares every character. */
+
+/* a segment's color as [data-color]: a name the engine knows, 256:N, or ""
+   (the terminal's own). A link without a color of its own is cyan. */
+function paintOf(color, linked) {
+  if (COLOR_NAMES.includes(color)) return color;
+  const xterm = /^256:(\d{1,3})$/.exec(color);
+  if (xterm) return Number(xterm[1]) < 256 ? "256:" + Number(xterm[1]) : "";
+  return linked ? "cyan" : "";
+}
+/* widgetPaint(widget) -> [{ color, link }], one per character of the widget's
+   text up to its bare padding. In a link, only the stretch from the first to
+   the last visible character is painted and underlined. */
+function widgetPaint(widget) {
+  const linked = widget.dress === "link", printed = widget.segments.map(segment => segment.text).join("");
+  const first = printed.search(/\S/), end = printed.trimEnd().length;
+  let at = 0;
+  return widget.segments.flatMap(segment => segment.text.split("").map(() => {
+    const inside = !widget.uri || (at >= first && at < end);
+    at++;
+    return inside ? { color: paintOf(segment.color, linked), link: linked } : { color: "", link: false };
+  }));
+}
+/* xtermRules() -> the stylesheet rules for 256:N, the fixed palette every
+   terminal shares: 16 basic colors, a 6x6x6 cube, 24 greys. As rules, not
+   style attributes: the page writes none. */
+function xtermRules() {
+  const basic = ["#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
+    "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"];
+  const level = step => (step === 0 ? 0 : 55 + step * 40);
+  const colorOf = index => {
+    if (index < 16) return basic[index];
+    const grey = 8 + (index - 232) * 10, cube = index - 16;
+    const parts = index >= 232 ? [grey, grey, grey] : [level(Math.floor(cube / 36)), level(Math.floor(cube / 6) % 6), level(cube % 6)];
+    return "rgb(" + parts.join(",") + ")";
+  };
+  return Array.from({ length: 256 }, (unused, index) => '.cell[data-color="256:' + index + '"] { color: ' + colorOf(index) + "; }");
 }
 
 /* text with its spaces made visible, for a separator's menu entry */
@@ -869,9 +1250,38 @@ const widgetIdsOf = manifest => manifest.rows.flatMap(rowDef => rowDef.items.fil
 /* every separator type its rows place, in row order (repeats included) */
 const separatorTypesPlaced = manifest => manifest.rows.flatMap(rowDef => rowDef.items.filter(isSep).map(item => item.sep));
 
-/* The preview's lines: previewRows and nothing else (lean D20). */
-function previewLines(manifest, now) {
-  return previewRows(manifest, SAMPLE_READINGS, now);
+/* checkBar(manifest) -> { ok: true } | { ok: false, reason }
+   Whether the page may hold this bar: the contract's validateManifest, sizes
+   and all, plus one limit of the page's own. The page writes the bar out
+   indented and walks its tooltips, and a few thousand lists inside one
+   another overflow the stack while doing it. */
+function checkBar(manifest) {
+  const open = [[manifest, 0]];
+  while (open.length) {
+    const [value, depth] = open.pop();
+    if (depth > DEPTH_MAX) return { ok: false, reason: "it has lists nested more than " + DEPTH_MAX + " deep" };
+    if (value && typeof value === "object") Object.keys(value).forEach(key => open.push([value[key], depth + 1]));
+  }
+  return validateManifest(manifest);
+}
+
+/* does any row hold anything? */
+const isEmptyBar = manifest => manifest.rows.every(rowDef => rowDef.items.length === 0);
+
+/* The rows that print a line, straight from the contract's one row walk
+   (lean D20): [[{ id, text, paint }, ...], ...], id null for a separator.
+   layoutBar itself, not previewRows: that takes one set of readings for the
+   whole bar, and here each widget has its own (sampleFor), as in the engine. */
+function previewItems(manifest, now, platform) {
+  return layoutBar(manifest, def => sampleFor(def, platform), now, platform)
+    .filter(row => row.items.length > 0)
+    .map(row => row.items.map(item => (item.kind === "widget"
+      ? { id: item.def.id, text: item.widget.text, paint: widgetPaint(item.widget) }
+      : { id: null, text: item.text, paint: [] })));
+}
+/* the same rows as plain text */
+function previewLines(manifest, now, platform) {
+  return previewItems(manifest, now, platform).map(items => items.map(item => item.text).join(""));
 }
 
 /* The export: the editor's state as the manifest file's text (toManifest). */
@@ -959,35 +1369,62 @@ function addRowsBelow(bar, incoming) {
      { ok: true, manifest, summary, renamed, dropped }  the bar to show next
    1. parse the text
    2. validate the whole manifest (one reason, the same as the engine's)
-   3. replace: the file becomes the bar | add: addRowsBelow
+   3. replace: the file becomes the bar | add: addRowsBelow, and the two
+      together must be valid as well (each may be within the size limits when
+      both are not)
    4. dropped: the imported widgets whose action can never be a link (a
       scheme or claudectl verb outside the contract's list: disallowedActions,
       grill 2026-12-16 Q1). They still import and print; they just won't click,
       and importApply names each one so a dead click has a reason. */
 function importManifest(bar, text, replace) {
   if (!String(text).trim()) return { ok: false, message: "nothing to import: paste a dashboard.json first." };
+  if (text.length > TEXT_MAX) return { ok: false, message: "import rejected:\n  ! " + TOO_BIG };
   let doc;
   try { doc = JSON.parse(text); }
   catch (error) { return { ok: false, message: "import rejected:\n  ! not JSON: " + error.message }; }
-  const check = validateManifest(doc);
+  const check = checkBar(doc);
   if (!check.ok) return { ok: false, message: "import rejected:\n  ! " + check.reason };
   const incoming = fromManifest(doc).manifest;
   const merged = replace ? { manifest: incoming, renamed: [] } : addRowsBelow(bar, incoming);
+  const whole = checkBar(toManifest(merged));
+  if (!whole.ok) return { ok: false, message: "import rejected, because with its rows below yours the bar would not be valid:\n  ! " + whole.reason };
   return { ok: true, manifest: merged.manifest, renamed: merged.renamed, dropped: disallowedActions(incoming),
     summary: plural(widgetIdsOf(incoming).length, "widget") + " in " + plural(incoming.rows.length, "row") };
 }
 
 /* ---------------- StateStore: ALL persistence goes through here ----------------
    localStorage today; a remote backend tomorrow. Swap the internals,
-   keep load()/save()/clear() and the app never notices. */
+   keep the methods and the app never notices.
+   A saved bar the page can't open is moved aside, not deleted: setAside keeps
+   it under a second name until dropAside, so a reload is safe and the bar is
+   still there to repair. */
 class StateStore {
-  constructor(key) { this.key = key; }
+  constructor(key) { this.key = key; this.kept = null; }
+  /* aside = { reason, text } */
+  setAside(aside) {
+    this.kept = aside;                                  /* in this page at least, should storage refuse */
+    this.clear();
+    try { localStorage.setItem(this.key + ".aside", JSON.stringify(aside)); } catch (error) {}
+  }
+  aside() {
+    if (this.kept) return this.kept;
+    try {
+      const aside = JSON.parse(localStorage.getItem(this.key + ".aside"));
+      if (aside && typeof aside.text === "string") this.kept = { reason: String(aside.reason), text: aside.text };
+    } catch (error) {}
+    return this.kept;
+  }
+  dropAside() {
+    this.kept = null;
+    try { localStorage.removeItem(this.key + ".aside"); } catch (error) {}
+  }
   /* -> the saved state | undefined (nothing saved) | null (saved, unreadable) */
   load() {
     let text;
     try { text = localStorage.getItem(this.key); }
     catch (error) { return undefined; }                 /* storage blocked: act as if empty */
     if (text === null) return undefined;
+    this.raw = text;                                    /* what setAside is given when nothing in it can be read */
     try { return JSON.parse(text); }
     catch (error) { return null; }
   }
@@ -1009,6 +1446,7 @@ function defaultState() {
   return {
     schemaVersion: STATE_VERSION,
     manifest: fromManifest(defaultManifest()).manifest,
+    platform: guessPlatform(navigator),   /* whose link addresses the page shows (PLATFORMS); not part of the bar */
     log: [],            /* [{time,msg}] newest LAST (render reverses) */
     selectedId: null,   /* the widget in the editor, or null */
     targetRow: 0        /* with nothing selected: the row a palette atom starts a widget on */
@@ -1020,18 +1458,52 @@ function defaultState() {
    not re-rendered while they type: it gets updateDerived() instead, which
    patches read-outs and leaves every field alone (App.renderLive). */
 
-/* The preview: previewRows and nothing else (lean D20). Each string is one
-   terminal row; this view only puts every grapheme in a cell-wide box. */
+/* The preview: previewItems and nothing else (lean D20). Each row is one
+   terminal line; this view only puts every grapheme in a cell-wide box, in
+   the color it prints, and marks the widget being edited. */
 class PreviewView {
-  constructor(app) { this.app = app; this.el = $("#bar"); this.shown = null; }
-  render() {
-    const lines = previewLines(this.app.manifest, Date.now());
-    $("#bar-empty").hidden = lines.length > 0;
-    const text = lines.join("\n");
-    if (text === this.shown) return;                /* the once-a-second tick usually changes nothing */
-    this.shown = text;
-    this.el.innerHTML = lines.map(line => '<div class="bar__line" role="img" aria-label="' + esc(line) + '">' + cellsHtml(line) + "</div>").join("");
+  constructor(app) {
+    this.app = app; this.el = $("#bar"); this.shown = null; this.followed = null;
+    /* added rule by rule: text written into a style element would be refused by the
+       built page's security policy, which only knows the styles it was built with */
+    const sheet = $("style").sheet;
+    xtermRules().forEach(rule => sheet.insertRule(rule, sheet.cssRules.length));
   }
+  render() {
+    const app = this.app, selectedId = app.state.selectedId;
+    const rows = previewItems(app.manifest, Date.now(), app.state.platform);
+    $("#bar-empty").hidden = rows.length > 0;
+    this.el.hidden = rows.length === 0;
+    const html = rows.map(items => '<div class="bar__line" role="img" aria-label="' + esc(items.map(item => item.text).join("")) + '">' +
+      items.map(item => (item.id === null ? cellsHtml(item.text)
+        : '<span class="bar__widget" data-selected="' + (item.id === selectedId) + '">' + cellsHtml(item.text, item.paint) + "</span>")).join("") + "</div>").join("");
+    if (html !== this.shown) {                      /* the once-a-second tick usually changes nothing */
+      this.shown = html;
+      this.el.innerHTML = html;
+    }
+    /* a newly selected widget is scrolled into the bar's own view (a phone shows
+       a third of a row). Once, so a scroll by hand afterwards is left alone. */
+    if (selectedId !== this.followed) {
+      this.followed = selectedId;
+      showInside(this.el, this.el.querySelector('[data-selected="true"]'));
+    }
+  }
+}
+
+/* The tools under the bar: undo, redo, and whose link addresses to show */
+class DockView {
+  constructor(app) {
+    this.app = app; this.el = $("#platform");
+    this.el.innerHTML = optionsHtml(PLATFORMS, app.state.platform);
+  }
+  render() {
+    /* aria-disabled, not disabled: a button that goes dead while it has the
+       keyboard would swallow the next Ctrl+Z */
+    $("#undo").setAttribute("aria-disabled", String(this.app.undone.length === 0));
+    $("#redo").setAttribute("aria-disabled", String(this.app.redone.length === 0));
+    this.el.value = this.app.state.platform;
+  }
+  updateDerived() { this.render(); }
 }
 
 /* The rows panel: every row's items in array order (lean D16, D17).
@@ -1040,15 +1512,18 @@ class PreviewView {
      + buttons       between items and at both edges: add a separator there
    The meter is layoutBar's own used and budget (lean §4). */
 class RowsView {
-  constructor(app) { this.app = app; this.el = $("#rows"); }
+  constructor(app) { this.app = app; this.el = $("#rows"); this.followed = null; }
   meterText(row) {
     return row.used + " / " + row.budget + " cells" + (row.used > row.budget ? ", over budget by " + (row.used - row.budget) : "");
   }
   render() {
     const app = this.app, manifest = app.manifest;
-    const layout = layoutBar(manifest, () => SAMPLE_READINGS, 0);
+    const layout = app.layout();
     const types = Object.keys(manifest.separators).map(name => [name, name + "  " + visibleSpaces(manifest.separators[name].text)]);
     const newHere = app.state.selectedId === null ? app.targetRow() : -1;
+    /* on a phone each strip scrolls sideways: a redraw must not send it back to its start */
+    const strips = () => Array.from(this.el.querySelectorAll(".strip__items"));
+    const scrolled = strips().map(strip => strip.scrollLeft);
     this.el.innerHTML = manifest.rows.map((rowDef, row) => {
       const over = layout[row].used > layout[row].budget;
       const address = position => ' data-row="' + row + '" data-pos="' + position + '"';
@@ -1083,10 +1558,16 @@ class RowsView {
         (rowDef.items.length ? "" : '<span class="strip__vacant">empty row: prints no line</span>') + "</div></div>";
     }).join("") +
       '<div class="strip__row"><button class="btn" data-act="row-add" data-k="row-add">+ add row</button></div>';
+    strips().forEach((strip, row) => { strip.scrollLeft = scrolled[row] || 0; });
+    if (app.state.selectedId !== this.followed) {
+      this.followed = app.state.selectedId;
+      const chip = this.el.querySelector('.chip[data-selected="true"]');
+      if (chip) showInside(chip.parentElement, chip);
+    }
   }
   /* while a budget is being typed: only the meters move */
   updateDerived() {
-    const layout = layoutBar(this.app.manifest, () => SAMPLE_READINGS, 0);
+    const layout = this.app.layout();
     this.el.querySelectorAll(".bar__meter").forEach(meter => {
       const row = layout[Number(meter.dataset.row)];
       if (!row) return;
@@ -1098,25 +1579,33 @@ class RowsView {
 }
 
 /* The atom palette, built from CATALOG and the sample readings (lean D18).
-   The lists never change, so they are drawn once (their open/closed groups
-   and the typed label survive every edit); only the "adds to" line moves. */
+   The lists are drawn once, and the values again when the platform changes
+   (their samples hold folders); open groups and the typed label survive every
+   edit. Otherwise only the "adds to" line moves. */
 class PaletteView {
   constructor(app) {
     this.app = app;
     this.el = $("#palette");
-    $("#palette-values").innerHTML = READINGS.map(group =>
-      '<details class="palette__sensor"><summary class="palette__summary">' + esc(group.sensor) + ' <span class="palette__count">(' + group.names.length + ")</span></summary>" +
-      '<div class="palette__items">' + group.names.map(name => {
-        const sample = formatValue(name, SAMPLE_READINGS);
-        return '<button class="palette__atom" data-kind="value" data-act="atom-add" data-atom-kind="value" data-ref="' + esc(name) + '" aria-label="add value ' + esc(name) + (sample ? ", sample " + esc(sample) : ", empty in the sample") + '">' +
-          esc(name.slice(group.sensor.length + 1)) + ' <span class="palette__sample">' + (sample ? esc(sample) : "(empty)") + "</span></button>";
-      }).join("") + "</div></details>").join("");
+    this.platform = null;                       /* the one the values are drawn for */
     $("#palette-glyphs").innerHTML = GLYPH_SETS.map(id =>
       '<button class="palette__atom" data-kind="glyph" data-act="atom-add" data-atom-kind="glyph" data-ref="' + esc(id) + '" title="reads ' + esc(CATALOG.glyphSets[id].on) + '" aria-label="add glyph set ' + esc(id) + ", reads " + esc(CATALOG.glyphSets[id].on) + '">' +
       esc(glyphsOfSet(CATALOG.glyphSets[id])) + ' <span class="palette__sample">' + esc(id) + "</span></button>").join("");
     $("#color-list").innerHTML = COLOR_NAMES.concat(COLOR_SETS).map(name => '<option value="' + esc(name) + '">').join("");
   }
+  renderValues() {
+    this.platform = this.app.state.platform;
+    const sampleReadings = this.app.sample();
+    const open = Array.from(this.el.querySelectorAll("details[open]"), group => group.dataset.sensor);
+    $("#palette-values").innerHTML = READINGS.map(group =>
+      '<details class="palette__sensor" data-sensor="' + esc(group.sensor) + '"' + (open.includes(group.sensor) ? " open" : "") + '><summary class="palette__summary">' + esc(group.sensor) + ' <span class="palette__count">(' + group.names.length + ")</span></summary>" +
+      '<div class="palette__items">' + group.names.map(name => {
+        const sample = formatValue(name, sampleReadings);
+        return '<button class="palette__atom" data-kind="value" data-act="atom-add" data-atom-kind="value" data-ref="' + esc(name) + '" aria-label="add value ' + esc(name) + (sample ? ", sample " + esc(sample) : ", empty in the sample") + '">' +
+          esc(name.slice(group.sensor.length + 1)) + ' <span class="palette__sample">' + (sample ? esc(sample) : "(empty)") + "</span></button>";
+      }).join("") + "</div></details>").join("");
+  }
   render() {
+    if (this.platform !== this.app.state.platform) this.renderValues();
     const found = this.app.selected();
     $("#palette-target").textContent = found
       ? "an atom you pick is added to widget \"" + found.widget.id + "\""
@@ -1166,8 +1655,8 @@ class EditorView {
       '<label class="check"><input type="checkbox" data-change="widget-hide" data-k="widget-hide"' + (def.hideAbsent === true ? " checked" : "") + '> hide when there is no data <span class="field__hint">(blank cells instead of the placeholder)</span></label>' +
       field("sensor arguments (JSON), e.g. {\"windows\":{\"key\":\"seven_day\"}}",
         '<input type="text" class="field__input" data-change="widget-args" data-k="widget-args" value="' + esc(def.args === undefined ? "" : JSON.stringify(def.args)) + '">') +
-      '<h3 class="editor__subtitle">the link address the terminal gets</h3>' +
-      '<div class="editor__uri" id="editor-uri"></div>';
+      '<h3 class="editor__subtitle">the link address the terminal gets on ' + esc(PLATFORMS.find(entry => entry[0] === app.state.platform)[2]) + "</h3>" +
+      '<div class="editor__uri" id="editor-uri"></div><p class="editor__uri-note" id="editor-uri-note" hidden></p>';
     this.updateDerived();
   }
   /* The action menu's entries for a widget: the catalog's actions, plus
@@ -1227,23 +1716,27 @@ class EditorView {
   updateDerived() {
     const app = this.app, found = app.selected();
     if (!found || !$("#editor-preview")) return;
-    const def = found.widget, manifest = app.manifest, now = Date.now();
-    const whole = resolveWidget(def, manifest, SAMPLE_READINGS, now);
-    $("#editor-preview").innerHTML = cellsHtml(whole.text);
+    const def = found.widget, manifest = app.manifest, now = Date.now(), platform = app.state.platform;
+    const resolveOn = name => resolveWidget(def, manifest, sampleFor(def, name), now, name);
+    const whole = resolveOn(platform), paint = widgetPaint(whole);
+    $("#editor-preview").innerHTML = cellsHtml(whole.text, paint);
     const faces = atomTexts(def, whole.text);
     const pick = this.el.querySelector('[data-change="widget-action-pick"]');
     if (pick && document.activeElement !== pick) pick.innerHTML = this.actionOptions(def);
     const sensors = sensorsOf(def);
-    const missing = sensors.filter(id => !Object.keys(SAMPLE_READINGS).includes(id));
+    const readings = sampleFor(def, platform);
+    const missing = sensors.filter(id => !Object.keys(readings).includes(id) || readings[id] === null);
+    const noWindow = sensors.includes("windows") && readings.windows && !readings.windows.key;
     $("#editor-meta").textContent = plural(widgetWidth(def), "cell") + " · item " + (found.position + 1) + " of row " + (found.row + 1) +
       (sensors.length ? " · reads " + sensors.join(", ") : " · reads no sensor") +
       (missing.length ? " · no sample data for " + missing.join(", ") : "") +
+      (noWindow ? " · names no rate-limit window in its sensor arguments, so only windows.count has a value" : "") +
       (whole.state === "placeholder" ? " · no data: shows the placeholder" : whole.state === "hidden" ? " · no data: hidden" : "");
     def.atoms.forEach((atom, index) => {
       const face = this.el.querySelector('[data-face="' + index + '"]');
-      if (face) face.innerHTML = cellsHtml(faces[index]);
+      if (face) face.innerHTML = cellsHtml(faces[index], paint, faces.slice(0, index).join("").length);
       const fit = this.el.querySelector('[data-act="atom-fit"][data-atom="' + index + '"]');
-      const suggested = suggestedWidth(atom, SAMPLE_READINGS);
+      const suggested = suggestedWidth(atom, app.sample());
       if (fit) {
         fit.hidden = atom.width === suggested;
         fit.textContent = "use " + suggested;
@@ -1253,6 +1746,13 @@ class EditorView {
     $("#editor-uri").textContent = whole.uri
       ? whole.uri + "  (" + whole.uri.length + " characters" + (whole.dress === "link" ? ", styled as a link" : "") + ")"
       : "none: this widget has no tooltip and no action" + (def.dress === "link" ? ", so the link style shows nothing" : "");
+    /* without the handler a link can only be one the terminal opens by itself:
+       say what this platform leaves out, or a dead click has no reason */
+    const note = $("#editor-uri-note");
+    const needsHandler = platform === "other" && !whole.action && resolveOn("unix").action !== "";
+    note.textContent = needsHandler ? "the action is left out here: only the click handler can run it."
+      : whole.tooltip && whole.action && whole.uri === whole.action ? "the tooltip is left out here: without the click handler an address can carry the action or the tooltip, not both." : "";
+    note.hidden = note.textContent === "";
   }
 }
 
@@ -1278,7 +1778,7 @@ class SettingsView {
           '<button class="btn btn--ghost btn--mini" data-act="sep-type-remove" data-sep="' + esc(name) + '" data-k="sep-type-remove:' + esc(name) + '"' + (inUse.has(name) ? ' disabled title="in use"' : ' title="remove this type"') + ' aria-label="remove separator type ' + esc(name) + '">&#10005;</button></div>';
       }).join("") +
       '<div class="rows__item"><input type="text" class="field__input" id="sep-new-name" data-k="sep-new-name" placeholder="name" aria-label="new separator type: name">' +
-      '<input type="text" class="field__input" id="sep-new-text" data-k="sep-new-text" placeholder="text, e.g. &quot; · &quot;" aria-label="new separator type: text">' +
+      '<input type="text" class="field__input" id="sep-new-text" maxlength="10000" data-k="sep-new-text" placeholder="text, e.g. &quot; · &quot;" aria-label="new separator type: text">' +
       '<button class="btn" data-act="sep-type-add" data-k="sep-type-add">+ add type</button></div>';
   }
   /* while a separator's text is being typed: only its measured width moves */
@@ -1288,6 +1788,17 @@ class SettingsView {
       const type = separators[readout.dataset.sepWidth];
       if (type) readout.textContent = plural(type.width, "cell");
     });
+  }
+}
+
+/* The notice about a saved bar that could not be opened (loadState) */
+class RescueView {
+  constructor(app) { this.app = app; this.el = $("#rescue"); }
+  render() {
+    const aside = this.app.store.aside();
+    this.el.hidden = !aside;
+    if (aside) $("#rescue-text").textContent = "the bar saved in this browser could not be opened: " + aside.reason +
+      ". it is not lost. put it in the import box to repair it there, or download it. it is kept until you discard it.";
   }
 }
 
@@ -1335,18 +1846,27 @@ class ExportView {
 class App {
   constructor() {
     this.store = new StateStore("actionmoji.v2");
-    this.startNotice = "";
     this.state = this.loadState();
+    this.refused = false;             /* the last mutate was taken back (see there) */
+    this.undone = [];                 /* the states undo goes back to, oldest first (see remember) */
+    this.redone = [];                 /* the states redo goes forward to */
+    this.typing = null;               /* { field, at }: the keystroke the last undo step came from */
     this.preview = new PreviewView(this);
     this.editor = new EditorView(this);
-    this.views = [this.preview, new RowsView(this), new PaletteView(this), this.editor, new SettingsView(this), new LogView(this), new ExportView(this)];
+    this.views = [this.preview, new DockView(this), new RescueView(this), new RowsView(this), new PaletteView(this), this.editor, new SettingsView(this), new LogView(this), new ExportView(this)];
     this.statusTimer = null;
     this.renderTimer = null;
     this.focusAfterRender = null;
+    this.bringAfterRender = null;     /* a selector to scroll to once the redraw is done */
     this.pressedAt = 0;               /* when a pointer press began, 0 when none is held */
     this.bindEvents();
-    this.renderAll();
-    if (this.startNotice) this.toast(this.startNotice, "warn", 15000);
+    /* a saved bar can pass the check and still be more than a view can draw:
+       it must not stop the page now, nor on every later visit */
+    try { this.renderAll(); }
+    catch (error) {
+      this.state = this.startOver("it could not be drawn (" + error.message + ")", this.state);
+      this.renderAll();
+    }
     setInterval(() => this.preview.render(), 1000);   /* placeholder animation (D13) */
   }
 
@@ -1354,8 +1874,11 @@ class App {
        nothing saved                       -> an empty bar, no message
        a saved bar this page can open      -> that bar (repaired by fromManifest)
        anything else (the pre-atom shape with widgets[], another editor
-       version, unreadable JSON)           -> discarded, with a status message
-                                              and a history entry naming why
+       version, unreadable JSON, a bar over the contract's size limits)
+                                           -> an empty bar; the saved one is set
+                                              aside, with a notice naming why
+     checkBar comes before anything lays the bar out, so a bar too big
+     to draw is never drawn.
      Nothing here may throw: a bad save must never stop the page loading. */
   loadState() {
     const saved = this.store.load();
@@ -1364,11 +1887,12 @@ class App {
     try {
       if (saved.schemaVersion !== STATE_VERSION) reason = "it was made by an older version of this page, before widgets were built from atoms";
       else {
-        const check = validateManifest(saved.manifest);
+        const check = checkBar(saved.manifest);
         if (check.ok) {
           return {
             schemaVersion: STATE_VERSION,
             manifest: fromManifest(saved.manifest).manifest,
+            platform: PLATFORMS.some(entry => entry[0] === saved.platform) ? saved.platform : guessPlatform(navigator),
             log: Array.isArray(saved.log) ? saved.log.filter(entry => entry && typeof entry.msg === "string") : [],
             selectedId: typeof saved.selectedId === "string" ? saved.selectedId : null,
             targetRow: Number.isInteger(saved.targetRow) ? saved.targetRow : 0
@@ -1377,10 +1901,17 @@ class App {
         reason = check.reason;
       }
     } catch (error) { /* not an object at all: the first reason stands */ }
-    this.store.clear();
+    return this.startOver(reason, saved);
+  }
+  /* set a saved state aside and give an empty one. What is kept is the bar as
+     a dashboard.json where there is one, else the saved text as it was. */
+  startOver(reason, saved) {
+    let text = String(this.store.raw || "");
+    try { if (saved.manifest && typeof saved.manifest === "object") text = JSON.stringify(saved.manifest, null, 2); }
+    catch (error) { /* not an object, or nested too deeply to write out: the text as it was */ }
+    this.store.setAside({ reason, text });
     const fresh = defaultState();
-    fresh.log.push({ time: stamp(), msg: "discarded the saved bar: " + reason });
-    this.startNotice = "the bar saved in this browser could not be opened and was discarded: " + reason + ". starting from an empty bar.";
+    fresh.log.push({ time: stamp(), msg: "set the saved bar aside: " + reason });
     return fresh;
   }
 
@@ -1388,13 +1919,71 @@ class App {
        live: true   the user is typing in a field: draw around it now (renderLive)
        otherwise    a full redraw, a moment later (scheduleRender)
      focus: the data-k of the control that should hold the keyboard afterwards
-     (a list: the first one that exists and is enabled wins). */
+     (a list: the first one that exists and is enabled wins).
+     A change that leaves the bar invalid (a width, a row or a count over the
+     contract's limits) is taken back before it is saved or drawn, with the
+     contract's reason on screen. -> true when the change was kept */
   mutate(change, options) {
+    const before = this.snapshot(), log = this.state.log.slice();
     change(this.state);
+    const check = checkBar(toManifest(this.state));
+    this.refused = !check.ok;
+    if (this.refused) {
+      this.restore(before);
+      this.state.log = log;
+      this.toast("not changed: " + check.reason + ".", "err", 8000);
+      if (!(options && options.live)) this.scheduleRender();       /* a menu goes back to what the bar holds */
+      return false;
+    }
+    this.remember(before, options && options.live ? document.activeElement : null);
     this.showSaved(this.store.save(this.state));
     if (options && options.live) this.renderLive();
     else this.scheduleRender(options && options.focus);
+    return true;
   }
+  /* -------- undo and redo --------
+     A step is the bar as it was before a change, with the widget that was
+     being edited. Only a change to the bar makes one: selecting a widget or
+     picking a platform does not. Typing in one field is one step until a
+     pause (TYPING_GAP), so undo takes back a word, not a letter. */
+  snapshot() {
+    return { manifest: JSON.stringify(this.manifest), selectedId: this.state.selectedId, targetRow: this.state.targetRow };
+  }
+  restore(step) {
+    this.state.manifest = JSON.parse(step.manifest);
+    this.state.selectedId = step.selectedId;
+    this.state.targetRow = step.targetRow;
+  }
+  remember(before, field) {
+    if (before.manifest === JSON.stringify(this.manifest)) return;
+    const now = Date.now(), last = this.typing;
+    this.typing = field ? { field, at: now } : null;
+    this.redone = [];
+    if (field && last && last.field === field && now - last.at < TYPING_GAP) return;
+    this.undone.push(before);
+    if (this.undone.length > UNDO_MAX) this.undone.shift();
+  }
+  travel(from, to, word) {
+    const step = from.pop();
+    if (!step) { this.toast("nothing to " + word, "warn"); return; }
+    to.push(this.snapshot());
+    this.typing = null;
+    this.restore(step);
+    this.note(word === "undo" ? "undid a change" : "redid a change");
+    this.showSaved(this.store.save(this.state));
+    this.scheduleRender();
+    this.toast(word === "undo" ? "undid the last change" : "redid the change", "ok", 1500);
+  }
+  undo() { this.travel(this.undone, this.redone, "undo"); }
+  redo() { this.travel(this.redone, this.undone, "redo"); }
+  /* text the bar does not hold yet belongs to the browser's own undo: the
+     import box, a new label, an id not yet left, a width that was refused */
+  static holdsUnsavedText(el) {
+    if (!el || !/^(INPUT|TEXTAREA)$/.test(el.tagName) || /^(checkbox|radio|file)$/.test(el.type) || el.readOnly) return false;
+    if (el.dataset.input) return el.getAttribute("aria-invalid") === "true";
+    return el.value !== el.defaultValue;
+  }
+
   /* The autosave failed (storage full or blocked): say so in a notice that
      stays until a later save succeeds. Without it a bar too big to store
      would be gone on reload with no word; export is the way to keep it. */
@@ -1436,8 +2025,15 @@ class App {
         if (control.select && /^(text|number)$/.test(control.type)) control.select();   /* as a Tab into it would */
         break;
       }
+      if (this.bringAfterRender) $(this.bringAfterRender).scrollIntoView({ block: "start" });
+      this.bringAfterRender = null;
     };
     this.renderTimer = setTimeout(redraw, 0);
+  }
+
+  /* where the panels are stacked, the one a click leads to is far below it */
+  bring(selector) {
+    if (window.matchMedia("(max-width: 1100px)").matches) this.bringAfterRender = selector;
   }
 
   toast(message, tone, milliseconds) {
@@ -1456,6 +2052,10 @@ class App {
 
   /* -------- lookups -------- */
   get manifest() { return this.state.manifest; }
+  /* the sample readings on the chosen platform; a widget's own: sampleFor */
+  sample() { return PLATFORM_SAMPLES[this.state.platform]; }
+  /* the contract's row walk at rest: each row's used cells and budget */
+  layout() { return layoutBar(this.manifest, def => sampleFor(def, this.state.platform), 0, this.state.platform); }
   /* the widget being edited: { row, position, widget } or null */
   selected() {
     const id = this.state.selectedId;
@@ -1499,16 +2099,18 @@ class App {
                                  separator beside a widget neighbour), and the
                                  new widget becomes the selected one */
   addAtom(kind, ref) {
-    const atom = newAtom(kind, ref, SAMPLE_READINGS);
+    const atom = newAtom(kind, ref, this.sample());
     if (!atom) return;
     if (!this.selected() && !this.manifest.rows.length) { this.toast("add a row first: there is nowhere to put a widget", "err"); return; }
     this.mutate(state => {
       const found = this.selected();
-      if (found) { found.widget.atoms.push(atom); return; }
+      if (found) { found.widget.atoms.push(atom); nameWindow(found.widget, atom); return; }
       const row = this.targetRow();
       const base = kind === "label" ? "label" : kind === "value" ? ref.split(".").pop() : ref;
       const id = uniqueName(base, widgetIdsOf(state.manifest));
-      state.manifest = insertWidget(state.manifest, row, state.manifest.rows[row].items.length, { id, atoms: [atom] });
+      const widget = { id, atoms: [atom] };
+      nameWindow(widget, atom);
+      state.manifest = insertWidget(state.manifest, row, state.manifest.rows[row].items.length, widget);
       state.selectedId = id;
       this.note("added widget " + id + " to row " + (row + 1));
     });
@@ -1517,9 +2119,9 @@ class App {
      new suggestion only while it still equals the old one (D15: a width the
      user typed is theirs) */
   retarget(atom, change) {
-    const untouched = atom.width === suggestedWidth(atom, SAMPLE_READINGS);
+    const untouched = atom.width === suggestedWidth(atom, this.sample());
     change(atom);
-    if (untouched) atom.width = suggestedWidth(atom, SAMPLE_READINGS);
+    if (untouched) atom.width = suggestedWidth(atom, this.sample());
     return untouched;
   }
 
@@ -1543,16 +2145,21 @@ class App {
   }
 
   /* -------- import --------
+     Three ways in, one path: the text box, a chosen file and a dropped one.
      importManifest (pure logic, above) parses, validates and merges; this
-     only reads the two controls, stores the result and reports it. A
-     separator type that had to come in under a new name is named in the
-     message and in the history. */
+     only reads the mode, stores the result and reports it. A separator type
+     that had to come in under a new name is named in the message and in the
+     history. An empty bar has nothing to add below, so there the file simply
+     becomes the bar, settings included. */
+  importReplaces() {
+    return isEmptyBar(this.manifest) || (document.querySelector('input[name="import-mode"]:checked') || {}).value === "replace";
+  }
   importApply() {
     const out = $("#import-errors");
     out.className = "import__errors";
-    const replace = (document.querySelector('input[name="import-mode"]:checked') || {}).value === "replace";
+    const replace = this.importReplaces();
     const result = importManifest(this.manifest, $("#import-input").value, replace);
-    if (!result.ok) { out.textContent = result.message; return; }
+    if (!result.ok) { out.textContent = result.message; return false; }
     const renames = result.renamed.map(pair => "its separator type \"" + pair.from + "\" was added as \"" + pair.to + "\", because this bar's \"" + pair.from + "\" prints differently.").join(" ");
     this.mutate(state => {
       state.manifest = result.manifest;
@@ -1563,6 +2170,58 @@ class App {
     const dropped = result.dropped.map(entry => "\n  ! widget \"" + entry.id + "\": its action " + JSON.stringify(entry.action) + " is not an allowed link (only claudectl:// verbs the handler knows, file:///, https://), so it will not be clickable.").join("");
     out.className = dropped ? "import__errors" : "import__errors import__ok";
     out.textContent = "imported " + result.summary + (replace ? ", replacing the bar." : ", added below the existing rows.") + (renames ? " " + renames : "") + dropped;
+    return true;
+  }
+  /* a chosen or dropped file goes through the text box, so what was read is
+     there to look at, and is imported at once (undo takes it back). The
+     result is also said in the status line: a drop can land anywhere. */
+  importFile(file) {
+    const refuse = reason => {
+      $("#import-errors").className = "import__errors";
+      $("#import-errors").textContent = "import rejected:\n  ! " + reason;
+      this.toast(file.name + " was not imported: " + reason, "err", 10000);
+    };
+    if (file.size > TEXT_MAX) { refuse(TOO_BIG); return Promise.resolve(); }
+    return file.text().then(text => {
+      $("#import-input").value = text;
+      const done = this.importApply(), message = $("#import-errors").textContent;
+      if (done) this.toast(file.name + ": " + message, message.includes("\n") ? "warn" : "ok", 8000);
+      else this.toast(file.name + " was not imported. " + message.replace(/^import rejected:\s*!?\s*/, ""), "err", 10000);
+    }, () => refuse("the browser could not read it."));
+  }
+
+  /* -------- a saved bar that was set aside -------- */
+  rescueEdit() {
+    const box = $("#import-input");
+    box.value = this.store.aside().text;
+    box.scrollIntoView({ block: "center" });
+    box.focus({ preventScroll: true });
+    this.toast("change what the notice names, then import. the kept copy stays until you discard it.", "ok", 8000);
+  }
+  rescueDownload() {
+    const link = document.createElement("a"), address = URL.createObjectURL(new Blob([this.store.aside().text], { type: "application/json" }));
+    link.href = address;
+    link.download = "dashboard-saved.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(address), 1000);          /* the browser reads it after the click returns */
+  }
+  rescueDiscard() {
+    if (!window.confirm("Discard the kept bar?\n\nThis deletes the bar that could not be opened. It can't be undone.\n\nProceed?")) return;
+    this.store.dropAside();
+    this.scheduleRender();
+  }
+
+  /* the plugin's own bar, as a start. It replaces what is there, so it asks
+     when there is something; undo brings that back too. */
+  startDefault() {
+    if (!isEmptyBar(this.manifest) && !window.confirm("Start from the default bar?\n\nIt replaces your bar and its settings. Undo brings yours back.\n\nProceed?")) return;
+    this.mutate(state => {
+      state.manifest = fromManifest(DEFAULT_BAR).manifest;
+      state.selectedId = null;
+      state.targetRow = 0;
+      this.note("started from the default bar");
+    });
+    this.toast("this is the bar the plugin ships. click a widget in the rows panel to change it.", "ok");
   }
 
   /* -------- events --------
@@ -1605,10 +2264,14 @@ class App {
       },
       "atom-fit":       el => {
         const index = atomAt(el);
-        this.mutate(() => { const atom = this.atomOf(el); atom.width = suggestedWidth(atom, SAMPLE_READINGS); }, { focus: ["atom-width:" + index] });
+        this.mutate(() => { const atom = this.atomOf(el); atom.width = suggestedWidth(atom, this.sample()); }, { focus: ["atom-width:" + index] });
       },
-      "widget-select":  el => this.mutate(state => { state.selectedId = state.selectedId === el.dataset.id ? null : el.dataset.id; }),
+      "widget-select":  el => {
+        if (this.state.selectedId !== el.dataset.id) this.bring(".editor");
+        this.mutate(state => { state.selectedId = state.selectedId === el.dataset.id ? null : el.dataset.id; });
+      },
       "widget-new":     el => {
+        this.bring("#palette");
         this.mutate(state => { state.selectedId = null; state.targetRow = rowOf(el); });
         this.toast("pick an atom from the palette: it starts a new widget at the end of row " + (rowOf(el) + 1), "ok");
       },
@@ -1660,7 +2323,7 @@ class App {
         this.mutate(state => { delete state.manifest.separators[el.dataset.sep]; }, { focus: ["sep-new-name"] });
       },
       "clear-all":      () => {
-        if (!window.confirm("Clear all?\n\nThis removes every widget and separator from every row.\nRows, separator types and settings stay, and so does the history.\n\nProceed?")) return;
+        if (!window.confirm("Clear all?\n\nThis removes every widget and separator from every row.\nRows, separator types and settings stay, and undo brings the rest back.\n\nProceed?")) return;
         this.mutate(state => {
           state.manifest.rows.forEach(rowDef => { rowDef.items = []; });
           state.selectedId = null;
@@ -1669,12 +2332,20 @@ class App {
         this.toast("every row is empty.", "ok");
       },
       "export-copy":    () => this.copyExport(),
-      "import-apply":   () => this.importApply()
+      "import-apply":   () => this.importApply(),
+      "import-pick":    () => $("#import-file").click(),
+      "start-default":  () => this.startDefault(),
+      "rescue-edit":    () => this.rescueEdit(),
+      "rescue-download": () => this.rescueDownload(),
+      "rescue-discard": () => this.rescueDiscard(),
+      "undo":           () => this.undo(),
+      "redo":           () => this.redo()
     };
   }
   /* Typed fields. A value the manifest can't hold (a width that isn't a whole
-     number of cells) is not stored: the field is marked invalid and the
-     manifest keeps its last good value, so what is saved is always valid. */
+     number of cells, or one over the contract's limits) is not stored: the
+     field is marked invalid and the manifest keeps its last good value, so what
+     is saved is always valid. */
   inputHandlers() {
     const live = change => this.mutate(change, { live: true });
     const wholeCells = (el, store) => {
@@ -1723,7 +2394,7 @@ class App {
     const selectedDef = () => (this.selected() || {}).widget;
     const flag = (el, field, on) => { const def = selectedDef(); if (def) commit(() => { if (el.checked) def[field] = on; else delete def[field]; }); };
     return {
-      "atom-value":     el => { const atom = this.atomOf(el); if (atom) commit(() => { this.retarget(atom, target => { target.value = el.value; }); }); },
+      "atom-value":     el => { const atom = this.atomOf(el); if (atom) commit(() => { this.retarget(atom, target => { target.value = el.value; }); nameWindow(selectedDef(), atom); }); },
       /* a catalog set by id, or an inline set seeded with a copy of the one it had */
       "atom-glyph":     el => {
         const atom = this.atomOf(el);
@@ -1774,7 +2445,10 @@ class App {
       "sep-type":       el => commit(state => { state.manifest.rows[Number(el.dataset.row)].items[Number(el.dataset.pos)].sep = el.value; }),
       "default-sep":    el => commit(state => { state.manifest.separator = el.value; }),
       "manifest-hide":  el => commit(state => { state.manifest.hideAbsent = el.checked; }),
-      "ph-color":       el => commit(state => { state.manifest.placeholder.color = el.value; })
+      "ph-color":       el => commit(state => { state.manifest.placeholder.color = el.value; }),
+      "platform":       el => commit(state => { state.platform = el.value; }),
+      /* emptied afterwards, so choosing the same file again is a change again */
+      "import-file":    el => { if (el.files.length) this.importFile(el.files[0]).then(() => { el.value = ""; }); }
     };
   }
   bindEvents() {
@@ -1786,7 +2460,16 @@ class App {
     });
     document.addEventListener("input", event => {
       const el = event.target;
-      if (el.dataset && inputs[el.dataset.input]) inputs[el.dataset.input](el);
+      if (!el.dataset || !inputs[el.dataset.input]) return;
+      this.refused = false;
+      el.removeAttribute("aria-invalid");
+      if (el.value.length > FIELD_MAX) {
+        el.setAttribute("aria-invalid", "true");
+        this.toast("not changed: a field takes up to " + FIELD_MAX.toLocaleString("en") + " characters.", "err", 8000);
+        return;
+      }
+      inputs[el.dataset.input](el);
+      if (this.refused) el.setAttribute("aria-invalid", "true");     /* put back on leaving, like any value the bar can't hold */
     });
     /* a typed field was already drawn live, so leaving it redraws nothing,
        unless it holds something the manifest refused: then the redraw puts
@@ -1800,6 +2483,33 @@ class App {
     /* a press in progress holds redraws back (scheduleRender), see there */
     document.addEventListener("pointerdown", () => { this.pressedAt = Date.now(); }, true);
     ["pointerup", "pointercancel"].forEach(name => document.addEventListener(name, () => { this.pressedAt = 0; }, true));
+    document.addEventListener("keydown", event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const undo = key === "z" && !event.shiftKey, redo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey);
+      if ((!undo && !redo) || App.holdsUnsavedText(event.target)) return;
+      event.preventDefault();
+      if (undo) this.undo(); else this.redo();
+    });
+    /* A file dragged over any part of the page can be dropped there. The
+       browser's own answer to a dropped file is to leave the page and show
+       it, so both events are taken over; dragged text is left alone. */
+    const hint = $("#drop-hint");
+    const hasFile = event => !!event.dataTransfer && Array.from(event.dataTransfer.types).includes("Files");
+    document.addEventListener("dragover", event => {
+      if (!hasFile(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      hint.textContent = this.importReplaces() ? "drop the dashboard.json: it becomes your bar" : "drop the dashboard.json: its rows go below yours";
+      hint.hidden = false;
+    });
+    document.addEventListener("dragleave", event => { if (!event.relatedTarget) hint.hidden = true; });   /* left the window */
+    document.addEventListener("drop", event => {
+      hint.hidden = true;
+      if (!hasFile(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer.files.length) this.importFile(event.dataTransfer.files[0]);
+    });
     /* Enter in the label field adds the label, like its button */
     $("#label-text").addEventListener("keydown", event => {
       if (event.key === "Enter") { event.preventDefault(); clicks["atom-add-label"](); }

@@ -8,6 +8,10 @@
    these checks cover both. (tests/webapp/contract.tests.js only checks what is
    webapp-only: that the page loads this file and keeps no copy of its own.)
 
+   Links depend on the platform, so the suite runs once per link platform
+   (fixtures/platform.js): with CLAUDECTL_PLATFORM unset, this one command
+   covers windows, unix and other on any machine; set, only that one.
+
    Run: node plugins/claude-tui-dashboard/tests/engine.tests.js */
 "use strict";
 const fs = require("fs");
@@ -15,17 +19,28 @@ const os = require("os");
 const path = require("path");
 const assert = require("assert");
 const { spawnSync } = require("child_process");
+const { PLATFORMS, LINK, RERUN, localPath, fullPayload, pathLink, finish } = require("./fixtures/platform.js");
+
+/* nothing here may read or write the developer's own ~/.claude, or start `gh`
+   (the git worker checks below switch workers on for themselves) */
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), "engine-tests-"));
+process.env.HOME = process.env.USERPROFILE = SANDBOX;
+process.env.CLAUDE_TUI_DASHBOARD_NO_SPAWN = "1";
+delete process.env.NoDefaultCurrentDirectoryInExePath;           /* the engine sets it, and a check says so */
+process.on("exit", () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch (error) { /* temp folder: left to the OS */ } });
 
 /* statusline.js only reads stdin when run as a program; required, it hands
    over the contract functions it runs on (see the end of statusline.js). */
 const STATUSLINE = path.join(__dirname, "..", "statusline", "statusline.js");
 const E = require(STATUSLINE);
+const HANDLER = LINK !== "other";                                /* does anything receive claudectl:// clicks here? */
 
 const CONTRACT = path.join(__dirname, "..", "contract");
 const readJson = file => JSON.parse(fs.readFileSync(path.join(CONTRACT, file), "utf8"));
 const clone = value => JSON.parse(JSON.stringify(value));
 
 let pass = 0, fail = 0;
+check("the engine runs under the platform this suite is checking", () => assert.strictEqual(E.LINK_PLATFORM, LINK));
 function check(name, fn) {
   try { fn(); pass++; }
   catch (e) { fail++; console.error("FAIL " + name + "\n  " + String(e.message).split("\n").join("\n  ")); }
@@ -347,9 +362,21 @@ check("dress \"button\" is read as link: no brackets, no dim marks (D21)", () =>
 check("tooltip on a plain widget: bare envelope, text not restyled", () =>
   assert.strictEqual(render({ atoms: [atom("label", "hi", 4)], tooltip: ["100%", "two words"] }),
     link("claudectl://tip/100%25+two+words", "hi") + "  "));
-check("tooltip and action: tip/do URI", () =>
-  assert.strictEqual(render({ atoms: [atom("label", "hi", 2)], tooltip: ["t"], action: "claudectl://copy/abc" }),
-    link("claudectl://tip/t/do/" + encodeURIComponent("claudectl://copy/abc"), "hi")));
+/* with a handler, both travel as tip/do; without one, the action alone when it can run at all, else the tip alone */
+check("tooltip and action: tip/do URI where a handler unwraps it, else the plain action", () => {
+  const both = action => render({ atoms: [atom("label", "hi", 2)], tooltip: ["t"], action });
+  const wrapped = action => link("claudectl://tip/t/do/" + encodeURIComponent(action), "hi");
+  assert.strictEqual(both("claudectl://copy/abc"), HANDLER ? wrapped("claudectl://copy/abc") : link("claudectl://tip/t", "hi"));
+  assert.strictEqual(both("https://x"), HANDLER ? wrapped("https://x") : link("https://x", "hi"));
+  assert.strictEqual(both("file:///home/x"), { windows: link("claudectl://tip/t", "hi"), unix: wrapped("claudectl://open/home/x"), other: link("file:///home/x", "hi") }[LINK]);
+});
+check("composeUri: the three shapes, per platform", () => {
+  for (const platform of [undefined, ...PLATFORMS]) {
+    assert.strictEqual(E.composeUri("t", "", platform), "claudectl://tip/t", "a tooltip alone is hover text everywhere");
+    assert.strictEqual(E.composeUri("", "https://x", platform), "https://x");
+    assert.strictEqual(E.composeUri("t", "https://x", platform), platform === "other" ? "https://x" : "claudectl://tip/t/do/https%3A%2F%2Fx");
+  }
+});
 /* the envelope / link-style span (D): first non-blank cell to last non-blank cell, exact strings */
 const BLANK = atom("glyph", { on: "s.x", stops: [{ is: true, glyph: "!" }] }, 3);
 const OFF = { s: { x: false } };
@@ -515,7 +542,7 @@ check("a sensor named only by a tooltip or an action still runs", () => {
   withSensor("test-tip", () => { seen.push("tip"); return { word: "w" }; }, () =>
     withSensor("test-act", () => { seen.push("act"); return { url: "https://x" }; }, () => {
       const bar = E.renderBar(oneRow([{ id: "a", tooltip: ["{test-tip.word}"], action: "{test-act.url}", atoms: [{ label: "a", width: 1 }] }]), {}, "", 0);
-      assert.ok(bar.includes("claudectl://tip/w/do/" + encodeURIComponent("https://x")), JSON.stringify(bar));
+      assert.ok(bar.includes("\x1b]8;;" + (HANDLER ? "claudectl://tip/w/do/" + encodeURIComponent("https://x") : "https://x") + "\x1b\\"), JSON.stringify(bar));
     }));
   assert.deepStrictEqual(seen, ["tip", "act"]);
 });
@@ -629,6 +656,42 @@ check("an ignored manifest puts a one-cell ⚠ in front of the first line only",
     assert.ok(marked[0].includes("\x1b[33m\u26A0"), "painted yellow");
   }
 });
+/* sizes (contract/manifest.vectors.json pins the small cases): a manifest can
+   come from a stranger, and one line of JSON must not print megabytes */
+check("size limits: what a manifest may not ask for, and that the limits are far above real use", () => {
+  const reason = doc => E.validateManifest(doc).reason || "";
+  const label = (id, text, width) => ({ id, atoms: [{ label: text, width }] });
+  const rows = (count, items) => ({ version: 2, rows: Array.from({ length: count }, () => ({ budget: 1, items })) });
+  assert.strictEqual(reason(rows(50, [])), "");
+  assert.strictEqual(reason(rows(51, [])), "more than 50 rows");
+  assert.strictEqual(reason(rows(1, Array(1000).fill({ sep: "zero" }))), "", "the unknown separator is one space");
+  const zero = { separators: { zero: { text: "", width: 0 } } };
+  assert.strictEqual(reason(Object.assign(rows(1, Array(1000).fill({ sep: "zero" })), zero)), "");
+  assert.strictEqual(reason(Object.assign(rows(1, Array(1001).fill({ sep: "zero" })), zero)), "rows[0] has more than 1000 items");
+  const marks = { separators: { m: { text: "a" + "\u0301".repeat(200), width: 1 } } };                /* one cell, 201 characters */
+  assert.strictEqual(reason(Object.assign(rows(1, Array(40).fill({ sep: "m" })), marks)), "");
+  assert.strictEqual(reason(Object.assign(rows(1, Array(60).fill({ sep: "m" })), marks)), "rows[0] prints more than 10000 characters of separators");
+  assert.strictEqual(reason(oneRow([label("a", "x".repeat(199000), 5)])), "");
+  assert.strictEqual(reason(oneRow([label("a", "x".repeat(200000), 5)])), "larger than 200000 characters");
+  assert.strictEqual(reason(Object.assign(oneRow([]), { placeholder: { frames: ["x".repeat(101)] } })), "placeholder frame 0 is longer than 100 characters");
+  let deep = [];
+  for (let level = 0; level < 200000; level++) deep = [deep];
+  assert.strictEqual(reason(oneRow([{ id: "a", atoms: [{ label: "a", width: 1 }], tooltip: deep }])), "nested too deeply");
+  /* real bars use a tenth of any of it */
+  assert.ok(JSON.stringify(DEFAULT_MANIFEST).length < 20000 && DEFAULT_MANIFEST.rows.length <= 5);
+  for (const row of E.layoutBar(DEFAULT_MANIFEST, () => ({}), 0)) assert.ok(row.used <= 200);
+});
+check("size limits: the largest valid bars render in moments", () => {
+  const atoms = Array.from({ length: 4 }, () => ({ value: "session.name", color: "256:{session.hue}", width: 250 }));
+  const wide = { version: 2, rows: Array.from({ length: 50 }, (none, row) => ({ budget: 1, items: [{ id: "w" + row, atoms }] })) };
+  const sensors = { version: 2, rows: [{ budget: 1, items: [{ id: "s", tooltip: Array.from({ length: 15000 }, (none, index) => "{" + index.toString(36) + "}"), atoms: [{ label: "x", width: 1 }] }] }] };
+  for (const manifest of [wide, sensors]) {
+    assert.deepStrictEqual(E.validateManifest(manifest), { ok: true });
+    const began = Date.now(), printed = withSensors(SAMPLE, () => E.renderBar(manifest, {}, "", 0));
+    assert.ok(printed.length > 0 && printed.length < 1e6, "printed " + printed.length);
+    assert.ok(Date.now() - began < 2000, "took " + (Date.now() - began) + " ms");
+  }
+});
 check("the shipped dashboard.default.json is a valid v2 manifest", () =>
   assert.deepStrictEqual(E.validateManifest(DEFAULT_MANIFEST), { ok: true }));
 check("the v1 row reader is gone", () =>
@@ -638,7 +701,7 @@ check("the v1 row reader is gone", () =>
        A sensor returns plain readings, or null when it has nothing (absent). */
 const FIXTURES = path.join(__dirname, "fixtures");
 const payloadOf = name => JSON.parse(fs.readFileSync(path.join(FIXTURES, name), "utf8"));
-const FULL = payloadOf("full.json"), MINIMAL = payloadOf("minimal.json");
+const FULL = fullPayload(), MINIMAL = payloadOf("minimal.json");
 const sense = (id, payload, args) => E.SENSORS[id](payload, args || {}, { now: Date.now(), raw: "", memo: new Map() });
 
 check("identity readings", () => {
@@ -758,7 +821,7 @@ function withHome(body) {
   try { body(home, path.join(home, ".claude", "dashboard-state")); }
   finally {
     for (const name of Object.keys(saved)) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
-    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });   /* Windows: a git still running holds its folder */
   }
 }
 const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
@@ -887,13 +950,13 @@ check("modes readings: never absent; off chips read null/false", () => {
     style: "explanatory", addedDirs: [], addedCount: null, addedList: null });
   assert.deepStrictEqual(sense("modes", MINIMAL), { vim: null, thinking: false, fast: false, agentName: null, agentShort: null,
     style: null, addedDirs: [], addedCount: null, addedList: null });
-  const busy = sense("modes", { agent: { name: "a-very-long-agent-name" }, output_style: { name: "default" }, workspace: { added_dirs: ["C:\\one", "C:\\two"] } });
+  const busy = sense("modes", { agent: { name: "a-very-long-agent-name" }, output_style: { name: "default" }, workspace: { added_dirs: ["C:\\one", "C:\\two"] } });   /* plain text to this sensor on every platform */
   assert.deepStrictEqual([busy.agentShort, busy.style, busy.addedCount, busy.addedList], ["a-very-long-", null, 2, "C:\\one C:\\two"]);
 });
 check("session, churn and mode-chip widgets", () => {
   const session = faceOf("session", FULL);
   assert.ok(session.includes("\x1b[38;5;" + sense("session", FULL).hue + "mdashboard-possibility"));
-  assert.ok(session.includes("/do/" + encodeURIComponent("claudectl://copy/" + FULL.session_id)));
+  assert.strictEqual(session.includes("/do/" + encodeURIComponent("claudectl://copy/" + FULL.session_id)), HANDLER);
   assert.ok(faceOf("churn", FULL).includes(SGR.green + "+120\x1b[39m  " + SGR.red + "-30"));
   assert.ok(faceOf("churn", FULL).includes("claudectl://tip/lines+added+120+removed+30+net=+90"));
   const vim = mode => faceOf("vim", { vim: { mode } });
@@ -929,7 +992,7 @@ check("chip tooltips and faces read the right readings", () => {
   assert.ok(faceOf("fast", { fast_mode: true }).includes("⚡") && !faceOf("fast", { thinking: { enabled: true } }).includes("⚡"));
   assert.ok(faceOf("fast", { fast_mode: true }).includes("claudectl://tip/fast-mode+on"));
   assert.ok(faceOf("style", long).includes("claudectl://tip/output-style+learning"));
-  assert.ok(faceOf("session", FULL).includes("claudectl://tip/session+" + FULL.session_id + "+click+copies+id/do/"));
+  assert.ok(faceOf("session", FULL).includes("claudectl://tip/session+" + FULL.session_id + (HANDLER ? "+click+copies+id/do/" : "\x1b\\")));
 });
 check("a tooltip word made only of non-ASCII drops whole (no trailing +)", () => {
   assert.strictEqual(E.resolveTooltip(["agent", "{s.name}"], { s: { name: "审查" } }), "agent");     /* the word fills, then sanitizes to nothing */
@@ -946,9 +1009,9 @@ check("tooltip text can not make a hover-only link an action: the '/' that begin
   assert.strictEqual(tipOnly, link("claudectl://tip/agent+x%2Fdo/claudectl://copy/y", "hi") + "  ");
   assert.strictEqual(doCount(tipOnly), 0);
   assert.strictEqual(E.composeUri(E.resolveTooltip(["agent", "{s.name}"], { s: { name: attack } }), ""), "claudectl://tip/agent+x%2Fdo/claudectl://copy/y");
-  const withAction = render({ atoms: [atom("label", "hi", 4)], tooltip: ["agent", "{s.name}"], action: "claudectl://copy/real" }, { s: { name: attack } });
-  assert.strictEqual(withAction, link("claudectl://tip/agent+x%2Fdo/claudectl://copy/y/do/" + encodeURIComponent("claudectl://copy/real"), "hi") + "  ");
-  assert.strictEqual(doCount(withAction), 1, "the real action stays the only /do/");
+  const withAction = render({ atoms: [atom("label", "hi", 4)], tooltip: ["agent", "{s.name}"], action: "https://real" }, { s: { name: attack } });
+  assert.strictEqual(withAction, link(HANDLER ? "claudectl://tip/agent+x%2Fdo/claudectl://copy/y/do/" + encodeURIComponent("https://real") : "https://real", "hi") + "  ");
+  assert.strictEqual(doCount(withAction), HANDLER ? 1 : 0, "the real action stays the only /do/");
 });
 check("tooltip /do/ guard: any case, literal words, adjacent and joined words, a trailing /do, the clip", () => {
   const tip = (words, readings) => E.resolveTooltip(words, readings || {});
@@ -984,18 +1047,18 @@ check("without statusline-contract.js, even unparseable stdin prints the named f
 });
 
 /* Task 8: workspace, git, pr, ci, transcript; and the legacy bridge is gone */
-const openUrl = p => (process.platform === "win32" ? "claudectl://open/" : "file://") + p.replace(/\\/g, "/");
 check("workspace readings: worktree, branch, chip, base", () => {
   const wt = FULL.worktree;
   assert.deepStrictEqual(sense("workspace", FULL), {
-    branch: wt.branch, branchShort: "f/dashboard-possibility-space", path: wt.path, pathUrl: openUrl(wt.path),
+    branch: wt.branch, branchShort: "f/dashboard-possibility-space", path: wt.path, pathUrl: pathLink(wt.path),
+    vscodeUrl: pathLink(wt.path, "vsexplorer"), newSessionUrl: pathLink(wt.path, "spawn"),
     basename: "dashboard-possibility-space", folder: null, wtName: wt.name, wtChip: true,
-    repoOwner: null, repoName: null, repoUrl: null, baseBranch: "develop", baseTarget: openUrl(wt.original_cwd) });
-  const plain = sense("workspace", { workspace: { current_dir: "C:\\code\\my repo", repo: { owner: "o", name: "n" } } });
+    repoOwner: null, repoName: null, repoUrl: null, baseBranch: "develop", baseTarget: pathLink(wt.original_cwd) });
+  const plain = sense("workspace", { workspace: { current_dir: localPath("C:\\code\\my repo"), repo: { owner: "o", name: "n" } } });
   assert.deepStrictEqual([plain.branch, plain.folder, plain.basename, plain.wtChip], [null, "my repo", "my repo", false]);
-  assert.strictEqual(plain.pathUrl, openUrl("C:/code/my%20repo"));
+  assert.strictEqual(plain.pathUrl, { windows: "claudectl://open/C:/code/my%20repo", unix: "claudectl://open/code/my%20repo", other: "file:///code/my%20repo" }[LINK]);
   assert.deepStrictEqual([plain.repoUrl, plain.repoOwner, plain.repoName], ["https://github.com/o/n", "o", "n"]);
-  const based = sense("workspace", { workspace: { current_dir: "C:\\x", repo: { owner: "o", name: "n" } }, worktree: { path: "C:\\x", branch: "feature/a b" } });
+  const based = sense("workspace", { workspace: { current_dir: localPath("C:\\x"), repo: { owner: "o", name: "n" } }, worktree: { path: localPath("C:\\x"), branch: "feature/a b" } });
   assert.strictEqual(based.baseTarget, "https://github.com/o/n/tree/feature/a%20b");
   assert.strictEqual(sense("workspace", MINIMAL).path, null, "never absent, readings empty");
 });
@@ -1032,21 +1095,21 @@ check("pr and ci readings; merged or closed counts as absent", () => withHome((h
   assert.strictEqual(sense("pr", { pr: { number: 3 } }), null, "no url");
 }));
 check("transcript readings", () => {
-  const tp = FULL.transcript_path;
-  assert.deepStrictEqual(sense("transcript", FULL), { path: tp, pathUrl: openUrl(tp), logsDir: path.win32.dirname(tp), logsUrl: openUrl(path.win32.dirname(tp)) });
+  const tp = FULL.transcript_path, logsDir = (LINK === "windows" ? path.win32 : path.posix).dirname(tp);
+  assert.deepStrictEqual(sense("transcript", FULL), { path: tp, pathUrl: pathLink(tp), logsDir, logsUrl: pathLink(logsDir) });
   assert.strictEqual(sense("transcript", { transcript_path: "bare.jsonl" }).logsUrl, null, "no folder to open");
   assert.strictEqual(sense("transcript", MINIMAL), null);
 });
 check("navigation widgets", () => withHome((home, state) => {
   const where = faceOf("where", FULL);
-  assert.ok(where.includes("⑂ f/dashboard-possibility-space") && where.includes(openUrl(FULL.worktree.path)));
-  assert.ok(E.stripAnsi(faceOf("folder", { workspace: { current_dir: "C:\\code\\proj" } })).startsWith("📂 proj"));
-  assert.ok(E.stripAnsi(faceOf("where", { workspace: { current_dir: "C:\\code\\proj" } })).trim() === "", "no branch: the branch widget is blank");
+  assert.ok(where.includes("⑂ f/dashboard-possibility-space") && where.includes("\x1b]8;;" + pathLink(FULL.worktree.path) + "\x1b\\"));
+  assert.ok(E.stripAnsi(faceOf("folder", { workspace: { current_dir: localPath("C:\\code\\proj") } })).startsWith("📂 proj"));
+  assert.ok(E.stripAnsi(faceOf("where", { workspace: { current_dir: localPath("C:\\code\\proj") } })).trim() === "", "no branch: the branch widget is blank");
   assert.ok(faceOf("pr", FULL).includes("\x1b[4;32m🔗 PR #12"), "approved: green link");
   writeJson(path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json"), { at: Date.now(), checks: { pass: 2, fail: 1, pending: 0, total: 3 } });
   const ci = faceOf("ci", FULL);
   assert.ok(ci.includes(SGR.red + "2/3") && ci.includes("\x1b]8;;" + FULL.pr.url + "/checks\x1b\\"), "red rollup, opens the checks page");
-  const repo = { workspace: { current_dir: "C:\\x", repo: { owner: "o", name: "n" } } };
+  const repo = { workspace: { current_dir: localPath("C:\\x"), repo: { owner: "o", name: "n" } } };
   assert.ok(faceOf("repo", repo).includes("🌐 n") && faceOf("issues", repo).includes("https://github.com/o/n/issues"));
   assert.strictEqual(E.stripAnsi(faceOf("issues", MINIMAL)).trim(), "", "no repo: no issues link");
   assert.strictEqual(E.stripAnsi(faceOf("logs", FULL)).trim(), "[📒]");
@@ -1054,7 +1117,7 @@ check("navigation widgets", () => withHome((home, state) => {
   assert.strictEqual(E.stripAnsi(faceOf("base", FULL)).trim(), "[🌳]");
 }));
 check("workspace edge cases: chip only when names differ, host, branch needs a path", () => {
-  const same = sense("workspace", { worktree: { path: "C:\\w", branch: "wt", name: "wt" } });
+  const same = sense("workspace", { worktree: { path: localPath("C:\\w"), branch: "wt", name: "wt" } });
   assert.strictEqual(same.wtChip, false, "worktree named like its branch: no chip");
   assert.strictEqual(sense("workspace", { workspace: { repo: { owner: "o", name: "n", host: "git.example.com" } } }).repoUrl, "https://git.example.com/o/n");
   assert.deepStrictEqual([sense("workspace", { workspace: { git_worktree: "b" } }).branch, sense("workspace", { workspace: { git_worktree: "b" } }).branchShort], [null, null]);
@@ -1513,11 +1576,11 @@ check("showcase: realistic large values print uncut", () => {
 });
 
 /* ---------- which actions may be links (grill 2026-12-16 Q1, Q4) ----------
-   statusline-contract.js isAllowedAction: claudectl://<handler verb>/ on
-   Windows, file:/// (no host) elsewhere, https://<host> everywhere. */
+   statusline-contract.js isAllowedAction: claudectl://<handler verb>/ where a
+   handler is installed, file:/// (no host) off Windows, https://<host> everywhere. */
 check("allowlist: the shapes each platform accepts", () => {
   const cases = [
-    /* action                                   windows  other */
+    /* action                                   windows  other    unix accepts what either does */
     ["https://github.com/o/r/pull/1",             true,    true],
     ["HTTPS://GitHub.com/o/r",                     true,    true],
     ["claudectl://open/C:/Users/x",                true,    false],
@@ -1546,8 +1609,47 @@ check("allowlist: the shapes each platform accepts", () => {
   for (const [action, windows, other] of cases) {
     assert.strictEqual(E.isAllowedAction(action, "windows"), windows, "windows: " + JSON.stringify(action));
     assert.strictEqual(E.isAllowedAction(action, "other"), other, "other: " + JSON.stringify(action));
+    assert.strictEqual(E.isAllowedAction(action, "unix"), windows || other, "unix: " + JSON.stringify(action));
     assert.strictEqual(E.isAllowedAction(action), windows, "default is windows: " + JSON.stringify(action));
+    assert.strictEqual(E.isAllowedAction(action, "mars"), windows, "an unknown platform is windows: " + JSON.stringify(action));
   }
+});
+
+/* a file: link is opened by the OS itself, so its path must be a plain local one */
+check("allowlist: file: links that could leave the machine are refused, however they are spelled", () => {
+  const refused = ["file:////evil.example/share/a", "file:///\\evil.example\\share", "file:///%2Fevil.example/x", "file:///%2fevil.example/x",
+    "file:///%5C%5Cevil.example/x", "file:///%5cevil", "file:///C:/Windows/System32/calc.exe", "file:///c%3A/x", "file:///c%3a/x", "file:///C|/x", "file:///C%7C/x",
+    "file:///net", "file:///net/evil.example/x", "file:///NET/evil.example/x", "file:///%6eet/evil.example/x", "file:///Network/Servers/evil", "file:///net%77ork/x",
+    "file:///afs/evil.example/x", "file:///net%2Fevil.example/x", "file:///net?q", "file:///net#f", "file:///home/../net/evil/x", "file:///home/%2e%2E/net/evil",
+    "file:///./net/evil", "file:///home//..//../net//evil", "file:///home\\..\\..\\net\\evil", "file:///%E2%80%8Bnet/evil", "file:///Networ%E2%84%AA/evil",
+    "file:///System/Volumes/Data/Network/x"];
+  const fine = ["file:///", "file:///home/u/a%20b", "file:///home/net/x", "file:///network-notes/x", "file:///nets", "file:///c/x", "file:///home/u/%2F", "file:///home/%zz/x", "FILE:///home/x"];
+  for (const platform of ["unix", "other"]) {
+    for (const action of refused) assert.strictEqual(E.isAllowedAction(action, platform), false, platform + ": " + action);
+    for (const action of fine) assert.strictEqual(E.isAllowedAction(action, platform), true, platform + ": " + action);
+  }
+  /* so the webapp's import warning names them */
+  assert.strictEqual(E.disallowedActions(oneRow([{ id: "a", action: "file:///net/evil/x", atoms: [{ label: "a", width: 1 }] }])).length, 1);
+});
+check("allowlist: every folder the macOS / Linux handler calls a network root is refused in a file: link too", () => {
+  const listed = /^const NETWORK_ROOTS = \{([\s\S]*?)^\};/m.exec(handlerSource("claudectl-handler.js"));
+  assert.ok(listed, "claudectl-handler.js has a block: const NETWORK_ROOTS = {...};");
+  const roots = [...listed[1].matchAll(/"(\/[^"]+)"/g)].map(match => match[1]);
+  assert.ok(roots.length >= 5, "read " + roots);
+  for (const root of roots) assert.strictEqual(E.isAllowedAction("file://" + root + "/x", "other"), false, root);
+});
+check("unix: a file: link becomes the handler's open, with or without a tooltip, so a file is only ever revealed", () => {
+  const uri = (action, tooltip) => E.resolveWidget({ id: "a", action, tooltip, atoms: [{ label: "hi", width: 2 }] }, { version: 2 }, {}, 0, "unix").uri;
+  assert.strictEqual(uri("file:///Applications/Calculator.app"), "claudectl://open/Applications/Calculator.app");
+  assert.strictEqual(uri("FILE:///home/u/a%20b?q=1#f"), "claudectl://open/home/u/a%20b", "a query is no part of the path");
+  assert.strictEqual(uri("file:///"), "claudectl://open//", "the root folder");
+  assert.strictEqual(uri("file:///home/x", ["t"]), "claudectl://tip/t/do/" + encodeURIComponent("claudectl://open/home/x"));
+  assert.strictEqual(uri("file:///net/evil/x"), "");
+  assert.strictEqual(uri("https://x/file:///a"), "https://x/file:///a", "only the scheme counts");
+});
+check("an action too long to be a link is dropped", () => {
+  assert.strictEqual(E.isAllowedAction("https://x/" + "a".repeat(4000)), true);
+  assert.strictEqual(E.isAllowedAction("https://x/" + "a".repeat(9000)), false);
 });
 
 check("allowlist: a disallowed action prints its atoms but makes no link", () => {
@@ -1575,34 +1677,393 @@ check("allowlist: the platform decides claudectl:// vs file:///", () => {
   const manifest = { version: 2, rows: [{ budget: 10, items: [def("file:///home/x")] }] };
   assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "other")[0].items[0].widget.uri, "file:///home/x");
   assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "windows")[0].items[0].widget.uri, "");
+  assert.strictEqual(E.layoutBar(manifest, () => ({}), 0, "unix")[0].items[0].widget.uri, "claudectl://open/home/x", "with a handler, never a raw file link");
+  assert.strictEqual(E.resolveWidget(def("claudectl://open/home/x"), { version: 2 }, {}, 0, "unix").uri, "claudectl://open/home/x");
 });
 
-check("allowlist: every catalog action and the shipped default pass on their own platform", () => {
-  const sample = { pr: { url: "https://github.com/o/r/pull/1" }, ci: { checksUrl: "https://github.com/o/r/pull/1/checks" },
-    workspace: { pathUrl: "claudectl://open/C:/x", repoUrl: "https://github.com/o/r", baseTarget: "https://github.com/o/r/tree/develop" },
-    transcript: { logsUrl: "claudectl://open/C:/logs" }, session: { id: "abc" } };
+/* every catalog action, filled by the real sensors on this platform, is a link here; the three that only a
+   click handler can run are no link at all without one (never a dead one) */
+check("allowlist: every catalog action and the shipped default pass on their own platform", () => withHome((home, state) => {
+  const payload = Object.assign({}, FULL, { workspace: Object.assign({ repo: { owner: "o", name: "n" } }, FULL.workspace) });
+  writeJson(path.join(state, "ci-12-" + djb2(FULL.workspace.current_dir) + ".json"), { at: Date.now(), state: "OPEN", checks: { pass: 1, fail: 0, pending: 0, total: 1 } });
+  const NEEDS_HANDLER = ["copy-session-id", "open-vscode", "new-session"];
+  assert.ok(NEEDS_HANDLER.every(id => E.CATALOG.actions.some(entry => entry.id === id)));
   for (const entry of E.CATALOG.actions) {
     const def = { id: "a", action: entry.template, atoms: [{ label: "hi", width: 2 }] };
-    assert.notStrictEqual(E.resolveWidget(def, { version: 2 }, sample, 0, "windows").action, "", entry.id);
+    const readings = Object.fromEntries(E.sensorsOf(def).map(id => [id, sense(id, payload)]));
+    assert.strictEqual(E.resolveWidget(def, { version: 2 }, readings, 0, LINK).uri !== "", HANDLER || !NEEDS_HANDLER.includes(entry.id), entry.id);
+    /* and the preview's sample data fills it too (Windows links) */
+    assert.notStrictEqual(E.resolveWidget(def, { version: 2 }, SAMPLE, 0, "windows").uri, "", entry.id + " on the sample");
   }
   assert.deepStrictEqual(E.disallowedActions(DEFAULT_MANIFEST), []);
+}));
+check("the default bar prints only links this platform can follow, and at least one local path", () => withHome((home, state) => {
+  const uris = [...E.renderBar(DEFAULT_MANIFEST, FULL, "", 0).matchAll(/\x1b\]8;;([^\x1b]+)/g)].map(match => match[1]);
+  const tipOnly = uri => /^claudectl:\/\/tip\//.test(uri) && !uri.includes("/do/");
+  assert.ok(uris.length > 15, "the full payload prints many links: " + uris.length);
+  for (const uri of uris) assert.ok(E.isAllowedAction(uri, LINK) || tipOnly(uri), uri);
+  assert.ok(uris.includes(pathLink(FULL.worktree.path)));
+}));
+
+/* ---------- local-path links (statusline.js handlerUrl, localUrl, newSessionUrl) ---------- */
+check("path links: encoding, the root folder, and paths that can not be one", () => {
+  const at = p => sense("workspace", { workspace: { current_dir: p } });
+  const urls = p => { const w = at(p); return [w.pathUrl, w.vscodeUrl, w.newSessionUrl]; };
+  if (LINK === "windows") {
+    assert.deepStrictEqual(urls("C:\\a b\\100%\\#x"), ["open", "vsexplorer", "spawn"].map(verb => "claudectl://" + verb + "/C:/a%20b/100%25/%23x"));
+    assert.strictEqual(at("C:\\a\\b").basename, "b");
+    return;
+  }
+  const paths = [["/home/u/a b/100%/#x?", "/home/u/a%20b/100%25/%23x%3F"], ["//srv/x", "/srv/x"], ["/", "/"],
+                 ["/w/a\\b", "/w/a%5Cb"]];                        /* a backslash is an ordinary character in a Unix name */
+  for (const [p, encoded] of paths)
+    assert.deepStrictEqual(urls(p), LINK === "other" ? ["file://" + encoded, null, null]
+      : ["open", "vsexplorer", "spawn"].map(verb => "claudectl://" + verb + (encoded === "/" ? "//" : encoded)), p);
+  assert.strictEqual(at("/w/a\\b").basename, "a\\b");
+  assert.deepStrictEqual(urls("relative/x"), [null, null, null], "not absolute: the handler would open /relative/x instead");
+});
+/* the handlers read claudectl://spawn/<dir>/prompt/<text> as "start with this message" */
+check("no new-session link for a folder directly inside one named prompt", () => {
+  const url = p => sense("workspace", { workspace: { current_dir: localPath(p) } }).newSessionUrl;
+  assert.strictEqual(url("C:\\code\\prompt\\repo"), null);
+  assert.strictEqual(url("C:\\code\\prompt"), pathLink(localPath("C:\\code\\prompt"), "spawn"));
+  assert.strictEqual(url("C:\\code\\prompt\\repo\\x"), pathLink(localPath("C:\\code\\prompt\\repo\\x"), "spawn"));
 });
 
-check("allowlist: disallowedActions names literal bad actions, skips placeholders", () => {
-  const widget = (id, action) => ({ id, action, atoms: [{ label: "x", width: 1 }] });
-  const manifest = { version: 2, rows: [{ budget: 50, items: [
-    widget("a", "search-ms:query=x"), { sep: "space" }, widget("b", "{pr.url}"), widget("c", "https://x.com/{pr.number}"),
-    widget("d", "claudectl://delete/C:/x"), widget("e", "file:///home/{u.name}"), widget("f", "")] }] };
-  assert.deepStrictEqual(E.disallowedActions(manifest),
-    [{ id: "a", action: "search-ms:query=x" }, { id: "d", action: "claudectl://delete/C:/x" }]);
-  assert.deepStrictEqual(E.disallowedActions(null), []);
+/* ---------- which platform the engine picks (statusline.js linkPlatform) ----------
+   A deployed copy (its own folder, as in ~/.claude) run as a program, with the OS
+   name faked by a preload, so all of this is checked on any machine. */
+check("the engine picks its link platform: OS, then the installed-handler marker, then the test override", () => withHome(home => {
+  const deployed = path.join(home, "deployed");
+  fs.mkdirSync(deployed);
+  for (const file of ["statusline.js", "statusline-contract.js", "dashboard.default.json"])
+    fs.copyFileSync(path.join(path.dirname(STATUSLINE), file), path.join(deployed, file));
+  fs.writeFileSync(path.join(home, "os.js"), 'Object.defineProperty(process, "platform", { value: process.env.FAKE_OS });');
+  const pick = (os, forced) => {
+    const run = spawnSync(process.execPath, ["-r", path.join(home, "os.js"), "-p", "require(" + JSON.stringify(path.join(deployed, "statusline.js")) + ").LINK_PLATFORM"],
+      { encoding: "utf8", env: { ...process.env, FAKE_OS: os, CLAUDECTL_PLATFORM: forced || "" } });
+    return run.stdout.trim() || run.stderr;
+  };
+  assert.deepStrictEqual(["win32", "darwin", "linux"].map(os => pick(os)), ["windows", "other", "other"], "no marker");
+  writeJson(path.join(deployed, "claudectl-installed.json"), { version: 1, platform: "linux" });
+  assert.deepStrictEqual(["win32", "darwin", "linux"].map(os => pick(os)), ["windows", "unix", "unix"], "marker beside statusline.js");
+  assert.deepStrictEqual(PLATFORMS.map(name => pick("linux", name)), PLATFORMS, "the override wins");
+  assert.strictEqual(pick("linux", "Windows"), "unix", "any other value is ignored");
+}));
+
+/* ---------- git, caches and clean-up: nothing here prints a link, so once is enough ---------- */
+const checkOnce = (name, fn) => { if (!RERUN) check(name, fn); };
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const HAS_GIT = spawnSync("git", ["--version"]).status === 0;
+/* git(folder, ...args) must succeed; a scratch repo needs no user settings */
+function git(folder, ...args) {
+  const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "protocol.file.allow=always", ...args], { cwd: folder, encoding: "utf8" });
+  assert.strictEqual(run.status, 0, "git " + args.join(" ") + ": " + run.stderr);
+  return run.stdout;
+}
+function newRepo(folder) {                                         /* one file staged */
+  fs.mkdirSync(folder, { recursive: true });
+  git(folder, "init", "-q");
+  fs.writeFileSync(path.join(folder, "a.txt"), "a\n");
+  git(folder, "add", "a.txt");
+  return folder;
+}
+const gitAt = folder => sense("git", { workspace: { current_dir: folder } });
+const gitRecords = state => (fs.existsSync(state) ? fs.readdirSync(state).filter(name => /^git-.*\.json$/.test(name)) : []);
+const readRecord = state => JSON.parse(fs.readFileSync(path.join(state, gitRecords(state)[0]), "utf8"));
+const changeRecord = (state, fields) => writeJson(path.join(state, gitRecords(state)[0]), Object.assign(readRecord(state), fields));
+function withEnv(name, value, body) {
+  const saved = process.env[name];
+  process.env[name] = value;
+  try { return body(); } finally { if (saved === undefined) delete process.env[name]; else process.env[name] = saved; }
+}
+const withWorkers = body => withEnv("CLAUDE_TUI_DASHBOARD_NO_SPAWN", "", body);
+function timed(body) { const began = Date.now(); const result = body(); return [result, Date.now() - began]; }
+
+if (!HAS_GIT) console.log("skip the git checks (git not on PATH)");
+else {
+  checkOnce("git: any subfolder shows its repo, on the root's own record", () => withHome((home, state) => {
+    const repo = newRepo(path.join(home, "repo")), deep = path.join(repo, "src", "deep");
+    fs.mkdirSync(deep, { recursive: true });
+    assert.strictEqual(gitAt(deep).staged, 1);
+    assert.strictEqual(gitAt(repo).staged, 1);
+    assert.strictEqual(gitRecords(state).length, 1, "one repo, one cached git run");
+    fs.symlinkSync(deep, path.join(home, "shortcut"), "junction");
+    assert.strictEqual(gitAt(path.join(home, "shortcut")).staged, 1, "a folder reached through a link is in the repo it really is in");
+    fs.symlinkSync(repo, path.join(home, "alias"), "junction");
+    assert.strictEqual(gitAt(path.join(home, "alias")).staged, 1);
+    assert.strictEqual(gitRecords(state).length, 1, "still one record, whatever path led there");
+    fs.mkdirSync(path.join(deep, ".git"));
+    assert.strictEqual(gitAt(deep).staged, 1, "an empty .git folder is no repo: keep looking up, as git does");
+    assert.strictEqual(gitAt("repo"), null, "a relative folder names nothing");
+    assert.strictEqual(gitAt(path.join(home, "gone")), null);
+  }));
+  checkOnce("git: worktrees and submodules (.git is a file), from their subfolders too", () => withHome(home => {
+    const repo = newRepo(path.join(home, "repo"));
+    git(repo, "commit", "-qm", "one");
+    fs.writeFileSync(path.join(repo, "a.txt"), "changed\n");
+    git(repo, "stash", "-q");
+    const tree = path.join(home, "tree");
+    git(repo, "worktree", "add", "-q", tree, "-b", "side");
+    fs.mkdirSync(path.join(tree, "sub"));
+    fs.writeFileSync(path.join(tree, "sub", "new.txt"), "n\n");
+    for (const folder of [tree, path.join(tree, "sub")]) {
+      const shown = gitAt(folder);
+      assert.deepStrictEqual([shown.untracked, shown.staged, shown.stash], [1, null, 1], folder + ": its own changes, the shared stash");
+    }
+    assert.strictEqual(gitAt(repo).untracked, null, "the main checkout has its own record");
+    const outer = newRepo(path.join(home, "outer"));
+    git(outer, "submodule", "add", "-q", repo.replace(/\\/g, "/"), "lib");
+    fs.mkdirSync(path.join(outer, "lib", "x"));
+    fs.writeFileSync(path.join(outer, "lib", "x", "y.txt"), "y\n");
+    assert.strictEqual(gitAt(path.join(outer, "lib", "x")).untracked, 1, "the submodule, not the repo around it");
+    /* a removed worktree's folder, inside another repo: git says "not a repository", so nothing is shown */
+    fs.mkdirSync(path.join(outer, "old"));
+    fs.writeFileSync(path.join(outer, "old", ".git"), "gitdir: " + path.join(home, "nowhere") + "\n");
+    assert.strictEqual(gitAt(path.join(outer, "old")), null);
+  }));
+  checkOnce("git: more than 1 MB of status output is counted", () => withHome(home => {
+    const repo = newRepo(path.join(home, "repo"));
+    const blob = git(repo, "rev-parse", ":a.txt").trim(), count = 6000;
+    /* staged in the index only: no 6,000 files to write */
+    const entries = Array.from({ length: count }, (none, index) => "100644 " + blob + "\tfolder/" + "n".repeat(100) + index + "\n").join("");
+    assert.strictEqual(spawnSync("git", ["update-index", "--index-info"], { cwd: repo, input: entries }).status, 0);
+    assert.strictEqual(gitAt(repo).staged, count + 1);
+  }));
+  checkOnce("git: a failed run is remembered like a good one, and keeps the counts known before", () => withHome((home, state) => {
+    const repo = path.join(home, "repo");
+    fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");   /* looks like a repo; git refuses it */
+    assert.strictEqual(gitAt(repo), null);
+    const first = readRecord(state);
+    assert.deepStrictEqual([first.data, first.trying], [null, undefined]);
+    pause(20);
+    assert.strictEqual(gitAt(repo), null);
+    assert.strictEqual(readRecord(state).at, first.at, "the second tick did not run git again");
+    const known = { ahead: 0, behind: 0, staged: 7, modified: 0, untracked: 0, conflicts: 0 };
+    changeRecord(state, { at: Date.now() - 16000, data: known });
+    assert.strictEqual(gitAt(repo).staged, 7, "15 s later: tried again, failed again, the old counts stay");
+    assert.ok(readRecord(state).at > first.at);
+  }));
+  /* a slow git on any OS: a.txt's date no longer matches the index, so `git status` reads the file again, through
+     its "clean" filter, which is a shell line git runs with its own sh. (Filters run by design: see runGitStatus.) */
+  checkOnce("git: one tick waits for a slow repo, 1.5 s at most; after that a worker does", () => withWorkers(() => withHome((home, state) => {
+    const repo = newRepo(path.join(home, "repo"));
+    git(repo, "config", "filter.slow.clean", "sleep 3; cat");
+    fs.writeFileSync(path.join(repo, ".git", "info", "attributes"), "* filter=slow\n");
+    fs.utimesSync(path.join(repo, "a.txt"), 1600000000, 1600000000);
+    const [shown, waited] = timed(() => gitAt(repo));
+    assert.strictEqual(shown, null, "nothing known yet");
+    assert.ok(waited >= 1400, "it did wait: " + waited);
+    for (let tick = 0; tick < 5; tick++) {
+      const [, took] = timed(() => gitAt(repo));
+      assert.ok(took < 700, "tick " + tick + " waited " + took + " ms");
+    }
+    const began = Date.now();
+    while (!readRecord(state).data && Date.now() - began < 20000) pause(100);
+    assert.strictEqual(gitAt(repo).staged, 1, "the worker's counts");
+    assert.ok(readRecord(state).took >= 2500, "and how slow it was, so ticks keep not waiting");
+    while (fs.readdirSync(state).some(name => name.endsWith(".lock")) && Date.now() - began < 20000) pause(50);
+    assert.deepStrictEqual(fs.readdirSync(state).filter(name => name.endsWith(".lock")), [], "the worker removed its lock");
+  })));
+  /* a folder someone else made (an unpacked archive) brings its own .git/config; showing the bar in it must not run what it names */
+  checkOnce("git: a repo's config can not start its own programs from a tick: fsmonitor, a submodule's, a lazy fetch", () => withHome(home => {
+    const flag = path.join(home, "ran"), touch = "echo x >> '" + flag.replace(/\\/g, "/") + "'";
+    const inner = newRepo(path.join(home, "inner"));
+    git(inner, "commit", "-qm", "one");
+    const repo = newRepo(path.join(home, "repo"));
+    git(repo, "submodule", "add", "-q", inner.replace(/\\/g, "/"), "lib");
+    for (const folder of [repo, path.join(repo, "lib")]) git(folder, "config", "core.fsmonitor", touch + "; echo");
+    git(repo, "status");
+    assert.ok(fs.existsSync(flag), "the trap works: plain git runs it");
+    fs.rmSync(flag);
+    assert.strictEqual(gitAt(repo).staged, 3, "a.txt, .gitmodules, lib");
+    assert.ok(!fs.existsSync(flag), "the tick does not");
+    /* a "partial clone" fetches what it lacks from a remote its config names, and ext:: remotes are commands */
+    const partial = path.join(home, "partial"), tree = git(inner, "rev-parse", "HEAD^{tree}").trim();
+    fs.cpSync(inner, partial, { recursive: true });
+    fs.rmSync(path.join(partial, ".git", "objects", tree.slice(0, 2), tree.slice(2)), { force: true });
+    for (const [name, value] of [["core.repositoryformatversion", "1"], ["extensions.partialClone", "origin"], ["remote.origin.promisor", "true"],
+                                 ["remote.origin.url", "ext::sh " + path.join(home, "fetch.sh").replace(/\\/g, "/")], ["protocol.ext.allow", "always"]]) git(partial, "config", name, value);
+    fs.writeFileSync(path.join(home, "fetch.sh"), touch + "\n");
+    spawnSync("git", ["status"], { cwd: partial });
+    assert.ok(fs.existsSync(flag), "the trap works: plain git fetches");
+    fs.rmSync(flag);
+    gitAt(partial);
+    assert.ok(!fs.existsSync(flag), "the tick does not");
+  }));
+  checkOnce("git: a `git` lying in the repo itself is never the one that runs", () => withHome(home => {
+    assert.strictEqual(process.env.NoDefaultCurrentDirectoryInExePath, "1", "Windows: programs are not looked up in the current folder");
+    const repo = newRepo(path.join(home, "repo"));
+    /* a real program, which answers `git status` with an error; Windows alone would look here first */
+    const fake = path.join(repo, process.platform === "win32" ? "git.exe" : "git");
+    fs.copyFileSync(process.execPath, fake);
+    assert.strictEqual(gitAt(repo).staged, 1);
+  }));
+  checkOnce("Windows: programs come from the absolute folders on PATH only", () => withHome(home => {
+    const tools = path.join(home, "tools"), other = path.join(home, "other");
+    for (const folder of [tools, other]) { fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, "git.exe"), ""); }
+    fs.mkdirSync(path.join(home, "dir", "git.exe"), { recursive: true });
+    const find = (list, os) => E.findProgram("git", os || "win32", list.join(";"));
+    assert.strictEqual(find([".", "", "tools", '"' + tools + '"', other]), path.join(tools, "git.exe"));
+    assert.strictEqual(find([path.join(home, "dir"), path.join(home, "none"), other]), path.join(other, "git.exe"));
+    assert.strictEqual(find([".", ""]), null, "nowhere: not installed");
+    assert.strictEqual(find([tools], "linux"), "git", "elsewhere the OS never looks in the current folder");
+  }));
+  /* the files read straight from .git: in a child with a deadline, since the failure is a hang */
+  checkOnce("git: .git, commondir and the stash log are read only when they are ordinary files of a sane size", () => withHome(home => {
+    const tick = folder => {
+      const run = spawnSync(process.execPath, ["-e", "const E = require(" + JSON.stringify(STATUSLINE) + "); console.log(JSON.stringify(E.SENSORS.git({ workspace: { current_dir: " + JSON.stringify(folder) + " } }, {}, {})))"],
+        { encoding: "utf8", timeout: 10000 });
+      assert.strictEqual(run.status, 0, folder + ": " + (run.error ? run.error.code : run.stderr.slice(0, 300)));
+      return JSON.parse(run.stdout);
+    };
+    const repo = newRepo(path.join(home, "repo")), stash = path.join(repo, ".git", "logs", "refs", "stash"), common = path.join(repo, ".git", "commondir");
+    const pointer = (name, text) => { fs.mkdirSync(path.join(home, name)); fs.writeFileSync(path.join(home, name, ".git"), text); return path.join(home, name); };
+    fs.mkdirSync(path.dirname(stash), { recursive: true });
+    fs.writeFileSync(stash, "one\ntwo\n");
+    assert.strictEqual(tick(repo).stash, 2);
+    fs.writeFileSync(stash, "line\n".repeat(400000));                /* 2 MB */
+    assert.strictEqual(tick(repo).stash, null, "too large: no count, the rest still shows");
+    assert.strictEqual(tick(repo).staged, 1);
+    const target = path.join(repo, ".git");
+    fs.rmSync(path.join(home, ".claude"), { recursive: true });     /* so git itself runs for the next one */
+    assert.strictEqual(tick(pointer("good", "gitdir: " + target + "\r\n")).staged, 1, "an ordinary pointer, CRLF ending, is followed");
+    assert.strictEqual(tick(pointer("big", "gitdir: " + target + "\n" + "x\n".repeat(1000000))), null);
+    assert.strictEqual(tick(pointer("slow", "gitdir:" + " a".repeat(300000) + "\u2028\n")), null, "a long line is read in one pass");
+    assert.strictEqual(tick(pointer("empty", "gitdir:   \n")), null);
+    if (process.platform !== "win32") {                              /* named pipes and devices are not files there */
+      const swap = (file, make) => { fs.rmSync(file, { force: true }); make(file); };
+      const pipe = file => assert.strictEqual(spawnSync("mkfifo", [file]).status, 0), endless = file => fs.symlinkSync("/dev/zero", file);
+      for (const make of [pipe, endless]) {
+        swap(stash, make);
+        assert.strictEqual(tick(repo).staged, 1, "stash log");
+        fs.mkdirSync(path.join(home, "odd-" + make.name));
+        make(path.join(home, "odd-" + make.name, ".git"));
+        assert.strictEqual(tick(path.join(home, "odd-" + make.name)), null, ".git");
+        swap(common, make);
+        assert.doesNotThrow(() => tick(repo), "commondir");
+        fs.rmSync(common);
+      }
+    }
+  }));
+  checkOnce("git: a tick killed while waiting counts as slow; without workers, a slow repo is asked once a minute", () => withHome((home, state) => {
+    const repo = newRepo(path.join(home, "repo"));
+    gitAt(repo);
+    const known = Object.assign({}, readRecord(state).data, { staged: 7 });
+    const seven = fields => { changeRecord(state, Object.assign({ data: known }, fields)); return gitAt(repo).staged; };
+    assert.strictEqual(seven({ at: Date.now() - 1000, trying: true }), 7, "another pane is asking right now");
+    assert.strictEqual(seven({ at: Date.now() - 5000, trying: true }), 7, "a tick died waiting: no second wait");
+    assert.strictEqual(seven({ at: Date.now() - 59000, trying: undefined, took: 1500 }), 7);
+    assert.strictEqual(seven({ at: Date.now() - 61000, took: 1500 }), 1, "a minute later git is asked again");
+    assert.strictEqual(seven({ at: Date.now() - 14000 }), 7, "it was quick: back to the 15 s rule");
+    assert.strictEqual(seven({ at: Date.now() - 16000 }), 1);
+    assert.strictEqual(seven({ at: Date.now(), indexM: 1 }), 1, "a changed index is asked about at once");
+    changeRecord(state, { at: Date.now() - 5000, trying: true, data: known });
+    withWorkers(() => assert.strictEqual(gitAt(repo).staged, 7, "the known counts while the worker runs"));
+    const began = Date.now();
+    while ((readRecord(state).trying || fs.readdirSync(state).some(name => name.endsWith(".lock"))) && Date.now() - began < 20000) pause(50);
+    assert.strictEqual(gitAt(repo).staged, 1, "then the worker's");
+  }));
+}
+
+/* burn at every refresh rate: the clock is faked, one tick after another */
+checkOnce("burn: the trend shows after a minute whether ticks come every second or every minute; history stays bounded", () => {
+  const real = Date.now;
+  const start = real();
+  for (const every of [300, 1000, 1200, 5000, 10000, 60000]) withHome((home, state) => {
+    const history = path.join(state, FULL.session_id + ".json");
+    let shownAt = null;
+    try {
+      for (let t = 0; t <= 600000; t += every) {
+        Date.now = () => start + t;
+        const burn = sense("burn", { session_id: FULL.session_id, rate_limits: { five_hour: { used_percentage: 10 + t / 60000 } } });
+        if (burn && shownAt === null) shownAt = t;
+        if (shownAt !== null) assert.ok(burn && Math.round(burn.rate) === 60, every + " ms: still there at " + t);
+        if (t === 200000) assert.strictEqual(JSON.parse(fs.readFileSync(history, "utf8")).length, Math.floor(t / Math.max(every, 5000)) + 1);
+      }
+      assert.ok(shownAt >= 60000 && shownAt <= 60000 + Math.max(every, 5000), every + " ms: first shown at " + shownAt);
+      assert.ok(JSON.parse(fs.readFileSync(history, "utf8")).length <= 50);
+      Date.now = () => start - 3600000;                              /* the clock is set back an hour */
+      sense("burn", FULL);
+      assert.strictEqual(JSON.parse(fs.readFileSync(history, "utf8")).length, 1, "samples from the future are dropped");
+    } finally { Date.now = real; }
+  });
 });
 
-/* Q4-B: one list both read. The handler is PowerShell, so the test reads its
-   $script:ClaudectlVerbs line and its switch branches, and compares both to
-   the contract's CLAUDECTL_VERBS. */
-check("allowlist: the contract's verbs are exactly the handler's", () => {
-  const handler = fs.readFileSync(path.join(__dirname, "..", "statusline", "claudectl-handler.ps1"), "utf8");
+checkOnce("old state files are removed once a day, and only the ones this program names", () => withHome((home, state) => {
+  E.pruneState();
+  assert.ok(!fs.existsSync(state), "no state folder: none is made");
+  const id = "0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b", age = (name, days) => {
+    const file = path.join(state, name), when = Date.now() / 1000 - days * 86400;
+    writeJson(file, []);
+    fs.utimesSync(file, when, when);
+  };
+  const ours = [id + ".json", "meta-" + id + ".json", "meta-my.session_1.json", "git-0abc123.json", "ci-12-0abc123.json", "ci-12-0abc123.json.lock"];
+  const others = ["account.json", "notes.json", "git-notes.json", id + ".txt", "x" + id + ".json", "ci-12-0abc123.json.bak"];
+  ours.concat(others).forEach(name => age(name, 8));
+  const recent = ours.map(name => name.replace(/0abc123|0f8a/, match => match.replace("0", "1")).replace("my.", "new."));
+  recent.forEach(name => age(name, 6));
+  fs.mkdirSync(path.join(state, "git-0abc124.json"));
+  const list = () => fs.readdirSync(state).sort();
+  E.pruneState();
+  assert.deepStrictEqual(list(), others.concat(recent, "git-0abc124.json", "prune.json").sort());
+  age(ours[0], 8);
+  E.pruneState();
+  assert.ok(list().includes(ours[0]), "swept today already");
+  age("prune.json", 2);
+  /* as a real tick does it: after the bar is printed */
+  const run = spawnSync(process.execPath, [STATUSLINE], { input: "{}", encoding: "utf8", env: { ...process.env, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1" } });
+  assert.ok(run.stdout.trim() && !list().includes(ours[0]), "a tick on the next day sweeps");
+}));
+
+/* splitting text without the segmenter (statusline-contract.js SPLITS_PER_CODE_POINT) */
+checkOnce("every code point split without the segmenter is one the segmenter never joins to a neighbour", () => {
+  const source = fs.readFileSync(path.join(path.dirname(STATUSLINE), "statusline-contract.js"), "utf8");
+  const listed = /^const SPLITS_PER_CODE_POINT = \/(\^\[.*\]\*\$)\/u;/m.exec(source);
+  assert.ok(listed, "the pattern's line");
+  const simple = new RegExp(listed[1], "u"), segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const joined = [];
+  let count = 0;
+  for (let code = 0; code <= 0x10ffff; code++) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    const character = String.fromCodePoint(code);
+    if (!simple.test(character)) continue;
+    count++;
+    const text = ["a", character, character, "a", character, "\u{1f525}", character];
+    if (Array.from(segmenter.segment(text.join(""))).length !== text.length) joined.push(code.toString(16));
+  }
+  assert.ok(count > 4000, "the pattern covers something: " + count);
+  assert.deepStrictEqual(joined, []);
+});
+checkOnce("graphemes equals the segmenter on mixed text", () => {
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const parts = ["a", " ", "Σ", "é", "e\u0301", "🔥", "🎖️", "👍🏽", "👩‍👩‍👧", "🇩🇪", "中", "한", "ᄒ", "ᅡ", "\r", "\n", "\u00ad", "\u200d", "⏱", "⚠", "│", "\ud83d", "…", "ก", "ำ"];
+  for (const one of parts) for (const two of parts) for (const three of ["", "x", "🔥", "\u0301"]) {
+    const text = one + two + three;
+    assert.deepStrictEqual(E.graphemes(text), Array.from(segmenter.segment(text), part => part.segment), JSON.stringify(text));
+  }
+});
+checkOnce("the shipped bar never builds the segmenter (it costs a fifth of a tick); a name that needs one still gets it", () => withHome(home => {
+  const watch = path.join(home, "watch.js");
+  fs.writeFileSync(watch, "const Real = Intl.Segmenter; Intl.Segmenter = class extends Real { constructor(...args) { super(...args); process.stderr.write('built '); } };");
+  const built = payload => spawnSync(process.execPath, ["-r", watch, STATUSLINE], { input: JSON.stringify(payload), encoding: "utf8",
+    env: { ...process.env, CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1", DASHBOARD_JSON: "", DASHBOARD_DEFAULT_JSON: "" } }).stderr;
+  assert.strictEqual(built(FULL), "");
+  assert.strictEqual(built(Object.assign({}, FULL, { session_name: "cafe\u0301" })), "built ", "once");
+}));
+
+/* Q4-B: one list all three read. The Windows handler is PowerShell, so the test
+   reads its $script:ClaudectlVerbs line and its switch branches; the macOS / Linux
+   one is Node, but runs on require, so its CLAUDECTL_VERBS line is read as text
+   too. Both are compared to the contract's CLAUDECTL_VERBS. */
+function handlerSource(name) {
+  const file = path.join(__dirname, "..", "statusline", name);
+  assert.ok(fs.existsSync(file), "statusline/" + name + " is missing: every verb the contract links to needs a handler that runs it");
+  return fs.readFileSync(file, "utf8");
+}
+check("allowlist: the contract's verbs are exactly the Windows handler's", () => {
+  const handler = handlerSource("claudectl-handler.ps1");
   const listed = /\$script:ClaudectlVerbs\s*=\s*@\(([^)]*)\)/.exec(handler);
   assert.ok(listed, "handler declares $script:ClaudectlVerbs");
   const verbs = [...listed[1].matchAll(/'([a-z]+)'/g)].map(match => match[1]);
@@ -1610,6 +2071,11 @@ check("allowlist: the contract's verbs are exactly the handler's", () => {
   const branches = [...handler.matchAll(/^\s{4}'([a-z]+)'\s*\{/gm)].map(match => match[1]);
   assert.deepStrictEqual(branches.slice().sort(), E.CLAUDECTL_VERBS.slice().sort());   /* the switch keeps its own order */
 });
+check("allowlist: the contract's verbs are exactly the macOS / Linux handler's", () => {
+  const listed = /^const CLAUDECTL_VERBS = \[([^\]]*)\];/m.exec(handlerSource("claudectl-handler.js"));
+  assert.ok(listed, "claudectl-handler.js has a line: const CLAUDECTL_VERBS = [...];");
+  assert.deepStrictEqual([...listed[1].matchAll(/["']([a-z]+)["']/g)].map(match => match[1]), E.CLAUDECTL_VERBS);
+});
 
-console.log(pass + " passed, " + fail + " failed");
-process.exit(fail ? 1 : 0);
+console.log(LINK + ": " + pass + " passed, " + fail + " failed");
+finish(__filename, fail);

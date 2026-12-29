@@ -1,7 +1,7 @@
 {
   "name": "claude-tui-dashboard",
-  "version": "1.1.0",
-  "description": "Two-line Claude Code statusline: medal model glyphs, effort dial, rate-limit windows with reset stamps, exact session token count, and clickable links (the branch folder, PR, CI checks, working folder, logs folder, transcript). On Windows, a claudectl:// protocol handler makes local-path links open Windows Explorer even from VS Code's integrated terminal.",
+  "version": "2.0.0",
+  "description": "Two-line Claude Code statusline: medal model glyphs, effort dial, rate-limit windows with reset stamps, exact session token count, and clickable links (the branch folder, PR, CI checks, working folder, logs folder, transcript). You design the bar from atoms, in a manifest or the webapp. A claudectl:// click handler for Windows, macOS and Linux opens folders, copies the session id, starts sessions and opens VS Code, even from VS Code's integrated terminal.",
   "author": {
     "name": "Jared Parmenter"
   },
@@ -13,6 +13,7 @@
     "rate-limits",
     "tokens",
     "windows",
-    "explorer"
+    "macos",
+    "linux"
   ]
 }

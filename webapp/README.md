@@ -28,34 +28,82 @@ where this README and the spec disagree, the spec wins.
 - **Export**: the current bar as a `dashboard.json` manifest. **Import**: load
   one back in.
 
-## How to open
+## Who runs it
 
-There is no hosted page in this repository. Clone it and open
-`webapp/index.html` from disk in any current browser (the plugin folder must
-sit beside it, because the page loads the contract script from it). There is
-no build step and no server. The page's own styles
-and scripts are inline; it also loads one shared script,
-`../plugins/claude-tui-dashboard/statusline/statusline-contract.js` (see
-[Tests](#tests)), so whatever hosts the page must serve the repository root,
-not only `webapp/`. The only outside request is for the web fonts, which fall
-back to the system monospace font when offline.
+The webapp is **one public web page**, published by this project from its own
+domain. People who use the plugin open that page; they don't download, build or
+run anything. It works in a current browser on a computer, a tablet or a phone.
+(The address goes here when the page is online.)
+
+This folder is the page's source, for people working on the project. See
+[Work on the page](#work-on-the-page) and [Publish it](#publish-it).
+
+The page asks no other site for anything. Its two typefaces are in `fonts/`
+(SIL Open Font License, texts beside them), and your bar never leaves the
+browser.
 
 State autosaves to `localStorage` on every change and restores on load. When
 the browser cannot save (its storage is full or blocked), a notice at the top
 says the bar will be gone when the page reloads and points to **Export**: copy
-the JSON or download `dashboard.json` to keep it. A
+the JSON or download `dashboard.json` to keep it. A saved bar the page cannot
+open (too big, damaged, or from an older version) is set aside, not deleted: a
+notice names the reason and offers to put it in the import box, download it,
+or discard it. A
 **skin** menu in the header switches the page's color scheme.
 
 The preview uses **sample readings**
 (`plugins/claude-tui-dashboard/contract/sensors.sample.json`), not your live
 session, so you can see how an atom fills its width before you export.
 
+## Work on the page
+
+For maintainers and contributors only. Open `webapp/index.html` in a browser;
+there is no server to start. Keep the whole repository together: the source
+loads one shared script,
+`../plugins/claude-tui-dashboard/statusline/statusline-contract.js` (see
+[Tests](#tests)).
+
+## Publish it
+
+For the maintainer. The page and the plugin are released together, so the page
+is built again for each plugin release:
+
+```bash
+node webapp/build.js --url https://bar.example.com/   # the site's address
+```
+
+This writes `webapp/dist/`: the page, the contract file, the fonts and their
+licenses. Everything in that folder goes to the web host. The page's title shows
+the plugin version it was built from. `--url` adds the page's address to its
+link-preview tags and changes nothing else; `--out <folder>` writes somewhere
+else.
+
+The built page carries a Content-Security-Policy: the browser runs only the
+page's own scripts and connects to nothing. A host that adds scripts of its own
+(analytics, for example) will find them blocked. To say which sites may show
+the page in a frame, set `frame-ancestors` in the host's headers; a page cannot
+say that itself.
+
+The build only copies files. It uses no network, needs no packages, deletes
+nothing, and refuses to write over the source.
+
 ## The panels
 
-1. **Preview** (top): every row exactly as the terminal prints it, animated
-   once a second (the placeholder spins). **Clear all** removes every widget
-   and separator from every row after a confirm; rows, separator types and
-   settings stay.
+1. **Preview** (top): every row as the terminal prints it, in the colors the
+   statusline prints, animated once a second (the placeholder spins). Your
+   terminal's theme picks the exact shades. The bar stays at the top of the
+   window while you scroll, with the widget you are editing outlined.
+   - **start from default** loads the bar the plugin ships. An empty bar, as on
+     a first visit, offers the same thing.
+   - **undo** and **redo**, or Ctrl+Z and Ctrl+Shift+Z (Cmd on a Mac; Ctrl+Y
+     also redoes). Typing in one field counts as one change until you pause.
+     The steps last until you reload the page.
+   - **links on** chooses the computer the bar runs on: Windows, macOS or Linux
+     with the plugin's click handler, or macOS or Linux without it. It changes
+     the sample folders and the link addresses. It is not part of the exported
+     file; the statusline finds out for itself.
+   - **clear all** removes every widget and separator from every row after a
+     confirm; rows, separator types and settings stay.
 2. **Rows**: one strip per row, listing its items in order.
    - A widget is a chip: `‹` and `›` move it one place, its name selects it
      for editing, and `✕` removes it.
@@ -93,15 +141,19 @@ session, so you can see how an atom fills its width before you export.
      or a JSON word list where a nested array is an optional group. Only
      ASCII 32 to 126 is allowed (see [Tooltip constraints](#tooltip-constraints)).
    - **action**: what a click does, picked from a list (copy session id, open
-     folder, open PR, open CI checks, open repository, open issues, open logs
+     folder, open folder in VS Code, start a new Claude session there, open PR, open CI checks, open repository, open issues, open logs
      folder, open base branch) or typed as a template.
    - **style as a link**: the link look (underlined, takes no cells); needs a
      tooltip or an action.
    - **hide when there is no data**: blank cells instead of the placeholder,
      for this widget.
    - **sensor arguments** (JSON), for a sensor that takes them, for example
-     `{"windows":{"key":"seven_day"}}` to read the 7-day rate-limit window.
-   - **The link address the terminal gets**, with its character count.
+     `{"windows":{"key":"seven_day"}}` to read the 7-day rate-limit window. The
+     preview follows them. A `windows` value reads nothing without a window, so
+     adding one to a widget that names none sets the 5-hour window.
+   - **The link address the terminal gets** on the computer chosen above, with
+     its character count, and a note when that computer leaves out the action or
+     the tooltip.
 5. **Settings**:
    - **hide every widget that has no data**: the bar-wide version of the
      widget setting (a widget can switch hiding on for itself, never off when
@@ -116,12 +168,16 @@ session, so you can see how an atom fills its width before you export.
    dashboard.json**. Save it as `~/.claude/dashboard.json`. Export is blocked,
    with the reason shown, while a row is over its budget or the manifest is
    invalid.
-8. **Import**: paste a `dashboard.json`. The whole file is checked first; an
-   invalid manifest is rejected with the same reason the statusline would give.
-   A file in the old shape (with a top-level `widgets` list) is rejected too:
-   rebuild that bar here. Then choose **add its rows below mine** or **replace
-   my bar**. When adding, a separator type in the file that shares a name with
-   one of yours but prints differently is added under a new name (such as
+8. **Import**: choose a `dashboard.json`, drop one anywhere on the page, or
+   paste one. A chosen or dropped file is imported at once; undo takes it
+   back. The whole file is checked first; an invalid manifest is rejected with
+   the same reason the statusline would give. A file in the old shape (with a
+   top-level `widgets` list) is rejected too: rebuild that bar here. **Add its
+   rows below mine** or **replace my bar** says where it goes (an empty bar is
+   always replaced). A bar over the statusline's size limits (1000 cells for
+   an atom or a row, for example) is refused, and the editor refuses such a
+   value too. When adding, a separator type in the file that shares a name
+   with one of yours but prints differently is added under a new name (such as
    `pipe-2`), and the history line says so.
 
 ## The manifest
@@ -200,13 +256,20 @@ never turn a hover-only link into an action.
 
 - no action: `claudectl://tip/` + tooltip
 - no tooltip: the action as it is
-- both: `claudectl://tip/` + tooltip + `/do/` + the percent-encoded action
+- both: `claudectl://tip/` + tooltip + `/do/` + the percent-encoded action;
+  without a click handler, the action alone, because nothing could unwrap it
 
 An action counts only when it is an allowed link (the contract's
-`isAllowedAction`): a `claudectl://` link to one of the handler's verbs on
-Windows, a `file:///` path with no host elsewhere, or an `https://` URL with a
-host. Any other action is dropped, so the widget prints without it, and
-**import** names each widget whose action can never be a link.
+`isAllowedAction`):
+
+| The bar runs on | `claudectl://` with a known verb | `file:///`, no host | `https://` |
+|---|---|---|---|
+| Windows | yes | no | yes |
+| macOS or Linux, with the click handler | yes | yes | yes |
+| macOS or Linux, without it | no | yes | yes |
+
+Any other action is dropped, so the widget prints without it, and **import**
+names each widget whose action can never be a link.
 
 The `tip` verb does nothing on click. When a `/do/<encoded>` tail is present,
 the protocol handler decodes it. A `claudectl://(open|vsexplorer|copy|spawn)/` action runs
@@ -219,6 +282,16 @@ manifest cannot add a new verb.
 ```bash
 node plugins/claude-tui-dashboard/tests/engine.tests.js   # the shared rules
 node tests/webapp/contract.tests.js                       # webapp-only checks
+node tests/webapp/browser.tests.js                        # the page in a real browser
+```
+
+The first two need only Node. The browser test uses the source page and a
+fresh build, at phone and laptop size, and needs Playwright. Without it the
+test prints `SKIPPED`, except on CI, where that is a failure:
+
+```bash
+npm install --no-save --no-package-lock playwright@1.63.0
+npx playwright install --with-deps chromium
 ```
 
 Everything that must match the statusline (cell width, fitting, layout,
@@ -236,10 +309,16 @@ the shared files in `plugins/claude-tui-dashboard/contract/`:
 | `manifest.vectors.json` | which manifests are invalid, and the exact reason |
 | `sensors.sample.json` | the readings the preview uses |
 
-Two data copies remain, each pinned by a test: the East Asian Wide ranges in
-the shared file, and the sample readings embedded in `index.html`. The webapp
-test also fails if the page stops loading the shared file or declares its own
-copy of any shared function. CI runs both tests on every push.
+Three data copies remain, each pinned by a test: the East Asian Wide ranges in
+the shared file, and the sample readings (`SAMPLE_READINGS`) and the default
+bar (`DEFAULT_BAR`) embedded in `index.html`, because a page opened from disk
+cannot read the files beside it. After changing either file, run
+`node webapp/sync.js`. The webapp test also fails if the page stops
+loading the shared file or declares its own copy of any shared function.
+
+What the page has to work out itself, the test compares with the engine: the
+color and underline of every character, the 7-day sample window, and every
+sample link on all three platforms.
 
 ## The StateStore seam
 
@@ -256,5 +335,8 @@ The visual layer is neutral and overridable:
   with three palettes (`moodline`, `phosphor`, `mojibar`) switched by
   `<html data-theme="">` from the header's skin menu;
 - BEM-ish classes on everything;
+- `--ansi-*` props for the terminal's named colors in the preview;
+- `--tap`, the smallest a control may be: 24 px, or 40 px on touch screens and
+  narrow windows;
 - state exposed as `data-*` attributes, never inline styles;
 - a marked `THEME SKIN SLOT` section in the stylesheet where a new skin goes.

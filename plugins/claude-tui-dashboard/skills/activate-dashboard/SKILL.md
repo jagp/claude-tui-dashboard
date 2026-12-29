@@ -1,15 +1,15 @@
 ---
 name: activate-dashboard
-description: This skill should be used when the user asks to "activate the dashboard", "activate dashboard", "install the clickable statusline", "set up the statusline", "register claudectl", or runs /claude-tui-dashboard:activate-dashboard. Deploys the dashboard statusline into ~/.claude/statusline.js, wires settings.json, and (on Windows) registers the claudectl:// protocol. With a JSON object argument it only validates and echoes the dashboard config — no deployment.
+description: This skill should be used when the user asks to "activate the dashboard", "activate dashboard", "install the clickable statusline", "set up the statusline", "register claudectl", or runs /claude-tui-dashboard:activate-dashboard. Deploys the dashboard statusline into ~/.claude/statusline.js, wires settings.json, and registers the claudectl:// click handler for the current user. With a JSON object argument it only validates and echoes the dashboard config — no deployment.
 allowed-tools: Read, Write, Edit, Bash, AskUserQuestion
 ---
 
 # Activate the dashboard
 
 Deploy the plugin's statusline to `~/.claude/statusline.js`, point the user's
-`statusLine` setting at it, and on Windows register the `claudectl://` protocol
-so local-path links open Windows Explorer instead of being hijacked by VS
-Code's terminal. All steps are idempotent and reversible via
+`statusLine` setting at it, and register the `claudectl://` click handler so
+links open the file manager, copy text or start a session instead of being
+hijacked by VS Code's terminal. All steps are idempotent and reversible via
 `/claude-tui-dashboard:deactivate-dashboard`.
 
 ## Step 0 — Refuse to run outside an active plugin install
@@ -40,6 +40,7 @@ substitute it literally in every command. The files used:
 - `${CLAUDE_PLUGIN_ROOT}/statusline/dashboard.default.json` — the shipped bar (a v2 manifest), used whenever `~/.claude/dashboard.json` is missing or invalid; always deployed beside it
 - `${CLAUDE_PLUGIN_ROOT}/statusline/claudectl-register.ps1` — Windows protocol installer
 - `${CLAUDE_PLUGIN_ROOT}/statusline/claudectl-unregister.ps1`, `claudectl-handler.ps1`, `claudectl.vbs` — deployed by the register script
+- `${CLAUDE_PLUGIN_ROOT}/statusline/claudectl-setup.js` — macOS and Linux installer; it deploys `claudectl-handler.js` and itself
 
 ## Config mode — optional object argument (extensibility seam)
 
@@ -79,8 +80,8 @@ then deploy); today it is echo-only by design.
 
 1. Verify Node.js is available: `node --version`. If missing, stop and tell the
    user Node.js is required (the statusline is a Node script).
-2. Determine the platform (`process.platform` / `$env:OS`). The claudectl
-   protocol steps apply to Windows only.
+2. Determine the platform (`process.platform` / `$env:OS`): Windows uses
+   `claudectl-register.ps1`, macOS and Linux use `claudectl-setup.js`.
 
 ## Step 1 — Preserve what the user already has
 
@@ -109,11 +110,24 @@ backing it up would make deactivate "restore" the dashboard.
    uninstall entry. The handler's mutating verbs are deliberately gated: paths
    are local fixed-drive only with UNC rejected before any filesystem probe
    (drive-by NTLM-leak protection), and process-spawning verbs confirm first.
-3. **macOS/Linux:** if `~/.claude/statusline.js` exists, is not the
-   dashboard's own, and `~/.claude/statusline.js.pre-claudectl.bak` does not
-   exist, copy the former to the latter (same restore-point convention, no
-   protocol registration — the statusline emits plain `file://` links
-   off-Windows).
+3. **macOS/Linux:** run the setup program BEFORE copying the statusline. It
+   saves the live statusline by the same rule as on Windows, registers
+   `claudectl://` for this user only (no admin), and writes
+   `~/.claude/claudectl-installed.json`, which tells the statusline that
+   clicks have a handler:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/statusline/claudectl-setup.js" install
+   ```
+
+   - Exit 0: installed. Pass on what it lists as missing: on Linux, copying
+     needs `xclip`, `xsel` or `wl-copy`, and new sessions and tooltips with an
+     action need `zenity` or `kdialog`. On macOS it adds a small app,
+     `~/Applications/claudectl.app`, and the first new-session click asks for
+     permission to control Terminal.
+   - Exit 3: this machine cannot use the click handler (WSL, or no desktop).
+     Continue: folder links are then plain `file://` links.
+   - Any other code: show its message and continue without the handler.
 
 ## Step 2 — Deploy the statusline
 
@@ -164,6 +178,12 @@ $env:CLAUDECTL_DRYRUN=1; powershell -NoProfile -File "$env:USERPROFILE\.claude\c
 ```
 
 Expect `action=open path=C:\Users dir=True file=False`.
+
+On macOS and Linux, check the handler (this opens nothing):
+
+```bash
+node ~/.claude/claudectl-setup.js status
+```
 
 ## Step 5 — Report
 

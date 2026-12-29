@@ -82,7 +82,7 @@
           { "value": "cache.left", "color": "hurry", "width": 5 } ] },
       { "sep": "pipe" },
       { "id": "session", "action": "claudectl://copy/{session.id}",
-        "tooltip": ["session", "{session.id}", "click", "copies", "id"],
+        "tooltip": ["session", "{session.id}", "{session.copyHint}"],
         "atoms": [
           { "value": "session.name", "color": "256:{session.hue}", "width": 22 } ] },
       { "sep": "space" },
