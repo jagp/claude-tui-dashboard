@@ -1547,7 +1547,17 @@ function renderBar(manifest, payload, raw, now, ignored) {
 //             the action a press on it runs ("" for none)
 // A failure is { v: 1, error: "<short reason>" }, still one line and exit 0.
 //
+// The line is at most LAYOUT_MAX characters, else the error "bar too large".
+// A manifest within every limit of validateManifest can still ask for far
+// more: 1000 one-cell atoms in a row, each a part carrying its widget's
+// 8192-character action, are 8 MB a row (the status line prints that action
+// once per widget, so it never had this). A mod would take and parse all of
+// it on every tick; a real bar's line is a few thousand characters.
+const LAYOUT_MAX = 1000000;
+const TOO_LARGE = "bar too large";
+
 // layoutJson(manifest, payload, raw, now, ignored) -> that object. Never throws.
+// A bar too large is refused by counting, before any line is built.
 function layoutJson(manifest, payload, raw, now, ignored) {
   if (!CONTRACT) return { v: 1, error: "statusline-contract.js missing" };
   if (!manifest) return { v: 1, error: "no manifest" };
@@ -1558,6 +1568,18 @@ function layoutJson(manifest, payload, raw, now, ignored) {
       .map(row => ({ items: row.items.map(item => (item.kind === "widget"
         ? { kind: "widget", id: typeof item.def.id === "string" ? item.def.id : "", state: item.widget.state, tooltip: item.widget.tooltip, parts: item.parts }
         : { kind: "sep", text: item.text })) }));
+    // The least the line can be: every string as it stands (JSON only ever
+    // lengthens one), and for each part the 34 characters of its keys and
+    // quotes. The parts of a widget share one action string, so this costs a
+    // number per part where writing the line would cost its whole length.
+    let least = 0;
+    for (const row of rows)
+      for (const item of row.items) {
+        if (item.kind === "sep") { least += item.text.length; continue; }
+        least += item.id.length + item.tooltip.length;
+        for (const part of item.parts) least += 34 + part.text.length + part.color.length + part.action.length;
+      }
+    if (least > LAYOUT_MAX) return { v: 1, error: TOO_LARGE };
     return { v: 1, platform: LINK_PLATFORM, ignored: ignored || "", choices: CONTRACT.SESSION_CHOICES, rows };
   } catch {
     return { v: 1, error: "layout failed" };
@@ -1566,7 +1588,8 @@ function layoutJson(manifest, payload, raw, now, ignored) {
 
 // layoutLine(raw) -> what layout mode prints for this stdin. Text that is not
 // a JSON object (nothing, half a payload, a number) is an empty payload: the
-// widgets that need none still show.
+// widgets that need none still show. The limit is on the line itself, so it
+// is measured once more here: quotes and backslashes are longer written out.
 function layoutLine(raw) {
   try {
     let payload = null;
@@ -1575,7 +1598,8 @@ function layoutLine(raw) {
     } catch {}
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) payload = {};
     const { manifest, ignored } = loadManifest();
-    return JSON.stringify(layoutJson(manifest, payload, raw, Date.now(), ignored));
+    const line = JSON.stringify(layoutJson(manifest, payload, raw, Date.now(), ignored));
+    return line.length > LAYOUT_MAX ? JSON.stringify({ v: 1, error: TOO_LARGE }) : line;
   } catch {
     return JSON.stringify({ v: 1, error: "layout failed" });
   }

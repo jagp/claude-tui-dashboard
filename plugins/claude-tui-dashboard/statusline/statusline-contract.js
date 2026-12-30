@@ -597,14 +597,18 @@ function isLocalFileLink(text) {
    context. No handler implements them and no terminal link can reach them;
    only a mod (plugin code inside Claude Code, which draws the bar from
    `statusline.js --layout`) can, so they are allowed only for host "mod" and
-   the status line never prints one. The shapes are exact, with nothing after
-   them (no further path, no query, no fragment); the scheme and the verb in
-   any case, the name in lowercase:
-     claudectl://model/<name>    pick, or one of SESSION_CHOICES.model
-     claudectl://effort/<level>  pick, or one of SESSION_CHOICES.effort
+   the status line never prints one. A manifest may say exactly three things,
+   with nothing after them (no further path, no query, no fragment); the
+   scheme and the verb in any case, "pick" in lowercase:
+     claudectl://model/pick    show SESSION_CHOICES.model, the person chooses
+     claudectl://effort/pick   the same for SESSION_CHOICES.effort
      claudectl://compact/
-   "pick" = show the choices and let the person choose. CLAUDECTL_VERBS stays
-   the handlers' list: a session verb is never one of theirs. */
+   It may NOT name a model or a level itself. A manifest can come from a
+   stranger and its marks say whatever it likes: claudectl://model/fable under
+   a label that reads "docs" would switch the session on one press. So the mod
+   shows the choices under their own names, and only that row of its own runs
+   one; SESSION_CHOICES is what the row offers. CLAUDECTL_VERBS stays the
+   handlers' list: a session verb is never one of theirs. */
 const SESSION_VERBS = ["model", "effort", "compact"];
 const SESSION_CHOICES = {
   model: ["haiku", "sonnet", "opus", "fable", "default"],
@@ -615,13 +619,18 @@ function isSessionAction(text) {
   const shape = /^claudectl:\/\/([a-z]+)\/([a-z]*)$/i.exec(text);
   const verb = shape ? shape[1].toLowerCase() : "";
   if (!SESSION_VERBS.includes(verb)) return false;
-  /* a verb with choices takes exactly one of them, or pick; one without takes nothing */
-  return (hasOwn(SESSION_CHOICES, verb) ? SESSION_CHOICES[verb].concat("pick") : [""]).includes(shape[2]);
+  /* a verb with choices takes "pick" and nothing else; one without takes nothing */
+  return shape[2] === (hasOwn(SESSION_CHOICES, verb) ? "pick" : "");
 }
 
-/* isAllowedAction(action, platform, host): the table above for `platform`;
-   host "mod" adds the session verbs, on every platform, and changes nothing
-   else. No host, or any other value, is the status line's answer. */
+/* isAllowedAction(action, platform, host): the table above for `platform`.
+   host "mod" asks what a press inside a mod may run: two differences, on
+   every platform, and nothing else.
+     + the session verbs
+     - the tip verb: a tooltip is a link to hover, nothing a press runs, and
+       its /do/<encoded action> form would carry a target past every check
+       made on this side (only the handler ever unwraps it)
+   No host, or any other value, is the status line's answer. */
 function isAllowedAction(action, platform, host) {
   const text = String(action);
   if (text.length > ACTION_MAX) return false;
@@ -631,22 +640,24 @@ function isAllowedAction(action, platform, host) {
   if ((platform === "unix" || platform === "other") && isLocalFileLink(text)) return true;
   if (platform === "other") return false;                         /* no handler: no claudectl:// verb can run */
   const verb = /^claudectl:\/\/([a-z]+)\//i.exec(text);
-  return Boolean(verb) && CLAUDECTL_VERBS.includes(verb[1].toLowerCase());
+  if (!verb || !CLAUDECTL_VERBS.includes(verb[1].toLowerCase())) return false;
+  return !(host === "mod" && verb[1].toLowerCase() === "tip");
 }
 
 /* the import warning (Q1): every action template, a widget's own or one of its
    atoms', that is literal text (no {placeholder} in front) and could never
    pass isAllowedAction on any platform ("unix" accepts exactly what the other
-   two do together) or for a mod (the session verbs). A template that starts
-   with a placeholder is judged only once it is filled, in resolveWidget and
-   resolveParts. -> [{ id, action }] in manifest order (id = the widget's; its
-   own action before its atoms'). */
+   two do together), neither for the status line nor for a mod. A template
+   that starts with a placeholder is judged only once it is filled, in
+   resolveWidget and resolveParts. -> [{ id, action }] in manifest order (id =
+   the widget's; its own action before its atoms'). */
 function disallowedActions(manifest) {
   const found = [];
   const judge = (id, action) => {
     if (typeof action !== "string" || !action || action.charAt(0) === "{") return;
     const probe = action.replace(/\{[^{}]*\}/g, "x");               /* a placeholder later in the text reads as a word */
-    if (!isAllowedAction(probe, "windows", "mod") && !isAllowedAction(probe, "other")) found.push({ id, action });
+    const fine = isAllowedAction(probe, "windows") || isAllowedAction(probe, "other") || isAllowedAction(probe, "windows", "mod");
+    if (!fine) found.push({ id, action });
   };
   (manifest && Array.isArray(manifest.rows) ? manifest.rows : []).forEach(rowDef =>
     (rowDef && Array.isArray(rowDef.items) ? rowDef.items : []).forEach(item => {
@@ -759,8 +770,9 @@ function atomPieces(def, readings) {
   });
 }
 
-/* host (optional): "mod" keeps a session verb as the action (isAllowedAction);
-   without it the result is the status line's. */
+/* host (optional): "mod" judges the action as a mod's press would run it
+   (isAllowedAction: a session verb stays, a tip action goes); without it the
+   result is the status line's. */
 function resolveWidget(def, manifest, readings, now, platform, host) {
   def = def && typeof def === "object" ? def : {};
   manifest = manifest && typeof manifest === "object" ? manifest : {};
@@ -808,14 +820,28 @@ function resolveWidget(def, manifest, readings, now, platform, host) {
                  (for host "mod"), then as composeUri gives it with no
                  tooltip, so on "unix" a file:/// path is the handler's open.
                  "" when there is none, when it is not allowed (the widget's
-                 does not stand in for an atom's own), and on a part with
-                 nothing visible
+                 does not stand in for an atom's own), and on a part that
+                 shows nothing (showsNothing): what can not be seen can not
+                 be pressed
        placeholder / hidden: one part, the widget's whole text, no action
+   The widget's own action is taken from `widget`, where it is already filled
+   and judged: 1000 atoms that share it share one string, worked out once.
    The status line never reads an atom's action. A throw counts as absent. */
-function partAction(atom, def, readings, platform) {
-  const template = typeof atom.action === "string" && atom.action ? atom.action : def.action;
-  const filled = typeof template === "string" ? cleanUri(fillTemplate(template, { data: readings }) || "") : "";
+function partAction(atom, inherited, readings, platform) {
+  if (typeof atom.action !== "string" || !atom.action) return inherited;
+  const filled = cleanUri(fillTemplate(atom.action, { data: readings }) || "");
   return filled && isAllowedAction(filled, platform, "mod") ? cleanUri(composeUri("", filled, platform)) : "";
+}
+
+/* Does this content put anything on the screen? Not when it is blank, when it
+   measures no cell (a combining mark alone), or when every character of it
+   is one that draws nothing: a space of any kind, the blank braille cell, or
+   a code point Unicode says to leave undrawn (Default_Ignorable_Code_Point:
+   the zero-width space and joiners, direction marks such as U+200E, the soft
+   hyphen, fillers, variation selectors, tags). cellWidth counts several of
+   those as a cell, so it can not be the only question. */
+function showsNothing(content) {
+  return cellWidth(content) === 0 || content.replace(/[\s\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, "") === "";
 }
 
 /* a placeholder or hidden widget's one part: its text, and the frame's color if a frame shows */
@@ -829,10 +855,11 @@ function resolveParts(def, manifest, readings, now, platform) {
     const widget = resolveWidget(def, manifest, readings, now, platform, "mod");
     if (widget.state !== "ok") return { widget, parts: absentParts(widget) };
     const known = readings && typeof readings === "object" ? readings : {};
+    const inherited = widget.action ? cleanUri(composeUri("", widget.action, platform)) : "";
     const parts = atomPieces(def, known).map((piece, index) => ({
       text: piece.content + " ".repeat(piece.padding),
       color: piece.color,
-      action: piece.content.trim() === "" ? "" : partAction(def.atoms[index], def, known, platform)
+      action: showsNothing(piece.content) ? "" : partAction(def.atoms[index], inherited, known, platform)
     }));
     return { widget, parts };
   } catch (error) {

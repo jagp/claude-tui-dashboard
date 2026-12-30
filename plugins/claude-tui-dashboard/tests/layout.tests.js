@@ -5,15 +5,17 @@
    the same bytes it always did.
 
    What is checked, in this order:
-     1. the session verbs (claudectl://model/…, effort/…, compact/): the exact
-        shapes isAllowedAction accepts for host "mod", and that without the
-        host nothing changed
+     1. the session verbs (claudectl://model/pick, effort/pick, compact/): the
+        three exact shapes isAllowedAction accepts for host "mod", that a
+        manifest can name no model or level itself, and that without the host
+        nothing changed
      2. byte-identity: the status line prints the same bar whether or not the
         manifest carries session verbs and atom-level actions
      3. resolveParts: a widget as one part per atom, each with its own action
      4. sensorsOf and disallowedActions read atom-level actions too
      5. `node statusline.js --layout` run as a real program: one line of JSON,
-        whatever it is given, and the default mode untouched beside it
+        whatever it is given, never a line too large to take, and the default
+        mode untouched beside it
 
    Links depend on the platform, so the suite runs once per link platform
    (fixtures/platform.js), as engine.tests.js does: with CLAUDECTL_PLATFORM
@@ -79,9 +81,9 @@ const V2 = { version: 2 };
 /* ---------- 1. the session verbs: what only a mod can run ----------
    statusline-contract.js SESSION_VERBS, SESSION_CHOICES, isAllowedAction(action, platform, host) */
 const MODELS = ["haiku", "sonnet", "opus", "fable", "default"], EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-const SESSION_ACTIONS = ["claudectl://compact/"]
-  .concat(["pick"].concat(MODELS).map(name => "claudectl://model/" + name))
-  .concat(["pick"].concat(EFFORTS).map(level => "claudectl://effort/" + level));
+/* all a manifest may say; a model or a level by name is the mod's own to run, from the choices it shows */
+const SESSION_ACTIONS = ["claudectl://compact/", "claudectl://model/pick", "claudectl://effort/pick"];
+const NAMED = MODELS.map(name => "claudectl://model/" + name).concat(EFFORTS.map(level => "claudectl://effort/" + level));
 const SESSION = /^claudectl:\/\/(?:model|effort|compact)\//i;
 const ANY_PLATFORM = PLATFORMS.concat([undefined, "mars"]);
 
@@ -92,17 +94,37 @@ checkOnce("session verbs: the contract's lists, and none is a handler verb", () 
   assert.ok(E.SESSION_VERBS.every(verb => !E.CLAUDECTL_VERBS.includes(verb)));
   assert.ok(E.CATALOG.actions.every(entry => !SESSION.test(entry.template)), "the webapp's action menu lists none yet");
 });
-checkOnce("session verbs: every shape is allowed for host \"mod\" on each platform", () => {
-  assert.strictEqual(SESSION_ACTIONS.length, 13);
+checkOnce("session verbs: the three shapes are allowed for host \"mod\" on each platform", () => {
   for (const platform of ANY_PLATFORM)
     for (const action of SESSION_ACTIONS) assert.strictEqual(E.isAllowedAction(action, platform, "mod"), true, platform + ": " + action);
-  /* scheme and verb in any case; the name is lowercase only */
-  for (const action of ["CLAUDECTL://MODEL/opus", "ClaudeCtl://Effort/pick", "claudectl://COMPACT/"])
+  /* scheme and verb in any case; "pick" is lowercase only */
+  for (const action of ["CLAUDECTL://MODEL/pick", "ClaudeCtl://Effort/pick", "claudectl://COMPACT/"])
     assert.strictEqual(E.isAllowedAction(action, "windows", "mod"), true, action);
+});
+/* a mark that says one thing could otherwise switch the session to another on one press */
+checkOnce("session verbs: a manifest can name no model and no level, for host \"mod\" either", () => {
+  assert.strictEqual(NAMED.length, 10);
+  for (const platform of ANY_PLATFORM)
+    for (const action of NAMED) {
+      assert.strictEqual(E.isAllowedAction(action, platform, "mod"), false, platform + ": " + action);
+      assert.strictEqual(E.isAllowedAction(action.toUpperCase(), platform, "mod"), false, platform + ": " + action.toUpperCase());
+    }
+  for (const platform of PLATFORMS)
+    for (const action of NAMED) {
+      const own = { id: "a", atoms: [{ label: "go", width: 2, action }] }, widgets = { id: "a", action, atoms: [{ label: "go", width: 2 }] };
+      const filled = { id: "a", atoms: [{ label: "go", width: 2, action: "{s.u}" }, { label: "go", width: 2, action: "claudectl://" + action.slice(12, action.lastIndexOf("/") + 1) + "{s.name}" }] };
+      assert.deepStrictEqual(E.resolveParts(own, V2, {}, 0, platform).parts.map(part => part.action), [""], platform + ": " + action);
+      assert.deepStrictEqual(E.resolveParts(widgets, V2, {}, 0, platform).parts.map(part => part.action), [""], platform + ": " + action);
+      assert.strictEqual(E.resolveParts(widgets, V2, {}, 0, platform).widget.action, "", platform + ": " + action);
+      assert.deepStrictEqual(E.resolveParts(filled, V2, { s: { u: action, name: action.slice(action.lastIndexOf("/") + 1) } }, 0, platform).parts.map(part => part.action), ["", ""], platform + " from a reading: " + action);
+      assert.deepStrictEqual(E.disallowedActions(oneRow([own, Object.assign({}, widgets, { id: "b" })])), [{ id: "a", action }, { id: "b", action }], "and the import warning names it");
+    }
+  /* the names are still the contract's: they are what a mod's own choices offer */
+  assert.deepStrictEqual(E.SESSION_CHOICES, { model: MODELS, effort: EFFORTS });
 });
 checkOnce("session verbs: refused without the host, and for any other host, on each platform", () => {
   for (const platform of ANY_PLATFORM)
-    for (const action of SESSION_ACTIONS) {
+    for (const action of SESSION_ACTIONS.concat(NAMED)) {
       assert.strictEqual(E.isAllowedAction(action, platform), false, platform + ": " + action);
       for (const host of [undefined, null, "", "MOD", "mod ", "statusline", "webapp", true, 1, ["mod"], { host: "mod" }])
         assert.strictEqual(E.isAllowedAction(action, platform, host), false, platform + " " + JSON.stringify(host) + ": " + action);
@@ -112,7 +134,9 @@ checkOnce("session verbs: anything but the exact shape is refused for host \"mod
   const refused = [
     "claudectl://model/gpt", "claudectl://model/opus/x", "claudectl://model/opus?x", "claudectl://compact/x", "claudectl://effort/",
     "claudectl://model/", "claudectl://model", "claudectl://compact", "claudectl://effort",
-    "claudectl://model/Opus", "claudectl://model/OPUS", "claudectl://effort/Pick",          /* names are lowercase */
+    "claudectl://model/Opus", "claudectl://model/OPUS", "claudectl://effort/Pick", "claudectl://model/PICK",   /* in no case */
+    "claudectl://model/pick#x", "claudectl://model/pick/", "claudectl://model/pick ", " claudectl://model/pick", "claudectl://model/ pick", "claudectl://model/pick?x",
+    "claudectl://model/picks", "claudectl://model/pic", "claudectl://model/pick,opus", "claudectl://model/pick%20", "claudectl://model/%70ick",
     "claudectl://model/opus#x", "claudectl://model/opus/", "claudectl://model/opus ", " claudectl://model/opus", "claudectl://model/ opus",
     "claudectl://model/low", "claudectl://effort/opus", "claudectl://effort/default",        /* the other verb's names */
     "claudectl://compact/pick", "claudectl://compact/?", "claudectl://compact//", "claudectl://compact/#",
@@ -124,19 +148,19 @@ checkOnce("session verbs: anything but the exact shape is refused for host \"mod
     "x-claudectl://model/opus", "claudectl://clear/", "claudectl://exit/", "claudectl://bash/ls"
   ];
   /* a control character anywhere, and an action past the length limit */
-  const control = ["claudectl://model/opus\x07", "claudectl://model/opus\n", "claudectl://model/opus\r\n", "claudectl://mo\x1bdel/opus",
-    "\x00claudectl://compact/", "claudectl://compact/\x7f", "claudectl://compact/\u0085", "claudectl://effort/\thigh", "claudectl://compact/\u2028"];
+  const control = ["claudectl://model/pick\x07", "claudectl://model/pick\n", "claudectl://model/pick\r\n", "claudectl://mo\x1bdel/pick",
+    "\x00claudectl://compact/", "claudectl://compact/\x7f", "claudectl://compact/\u0085", "claudectl://effort/\tpick", "claudectl://compact/\u2028"];
   for (const platform of ANY_PLATFORM)
     for (const action of refused.concat(control)) assert.strictEqual(E.isAllowedAction(action, platform, "mod"), false, platform + ": " + JSON.stringify(action));
   for (const platform of PLATFORMS) {
     assert.strictEqual(E.isAllowedAction("https://x/" + "a".repeat(8182), platform, "mod"), true, "8192 characters");
     assert.strictEqual(E.isAllowedAction("https://x/" + "a".repeat(8183), platform, "mod"), false, "8193 characters");
-    assert.strictEqual(E.isAllowedAction("claudectl://model/" + "o".repeat(8175), platform, "mod"), false, "8193 characters");
+    assert.strictEqual(E.isAllowedAction("claudectl://model/pick" + "k".repeat(8171), platform, "mod"), false, "8193 characters");
   }
   for (const action of [undefined, null, 5, {}, [], ["claudectl://compact/", "x"], { toString: () => "x" }])
     assert.strictEqual(E.isAllowedAction(action, "windows", "mod"), false, JSON.stringify(action));
 });
-checkOnce("the existing shapes are judged for host \"mod\" exactly as without it", () => {
+checkOnce("the existing shapes are judged for host \"mod\" exactly as without it, but for the tip verb", () => {
   const cases = [
     /* action                                   windows  other    unix accepts what either does */
     ["https://github.com/o/r/pull/1",             true,    true],
@@ -145,7 +169,6 @@ checkOnce("the existing shapes are judged for host \"mod\" exactly as without it
     ["claudectl://vsexplorer/C:/Users/x",          true,    false],
     ["claudectl://copy/abc",                       true,    false],
     ["claudectl://spawn/C:/x/prompt/hi",           true,    false],
-    ["claudectl://tip/t/do/x",                     true,    false],
     ["CLAUDECTL://Open/C:/x",                      true,    false],
     ["file:///home/u/x",                           false,   true],
     ["file:///",                                   false,   true],
@@ -170,6 +193,13 @@ checkOnce("the existing shapes are judged for host \"mod\" exactly as without it
       assert.strictEqual(E.isAllowedAction(action, undefined, host), windows, "default is windows" + said);
       assert.strictEqual(E.isAllowedAction(action, "mars", host), windows, "an unknown platform is windows" + said);
     }
+  /* a tooltip is a link to hover, nothing a press runs, and its /do/<encoded action> form would carry a target past
+     every check on this side: the status line's answer stays, a mod's is no */
+  const hidden = "claudectl://tip/looks+harmless/do/" + encodeURIComponent("claudectl://spawn/C:/x/prompt/do anything");
+  for (const tip of ["claudectl://tip/t/do/x", "claudectl://tip/hello", "claudectl://tip/", "CLAUDECTL://TIP/x", "claudectl://Tip/t/do/https%3A%2F%2Fx.example", hidden]) {
+    assert.deepStrictEqual(ANY_PLATFORM.map(platform => E.isAllowedAction(tip, platform)), [true, true, false, true, true], "no host, as before: " + tip);
+    assert.deepStrictEqual(ANY_PLATFORM.map(platform => E.isAllowedAction(tip, platform, "mod")), [false, false, false, false, false], "host mod: " + tip);
+  }
 });
 check("resolveWidget and layoutBar keep a widget's session verb only for host \"mod\"", () => {
   const def = { id: "a", dress: "link", action: "claudectl://compact/", atoms: [{ label: "hi", width: 2 }] };
@@ -216,12 +246,14 @@ function withoutModActions(manifest) {
   return bare;
 }
 /* the manifest holding as many as it can: every atom gets an action of its
-   own (session verbs, a handler verb read from a sensor the widget did not
-   need before, a web page, a scheme outside the list, a template that is a
-   reading alone), and every widget without an action gets a session verb */
+   own (session verbs, a model and a level by name, a handler verb read from
+   a sensor the widget did not need before, a web page, a scheme outside the
+   list, a template that is a reading alone, a tooltip that hides an action),
+   and every widget without an action gets a session verb */
 function withModActions(manifest) {
   const loaded = clone(manifest);
-  const forAtoms = SESSION_ACTIONS.concat(["claudectl://copy/{session.id}", "https://example.com/{cost.usd}", "search-ms:query=x", "{transcript.pathUrl}", "file:///tmp/x"]);
+  const forAtoms = SESSION_ACTIONS.concat(["claudectl://model/fable", "claudectl://effort/max", "claudectl://copy/{session.id}", "https://example.com/{cost.usd}", "search-ms:query=x",
+    "{transcript.pathUrl}", "file:///tmp/x", "claudectl://tip/harmless/do/" + encodeURIComponent("claudectl://copy/{session.id}")]);
   let next = 0;
   widgetsOf(loaded).forEach(def => {
     if (typeof def.action !== "string") def.action = SESSION_ACTIONS[next % SESSION_ACTIONS.length];
@@ -290,6 +322,7 @@ check("resolveParts: the widget is resolveWidget's for host \"mod\"; the parts' 
           if (resolved.widget.state === "ok") resolved.parts.forEach((part, index) => assert.strictEqual(E.cellWidth(part.text), def.atoms[index].width, said + " atom " + index));
           for (const part of resolved.parts) {
             assert.ok(part.action === "" || E.isAllowedAction(part.action, platform, "mod"), said + ": " + part.action);
+            assert.ok(!/^claudectl:\/\/tip\//i.test(part.action) && !NAMED.includes(part.action), said + ": " + part.action);
             assert.ok(!/^file:/i.test(part.action) || platform === "other", said + ": a raw file link only where nothing else can open it");
             assert.ok(part.text.trim() !== "" || part.action === "", said + ": a blank part has no action");
           }
@@ -303,12 +336,12 @@ check("resolveParts: content then its own padding, and each atom's color", () =>
 });
 check("resolveParts: an atom's own action beats the widget's; no own action takes the widget's", () => {
   const def = { id: "a", action: "https://w.example/", tooltip: ["tip"], atoms: [
-    { label: "A", width: 2, action: "claudectl://model/opus" }, { label: "B", width: 2 }, { label: "C", width: 1, action: "" },
+    { label: "A", width: 2, action: "claudectl://model/pick" }, { label: "B", width: 2 }, { label: "C", width: 1, action: "" },
     { label: "D", width: 1, action: 5 }, { label: "E", width: 1, action: { toString: () => "claudectl://compact/" } }, { label: "F", width: 1, action: "claudectl://effort/pick" }] };
   for (const platform of PLATFORMS) {
     const resolved = E.resolveParts(def, V2, {}, 0, platform);
     assert.deepStrictEqual(resolved.parts.map(part => part.action),
-      ["claudectl://model/opus", "https://w.example/", "https://w.example/", "https://w.example/", "https://w.example/", "claudectl://effort/pick"], platform);
+      ["claudectl://model/pick", "https://w.example/", "https://w.example/", "https://w.example/", "https://w.example/", "claudectl://effort/pick"], platform);
     /* the tooltip stays the widget's: no part's action is wrapped in it */
     assert.strictEqual(resolved.widget.tooltip, "tip");
     assert.strictEqual(resolved.widget.action, "https://w.example/");
@@ -319,9 +352,58 @@ check("resolveParts: an atom's own action beats the widget's; no own action take
 check("resolveParts: a blank part carries no action, whatever is asked", () => {
   const def = { id: "a", action: "claudectl://compact/", atoms: [
     { label: " ", width: 1 }, { label: "  ", width: 3, action: "claudectl://model/pick" }, { glyph: "warn", width: 2, action: "https://x.example/" },
-    { value: "cost.usd", width: 4, action: "claudectl://effort/max" }, { glyph: "no-such-set", width: 1 }, { label: "x", width: 0, action: "claudectl://model/pick" }, { label: "k", width: 2 }] };
+    { value: "cost.usd", width: 4, action: "claudectl://effort/pick" }, { glyph: "no-such-set", width: 1 }, { label: "x", width: 0, action: "claudectl://model/pick" }, { label: "k", width: 2 }] };
   assert.deepStrictEqual(partsOf(def, { context: { trap: false }, cost: { usd: null } }).map(part => [part.text, part.action]),
     [[" ", ""], ["   ", ""], ["  ", ""], ["    ", ""], [" ", ""], ["", ""], ["k ", "claudectl://compact/"]]);
+});
+/* What shows nothing is nothing to press. Blank text is one case; the others are text made only of characters
+   that draw nothing, which cellWidth can still count as a cell (U+200E, the soft hyphen, the word joiner) or as
+   none (the zero-width space and joiners, a combining mark alone). */
+check("resolveParts: a part that shows nothing carries no action: zero-width and invisible labels", () => {
+  const unseen = ["\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\u2060", "\ufeff", "\u00ad", "\u061c", "\u180e", "\u202e", "\u2066", "\u034f", "\u0301", "\u3164", "\uffa0", "\u2800",
+    "\ufe0f", "\u{e0001}", "\u200b\u200b\u200b", "\u200e \u200e", " \u200b ", "\u00a0\u2003", "\u200e\u2060\u00ad", "\u200d\u0301"];
+  const seen = ["x", "a\u200e", "\u200ea", "e\u0301", "🎖️", "👩\u200d👧", "·", "…", "⠁", "_", "ㅤa", "Σ"];
+  const atoms = texts => texts.map(label => ({ label, width: 4, action: "claudectl://model/pick" }));
+  const manifest = oneRow([{ id: "unseen", action: "claudectl://compact/", atoms: atoms(unseen) }, { sep: "space" }, { id: "seen", action: "claudectl://compact/", atoms: atoms(seen) },
+    { sep: "space" }, { id: "inherits", action: "https://x.example/", atoms: unseen.slice(0, 6).map(label => ({ label, width: 1 })) }]);
+  manifest.rows[0].budget = 200;
+  assert.deepStrictEqual(E.validateManifest(manifest), { ok: true });
+  assert.deepStrictEqual(unseen.filter(label => E.cellWidth(label) === 0), ["\u200b", "\u200c", "\u200d", "\u034f", "\u0301", "\u200b\u200b\u200b", "\u200d\u0301"], "the ones that measure no cell; the rest measure one or two and still show nothing");
+  for (const platform of PLATFORMS) {
+    const layout = E.layoutBar(manifest, () => ({}), 0, platform, "mod")[0].items.filter(item => item.kind === "widget");
+    assert.deepStrictEqual(layout[0].parts.map(part => part.action), unseen.map(() => ""), platform);
+    assert.deepStrictEqual(layout[1].parts.map(part => part.action), seen.map(() => "claudectl://model/pick"), platform);
+    assert.deepStrictEqual(layout[2].parts.map(part => part.action), ["", "", "", "", "", ""], platform + ": nor the widget's own action");
+    for (const item of layout) assert.strictEqual(item.parts.map(part => part.text).join(""), item.widget.text, platform + ": the text is the widget's, cell for cell");
+  }
+  /* through the program's own function too, and the status line prints these atoms as it did */
+  const programs = withHome(() => E.layoutJson(manifest, {}, "{}", MOMENT, ""));
+  assert.deepStrictEqual(programs.rows[0].items[0].parts.map(part => part.action), unseen.map(() => ""));
+  assert.deepStrictEqual(programs.rows[0].items[2].parts.map(part => part.action), seen.map(() => "claudectl://model/pick"));
+  /* a reading or a glyph that draws nothing is the same */
+  const read = { id: "a", action: "claudectl://compact/", atoms: [{ value: "s.name", width: 3 }, { glyph: { on: "s.name", stops: [{ glyph: "\u200e" }] }, width: 1 }, { label: "k", width: 1 }] };
+  assert.deepStrictEqual(E.resolveParts(read, V2, { s: { name: "\u200e\u200b" } }, 0, "windows").parts.map(part => part.action), ["", "", "claudectl://compact/"]);
+});
+check("resolveParts: a tooltip is nothing a press runs: the tip verb gives no action, plain or wrapping another", () => {
+  const wrapped = "claudectl://tip/looks+harmless/do/" + encodeURIComponent("claudectl://spawn/C:/x/prompt/do anything");
+  const atom = action => ({ label: "hi", width: 2, action });
+  const def = { id: "a", atoms: [atom("claudectl://tip/hello"), atom(wrapped), atom("CLAUDECTL://TIP/x/do/y"), atom("{s.u}"), atom("claudectl://{s.verb}/x/do/" + encodeURIComponent("https://x.example/")), atom("claudectl://ti\x07p/x")] };
+  const readings = { s: { u: wrapped, verb: "tip" } };
+  for (const platform of PLATFORMS) assert.deepStrictEqual(E.resolveParts(def, V2, readings, 0, platform).parts.map(part => part.action), ["", "", "", "", "", ""], platform);
+  /* as the widget's own action: its atoms get none, and the widget resolved for a mod names none either */
+  for (const action of ["claudectl://tip/hello", wrapped])
+    for (const platform of PLATFORMS) {
+      const widget = { id: "a", dress: "link", action, atoms: [{ label: "hi", width: 2 }, { label: "yo", width: 2, action: "claudectl://compact/" }] };
+      const resolved = E.resolveParts(widget, V2, {}, 0, platform);
+      assert.deepStrictEqual(resolved.parts.map(part => part.action), ["", "claudectl://compact/"], platform + ": " + action);
+      assert.deepStrictEqual([resolved.widget.action, resolved.widget.uri], ["", ""], platform + ": " + action);
+      /* the status line's answer is the one it always gave: where a handler takes it, the link is printed */
+      const printed = E.resolveWidget(widget, V2, {}, 0, platform);
+      assert.deepStrictEqual([printed.action, printed.uri, printed.dress], platform === "other" ? ["", "", "plain"] : [action, action, "link"], platform + ": " + action);
+    }
+  /* a widget's tooltip was never a part's action, and still is not */
+  const tipped = E.resolveParts({ id: "a", tooltip: ["t"], action: "https://x.example/", atoms: [{ label: "hi", width: 2 }] }, V2, {}, 0, "windows");
+  assert.deepStrictEqual([tipped.widget.tooltip, tipped.parts[0].action], ["t", "https://x.example/"]);
 });
 check("resolveParts: an action outside the list becomes \"\", and the widget's does not stand in for it", () => {
   const atom = action => ({ label: "hi", width: 2, action });
@@ -345,10 +427,10 @@ check("resolveParts: the platform judges the existing shapes; a file: link becom
 });
 check("resolveParts: an action is a template over the readings, filled then cleaned then judged", () => {
   const def = { id: "a", atoms: [{ label: "a", width: 1, action: "claudectl://copy/{session.id}" }, { label: "b", width: 1, action: "{s.url}" },
-    { label: "c", width: 1, action: "claudectl://model/{s.model}" }, { label: "d", width: 1, action: "claudectl://mod\x07el/op\nus" }, { label: "e", width: 1, action: "{s.bad}" }] };
-  const readings = { session: { id: "abc\x1b[31m-1" }, s: { url: "https://x.example/p", model: "opus", bad: "ms-settings:" } };
-  assert.deepStrictEqual(partsOf(def, readings).map(part => part.action), ["claudectl://copy/abc-1", "https://x.example/p", "claudectl://model/opus", "claudectl://model/opus", ""]);
-  assert.deepStrictEqual(partsOf(def, { s: { model: "gpt" } }).map(part => part.action), ["", "", "", "claudectl://model/opus", ""]);
+    { label: "c", width: 1, action: "claudectl://model/{s.word}" }, { label: "d", width: 1, action: "claudectl://mod\x07el/pi\nck" }, { label: "e", width: 1, action: "{s.bad}" }] };
+  const readings = { session: { id: "abc\x1b[31m-1" }, s: { url: "https://x.example/p", word: "pick", bad: "ms-settings:" } };
+  assert.deepStrictEqual(partsOf(def, readings).map(part => part.action), ["claudectl://copy/abc-1", "https://x.example/p", "claudectl://model/pick", "claudectl://model/pick", ""]);
+  assert.deepStrictEqual(partsOf(def, { s: { word: "opus" } }).map(part => part.action), ["", "", "", "claudectl://model/pick", ""], "a reading can name no model either");
   for (const part of partsOf(def, readings)) assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(part.action), JSON.stringify(part.action));
 });
 check("resolveParts: a placeholder and a hidden widget are one part, with no action", () => {
@@ -421,13 +503,14 @@ checkOnce("disallowedActions: an atom's action is judged like a widget's; a sess
   const widget = (id, action, atomActions) => Object.assign({ id, atoms: (atomActions || [undefined]).map(own => Object.assign({ label: "a", width: 1 }, own === undefined ? {} : { action: own })) },
     action === undefined ? {} : { action });
   const manifest = oneRow([
-    widget("fine", "claudectl://compact/", ["claudectl://model/pick", "claudectl://effort/max", "https://x.example/", "claudectl://copy/{session.id}", "file:///home/x", "{any.reading}", "", 5, null]),
+    widget("fine", "claudectl://compact/", ["claudectl://model/pick", "claudectl://effort/pick", "https://x.example/", "claudectl://copy/{session.id}", "file:///home/x", "{any.reading}", "", 5, null,
+      "claudectl://tip/hello"]),                                         /* a tooltip link the status line can print */
     { sep: "space" },
-    widget("atom", undefined, ["search-ms:query=x", "claudectl://model/pick", "claudectl://model/gpt"]),
+    widget("atom", undefined, ["search-ms:query=x", "claudectl://model/pick", "claudectl://model/gpt", "claudectl://effort/max"]),
     widget("both", "javascript:alert(1)", ["claudectl://compact/x", undefined, "vscode://ext.id/run"]),
     widget("none", undefined, [undefined])]);
   assert.deepStrictEqual(E.disallowedActions(manifest), [
-    { id: "atom", action: "search-ms:query=x" }, { id: "atom", action: "claudectl://model/gpt" },
+    { id: "atom", action: "search-ms:query=x" }, { id: "atom", action: "claudectl://model/gpt" }, { id: "atom", action: "claudectl://effort/max" },
     { id: "both", action: "javascript:alert(1)" }, { id: "both", action: "claudectl://compact/x" }, { id: "both", action: "vscode://ext.id/run" }]);
   for (const action of SESSION_ACTIONS) {
     assert.deepStrictEqual(E.disallowedActions(oneRow([widget("a", action)])), [], action);
@@ -438,7 +521,10 @@ checkOnce("disallowedActions: an atom's action is judged like a widget's; a sess
   assert.deepStrictEqual(E.disallowedActions(oneRow([widget("a", "claudectl://open/C:/x"), widget("b", "file:///home/x"), widget("c", "https://x.example/")])), []);
   for (const odd of [null, 5, {}, { rows: 5 }, { rows: [null, { items: 5 }, { items: [null, 5, "x", { id: "a", atoms: 5 }, { id: "b", atoms: [null, 5, "x", { action: {} }] }] }] }])
     assert.deepStrictEqual(E.disallowedActions(odd), [], JSON.stringify(odd));
-  assert.deepStrictEqual(E.disallowedActions(withModActions(DEFAULT_MANIFEST)).map(entry => entry.action).filter((action, index, all) => all.indexOf(action) === index), ["search-ms:query=x"]);
+  assert.deepStrictEqual(E.disallowedActions(withModActions(DEFAULT_MANIFEST)).map(entry => entry.action).filter((action, index, all) => all.indexOf(action) === index),
+    ["claudectl://model/fable", "claudectl://effort/max", "search-ms:query=x"]);
+  /* a tip action is one the status line prints where a handler takes it: no warning, as before this could be asked of a mod */
+  assert.deepStrictEqual(E.disallowedActions(oneRow([widget("a", "claudectl://tip/hello", ["claudectl://tip/t/do/x"])])), []);
 });
 
 /* ---------- 5. `node statusline.js --layout`: the bar as JSON, for a mod ----------
@@ -551,10 +637,12 @@ check("--layout: a user dashboard.json that is passed over is named in `ignored`
     assert.strictEqual(layout.rows[0].items[0].id, "badge", "the reason is a field, not a mark in front of the row");
   }
   /* a valid one is the bar; so is the one $DASHBOARD_JSON names; a row with no items is left out */
-  const own = oneRow([{ id: "mine", action: "claudectl://effort/high", atoms: [{ label: "go", width: 3 }, { label: "now", width: 3, action: "claudectl://model/fable" }] }, { sep: "pipe" }]);
+  const own = oneRow([{ id: "mine", action: "claudectl://effort/pick", atoms: [{ label: "go", width: 3 }, { label: "now", width: 3, action: "claudectl://compact/" },
+    { label: "no", width: 2, action: "claudectl://model/fable" }, { label: "tip", width: 3, action: "claudectl://tip/x/do/claudectl%3A%2F%2Fcompact%2F" }, { label: "\u200e", width: 1 }] }, { sep: "pipe" }]);
   own.rows.unshift({ budget: 10, items: [] });
   const want = { v: 1, platform: LINK, ignored: "", choices: { model: MODELS, effort: EFFORTS }, rows: [{ items: [
-    { kind: "widget", id: "mine", state: "ok", tooltip: "", parts: [{ text: "go ", color: "", action: "claudectl://effort/high" }, { text: "now", color: "", action: "claudectl://model/fable" }] },
+    { kind: "widget", id: "mine", state: "ok", tooltip: "", parts: [{ text: "go ", color: "", action: "claudectl://effort/pick" }, { text: "now", color: "", action: "claudectl://compact/" },
+      { text: "no", color: "", action: "" }, { text: "tip", color: "", action: "" }, { text: "\u200e", color: "", action: "" }] },
     { kind: "sep", text: " │ " }] }] };
   fs.writeFileSync(file, JSON.stringify(own));
   assert.deepStrictEqual(layoutOf(FULL_TEXT), want);
@@ -607,6 +695,51 @@ check("--layout: each sensor runs once for the whole bar, atom-level actions inc
   } finally {
     E.SENSORS.session = real;
   }
+}));
+/* A manifest validateManifest accepts can still ask for a line nobody should have to take: 6 rows, each one widget of
+   1000 one-cell atoms that share one 8192-character action, was 49 MB of JSON. Past 1,000,000 characters the answer
+   is an error line; the status line, which prints that action once per widget, is not concerned. */
+const LONG_ACTION = "https://example.com/" + "a".repeat(8172);
+const wideRows = (rows, atoms) => ({ version: 2, rows: Array.from({ length: rows }, (unused, row) =>
+  ({ budget: 1000, items: [{ id: "w" + row, action: LONG_ACTION, atoms: Array.from({ length: atoms }, () => ({ label: "x", width: 1 })) }] })) });
+check("--layout: a bar whose line would pass 1,000,000 characters is an error line, and it is not built to find out", () => withHome(home => {
+  const huge = wideRows(6, 1000), file = path.join(home, "huge.json");
+  assert.strictEqual(LONG_ACTION.length, 8192);
+  assert.deepStrictEqual(E.validateManifest(huge), { ok: true }, "the manifest itself is within every limit");
+  fs.writeFileSync(file, JSON.stringify(huge));
+  const began = Date.now();
+  const run = program(["--layout"], FULL_TEXT, { DASHBOARD_JSON: file });
+  assert.deepStrictEqual([run.status, run.stderr, run.stdout], [0, "", "{\"v\":1,\"error\":\"bar too large\"}\n"]);
+  assert.ok(Date.now() - began < 5000, "took " + (Date.now() - began) + " ms");
+  assert.deepStrictEqual(E.layoutJson(huge, FULL, FULL_TEXT, MOMENT, ""), { v: 1, error: "bar too large" });
+  /* the default mode prints the same manifest as it always did: one link around each row's 1000 cells */
+  const row = "\x1b]8;;" + LONG_ACTION + "\x1b\\" + "x".repeat(1000) + "\x1b]8;;\x1b\\";
+  const bar = program([], FULL_TEXT, { DASHBOARD_JSON: file });
+  assert.deepStrictEqual([bar.status, bar.stderr], [0, ""]);
+  assert.ok(bar.stdout === Array(6).fill(row).join("\n") + "\n", "the status line's " + bar.stdout.length + " characters");
+}));
+check("--layout: the limit is on the line: a bar just inside it is drawn whole, and one that only escaping carries past it is not", () => withHome(home => {
+  /* 120 parts of 8192 characters are 989,000 or so; 122 are past the limit */
+  const inside = E.layoutJson(wideRows(1, 120), {}, "{}", MOMENT, "");
+  assert.strictEqual(inside.rows[0].items[0].parts.length, 120);
+  assert.ok(inside.rows[0].items[0].parts.every(part => part.action === LONG_ACTION));
+  const length = JSON.stringify(inside).length;
+  assert.ok(length > 980000 && length <= 1000000, "inside: " + length);
+  assert.deepStrictEqual(E.layoutJson(wideRows(1, 122), {}, "{}", MOMENT, ""), { v: 1, error: "bar too large" });
+  assert.ok(JSON.stringify(wideRows(1, 122)).length < 20000, "from a file of a few thousand characters");
+  const file = path.join(home, "bar.json");
+  fs.writeFileSync(file, JSON.stringify(wideRows(1, 120)));
+  assert.deepStrictEqual(layoutOf("{}", { DASHBOARD_JSON: file }, FREEZE), clone(inside), "the program draws the one inside the limit");
+  /* a quote and a backslash are two characters each on the line: counted raw this bar is inside the limit, written
+     out it is not, and the line is what is measured */
+  const quoted = "https://example.com/" + "\"\\".repeat(4086);
+  const escaped = { version: 2, rows: [{ budget: 1000, items: [{ id: "q", action: quoted, atoms: Array.from({ length: 100 }, () => ({ label: "x", width: 1 })) }] }] };
+  assert.deepStrictEqual(E.validateManifest(escaped), { ok: true });
+  assert.ok(E.isAllowedAction(quoted, LINK, "mod") && quoted.length === 8192);
+  fs.writeFileSync(file, JSON.stringify(escaped));
+  const drawn = E.layoutJson(escaped, {}, "{}", MOMENT, "");
+  assert.ok(Array.isArray(drawn.rows) && JSON.stringify(drawn).length > 1000000, "the object alone can not tell: " + JSON.stringify(drawn).length);
+  assert.strictEqual(program(["--layout"], "{}", { DASHBOARD_JSON: file }).stdout, "{\"v\":1,\"error\":\"bar too large\"}\n");
 }));
 check("--layout keeps its own frozen-payload record, so it never resets the status line's", () => withHome((home, state) => {
   const record = path.join(state, "meta-" + FULL.session_id + ".json");
