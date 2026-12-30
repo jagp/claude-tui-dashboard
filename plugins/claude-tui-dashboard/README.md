@@ -201,6 +201,47 @@ it, your system decides, so check a stranger's bar for `file:///` links. Any oth
 dropped: the widget still prints, it just doesn't click, and the webapp names
 each such widget when you import a manifest.
 
+## The bar as buttons
+
+A first version, tried in a real session on Linux only so far.
+
+On Claude Code 2.1.287 or later the plugin also draws your bar as a band above
+the prompt, and every mark that carries an action is a real button. It is the
+same manifest and the same engine: the band asks `statusline.js --layout` for
+the bar as data and draws it, wrapped to the width it has.
+
+| Press | What happens |
+|-------|--------------|
+| the medal | a row of models opens; pick one and Claude Code runs `/model` |
+| the effort dial | a row of levels opens; pick one and it runs `/effort` |
+| the context gauge | a row asks first; `compact now` compacts the conversation |
+| the session name | copies the session id |
+| 📁 `[📒]` `[📜]` | opens the folder, or shows the file in its folder |
+| a PR or CI mark | a web link |
+
+**How to press.** On the fullscreen screen, click. On the classic screen the
+mouse is off: press Ctrl+X then Tab to give the band the keyboard, Tab or the
+arrow keys to move, Enter to press, Esc to return to the prompt.
+
+**In your own bar.** Three actions only the band can run:
+`claudectl://model/pick`, `claudectl://effort/pick` and `claudectl://compact/`.
+An atom may carry its own `action`, so one widget can hold two buttons; a
+widget's `action` covers every atom that has none. Both are provisional. The
+status line never prints the three as links and ignores an atom's own action,
+so it prints what it printed before.
+
+**The same rule as for links.** A manifest can come from anyone, so the band
+runs only the actions on the list above and the ones the click handler already
+implements, and it checks each one again before it runs. A bar cannot name a
+model or a level itself: you choose from the row. Folders, VS Code and new
+sessions go through the handler program with its confirmations and refusals;
+the band starts it directly, so nothing has to be registered.
+
+**What is different from the status line.** With both switched on, the bar
+shows twice. The effort dial shows `·` until the first reply. Claude Code gives
+a mod no reading for vim mode, thinking, fast mode, the agent, the output style
+or lines changed, so those marks stay blank in the band. Tooltips are not shown.
+
 ## Requirements
 
 - **Node.js** (the statusline is a dependency-free CommonJS script)
@@ -301,6 +342,9 @@ statusline/claudectl-unregister.ps1  full reversal incl. statusline restore
 statusline/claudectl.vbs           windowless launcher (no console flash)
 statusline/claudectl-handler.js    macOS and Linux protocol handler, same verbs and refusals
 statusline/claudectl-setup.js      macOS and Linux installer: install, uninstall, status
+hooks/register.tsx                 the band of buttons (a mod: Claude Code 2.1.287 or later), with its helpers and tests
+types/index.d.ts                   what the band keeps in session state
+tests/live/                        a real Claude Code session in a pseudo-terminal, pressed and checked
 skills/activate-dashboard, skills/deactivate-dashboard, skills/diagnose   the /claude-tui-dashboard:* skills
 skills/diagnose                    gate-by-gate link troubleshooting
 docs/customizing-glyphs.md         glyph sets, inline sets, alternative scales + caveats

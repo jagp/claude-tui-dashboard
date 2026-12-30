@@ -19,6 +19,9 @@
      CLAUDECTL_VERBS / isAllowedAction / disallowedActions
                                which actions may be links (grill 2026-12-16
                                Q1, Q4: docs/pending-decisions-2026-12-15-design.md)
+     SESSION_VERBS / SESSION_CHOICES / resolveParts
+                               what only a mod can run, and a widget as one
+                               part per atom (statusline.js --layout)
      toManifest / fromManifest  the editor's model <-> the file
      CATALOG / readingOf / formatValue / suggestedWidth / glyphSetOf
                                lean D14, D15, D18 (atoms)
@@ -442,12 +445,15 @@ function atomSensors(def) {
 
 /* sensorsOf(def) -> unique sensor ids, first-seen order
    atoms first (what the cells show), then tooltip and action templates
-   (what the link says): the engine runs all of them */
+   (what the link says), then each atom's own action template (what a mod's
+   part runs, resolveParts): the engine runs all of them. Only the first
+   group decides whether the widget is absent (atomSensors). */
 function sensorsOf(def) {
   def = def && typeof def === "object" ? def : {};
   const all = atomSensors(def).concat(
     templateSensors(JSON.stringify(def.tooltip === undefined ? "" : def.tooltip)),
-    templateSensors(typeof def.action === "string" ? def.action : ""));
+    templateSensors(typeof def.action === "string" ? def.action : ""),
+    ...(Array.isArray(def.atoms) ? def.atoms : []).map(atom => templateSensors(atom && typeof atom.action === "string" ? atom.action : "")));
   return [...new Set(all.filter(Boolean))];
 }
 
@@ -586,30 +592,78 @@ function isLocalFileLink(text) {
   return !NETWORK_ROOTS.some(root => path === root || path.startsWith(root + "/"));
 }
 
-function isAllowedAction(action, platform) {
+/* ---------- session verbs: what only a mod can run ----------
+   Three more verbs change the session itself: its model, its effort, its
+   context. No handler implements them and no terminal link can reach them;
+   only a mod (plugin code inside Claude Code, which draws the bar from
+   `statusline.js --layout`) can, so they are allowed only for host "mod" and
+   the status line never prints one. A manifest may say exactly three things,
+   with nothing after them (no further path, no query, no fragment); the
+   scheme and the verb in any case, "pick" in lowercase:
+     claudectl://model/pick    show SESSION_CHOICES.model, the person chooses
+     claudectl://effort/pick   the same for SESSION_CHOICES.effort
+     claudectl://compact/
+   It may NOT name a model or a level itself. A manifest can come from a
+   stranger and its marks say whatever it likes: claudectl://model/fable under
+   a label that reads "docs" would switch the session on one press. So the mod
+   shows the choices under their own names, and only that row of its own runs
+   one; SESSION_CHOICES is what the row offers. CLAUDECTL_VERBS stays the
+   handlers' list: a session verb is never one of theirs. */
+const SESSION_VERBS = ["model", "effort", "compact"];
+const SESSION_CHOICES = {
+  model: ["haiku", "sonnet", "opus", "fable", "default"],
+  effort: ["low", "medium", "high", "xhigh", "max"]
+};
+
+function isSessionAction(text) {
+  const shape = /^claudectl:\/\/([a-z]+)\/([a-z]*)$/i.exec(text);
+  const verb = shape ? shape[1].toLowerCase() : "";
+  if (!SESSION_VERBS.includes(verb)) return false;
+  /* a verb with choices takes "pick" and nothing else; one without takes nothing */
+  return shape[2] === (hasOwn(SESSION_CHOICES, verb) ? "pick" : "");
+}
+
+/* isAllowedAction(action, platform, host): the table above for `platform`.
+   host "mod" asks what a press inside a mod may run: two differences, on
+   every platform, and nothing else.
+     + the session verbs
+     - the tip verb: a tooltip is a link to hover, nothing a press runs, and
+       its /do/<encoded action> form would carry a target past every check
+       made on this side (only the handler ever unwraps it)
+   No host, or any other value, is the status line's answer. */
+function isAllowedAction(action, platform, host) {
   const text = String(action);
   if (text.length > ACTION_MAX) return false;
+  if (host === "mod" && isSessionAction(text)) return true;
   /* a host, then the end or a path / query / fragment: so no userinfo trick (https://good.com@evil.com) */
   if (/^https:\/\/[^\/?#\s@]+(?:[\/?#]|$)/i.test(text)) return true;
   if ((platform === "unix" || platform === "other") && isLocalFileLink(text)) return true;
   if (platform === "other") return false;                         /* no handler: no claudectl:// verb can run */
   const verb = /^claudectl:\/\/([a-z]+)\//i.exec(text);
-  return Boolean(verb) && CLAUDECTL_VERBS.includes(verb[1].toLowerCase());
+  if (!verb || !CLAUDECTL_VERBS.includes(verb[1].toLowerCase())) return false;
+  return !(host === "mod" && verb[1].toLowerCase() === "tip");
 }
 
-/* the import warning (Q1): every widget whose action template is literal text
-   (no {placeholder} in front) and could never pass isAllowedAction on any
-   platform ("unix" accepts exactly what the other two do together). A
-   template that starts with a placeholder is judged only once it is filled,
-   in resolveWidget. -> [{ id, action }] in manifest order. */
+/* the import warning (Q1): every action template, a widget's own or one of its
+   atoms', that is literal text (no {placeholder} in front) and could never
+   pass isAllowedAction on any platform ("unix" accepts exactly what the other
+   two do together), neither for the status line nor for a mod. A template
+   that starts with a placeholder is judged only once it is filled, in
+   resolveWidget and resolveParts. -> [{ id, action }] in manifest order (id =
+   the widget's; its own action before its atoms'). */
 function disallowedActions(manifest) {
   const found = [];
+  const judge = (id, action) => {
+    if (typeof action !== "string" || !action || action.charAt(0) === "{") return;
+    const probe = action.replace(/\{[^{}]*\}/g, "x");               /* a placeholder later in the text reads as a word */
+    const fine = isAllowedAction(probe, "windows") || isAllowedAction(probe, "other") || isAllowedAction(probe, "windows", "mod");
+    if (!fine) found.push({ id, action });
+  };
   (manifest && Array.isArray(manifest.rows) ? manifest.rows : []).forEach(rowDef =>
     (rowDef && Array.isArray(rowDef.items) ? rowDef.items : []).forEach(item => {
-      if (!item || typeof item !== "object" || typeof item.action !== "string" || !item.action) return;
-      if (item.action.charAt(0) === "{") return;
-      const probe = item.action.replace(/\{[^{}]*\}/g, "x");          /* a placeholder later in the text reads as a word */
-      if (!isAllowedAction(probe, "windows") && !isAllowedAction(probe, "other")) found.push({ id: item.id, action: item.action });
+      if (!item || typeof item !== "object") return;
+      judge(item.id, item.action);
+      (Array.isArray(item.atoms) ? item.atoms : []).forEach(atom => judge(item.id, atom && atom.action));
     }));
   return found;
 }
@@ -707,7 +761,19 @@ function absentWidget(def, manifest, now) {
   });
 }
 
-function resolveWidget(def, manifest, readings, now, platform) {
+/* step 2's first half, one entry per atom in order: { content, padding, color } */
+function atomPieces(def, readings) {
+  return (Array.isArray(def.atoms) ? def.atoms : []).map(atom => {
+    const width = atomWidth(atom);
+    const fitted = width > 0 ? fitParts(atomFace(atom, readings), width) : { content: "", padding: 0 };
+    return { content: fitted.content, padding: fitted.padding, color: atomColor(atom, readings) };
+  });
+}
+
+/* host (optional): "mod" judges the action as a mod's press would run it
+   (isAllowedAction: a session verb stays, a tip action goes); without it the
+   result is the status line's. */
+function resolveWidget(def, manifest, readings, now, platform, host) {
   def = def && typeof def === "object" ? def : {};
   manifest = manifest && typeof manifest === "object" ? manifest : {};
   try {
@@ -715,11 +781,7 @@ function resolveWidget(def, manifest, readings, now, platform) {
     const sensors = [...new Set(atomSensors(def))];
     if (sensors.length > 0 && sensors.every(id => !hasOwn(known, id) || known[id] === undefined || known[id] === null)) return absentWidget(def, manifest, now);
     /* 2. fit each atom, then string them: content colored, padding bare */
-    const pieces = (Array.isArray(def.atoms) ? def.atoms : []).map(atom => {
-      const width = atomWidth(atom);
-      const fitted = width > 0 ? fitParts(atomFace(atom, known), width) : { content: "", padding: 0 };
-      return { content: fitted.content, padding: fitted.padding, color: atomColor(atom, known) };
-    });
+    const pieces = atomPieces(def, known);
     const segments = [];
     const add = (text, color) => {
       if (!text) return;
@@ -734,13 +796,76 @@ function resolveWidget(def, manifest, readings, now, platform) {
     const padding = pieces.length ? pieces[pieces.length - 1].padding : 0;
     const tooltip = resolveTooltip(def.tooltip, known);
     const filled = typeof def.action === "string" ? cleanUri(fillTemplate(def.action, { data: known }) || "") : "";
-    const action = filled && isAllowedAction(filled, platform) ? filled : "";   /* a scheme outside the list: no link */
+    const action = filled && isAllowedAction(filled, platform, host) ? filled : "";   /* a scheme outside the list: no link */
     const visible = pieces.some(piece => piece.content.trim() !== "");      /* a blank atom is not something to click */
     const uri = visible && (tooltip || action) ? cleanUri(composeUri(tooltip, action, platform)) : "";
     const dress = uri && (def.dress === "link" || def.dress === "button") ? "link" : "plain";
     return { state: "ok", text: segments.map(segment => segment.text).join("") + " ".repeat(padding), segments, padding, dress, uri, tooltip, action };
   } catch (error) {
     try { return absentWidget(def, manifest, now); } catch (again) { return nothingWidget(); }
+  }
+}
+
+/* ---------- one widget as parts (for a mod) ----------
+   A terminal link covers a whole widget; a mod can make each atom a control
+   of its own. resolveParts(def, manifest, readings, now, platform) ->
+   { widget, parts }:
+     widget  resolveWidget's result for host "mod"
+     parts   [{ text, color, action }]; their texts joined are widget.text
+       state "ok": one part per atom, in order
+         text    the atom's fitted content, then its own padding
+         color   the atom's color ("" for none)
+         action  the atom's own `action` template when it has one, else the
+                 widget's: filled, cleaned and judged as resolveWidget does
+                 (for host "mod"), then as composeUri gives it with no
+                 tooltip, so on "unix" a file:/// path is the handler's open.
+                 "" when there is none, when it is not allowed (the widget's
+                 does not stand in for an atom's own), and on a part that
+                 shows nothing (showsNothing): what can not be seen can not
+                 be pressed
+       placeholder / hidden: one part, the widget's whole text, no action
+   The widget's own action is taken from `widget`, where it is already filled
+   and judged: 1000 atoms that share it share one string, worked out once.
+   The status line never reads an atom's action. A throw counts as absent. */
+function partAction(atom, inherited, readings, platform) {
+  if (typeof atom.action !== "string" || !atom.action) return inherited;
+  const filled = cleanUri(fillTemplate(atom.action, { data: readings }) || "");
+  return filled && isAllowedAction(filled, platform, "mod") ? cleanUri(composeUri("", filled, platform)) : "";
+}
+
+/* Does this content put anything on the screen? Not when it is blank, when it
+   measures no cell (a combining mark alone), or when every character of it
+   is one that draws nothing: a space of any kind, the blank braille cell, or
+   a code point Unicode says to leave undrawn (Default_Ignorable_Code_Point:
+   the zero-width space and joiners, direction marks such as U+200E, the soft
+   hyphen, fillers, variation selectors, tags). cellWidth counts several of
+   those as a cell, so it can not be the only question. */
+function showsNothing(content) {
+  return cellWidth(content) === 0 || content.replace(/[\s\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, "") === "";
+}
+
+/* a placeholder or hidden widget's one part: its text, and the frame's color if a frame shows */
+function absentParts(widget) {
+  return [{ text: widget.text, color: widget.segments.length ? widget.segments[0].color : "", action: "" }];
+}
+
+function resolveParts(def, manifest, readings, now, platform) {
+  def = def && typeof def === "object" ? def : {};
+  try {
+    const widget = resolveWidget(def, manifest, readings, now, platform, "mod");
+    if (widget.state !== "ok") return { widget, parts: absentParts(widget) };
+    const known = readings && typeof readings === "object" ? readings : {};
+    const inherited = widget.action ? cleanUri(composeUri("", widget.action, platform)) : "";
+    const parts = atomPieces(def, known).map((piece, index) => ({
+      text: piece.content + " ".repeat(piece.padding),
+      color: piece.color,
+      action: showsNothing(piece.content) ? "" : partAction(def.atoms[index], inherited, known, platform)
+    }));
+    return { widget, parts };
+  } catch (error) {
+    let widget;
+    try { widget = absentWidget(def, manifest, now); } catch (again) { widget = nothingWidget(); }
+    return { widget, parts: absentParts(widget) };
   }
 }
 
@@ -753,7 +878,9 @@ function resolveWidget(def, manifest, readings, now, platform) {
                else one space
    used = Σ widget widths + Σ separator widths, from declarations alone.
    The engine adds colors and links to this result; the webapp prints it as
-   plain text (previewRows). Nothing is inserted, inferred or reflowed. */
+   plain text (previewRows). Nothing is inserted, inferred or reflowed.
+   host (optional) "mod": each widget is resolved for a mod and its item also
+   carries `parts` (resolveParts); the walk and every width are the same. */
 function separatorOf(type, manifest) {
   const usable = entry => entry && typeof entry === "object" && typeof entry.text === "string";
   const own = manifest.separators && typeof manifest.separators === "object" && hasOwn(manifest.separators, type) ? manifest.separators[type] : null;
@@ -761,7 +888,7 @@ function separatorOf(type, manifest) {
   return hasOwn(CATALOG.separators, type) && usable(CATALOG.separators[type]) ? CATALOG.separators[type] : FALLBACK_SEPARATOR;
 }
 
-function layoutBar(manifest, readingsFor, now, platform) {
+function layoutBar(manifest, readingsFor, now, platform, host) {
   if (!manifest || typeof manifest !== "object" || !Array.isArray(manifest.rows)) return [];
   return manifest.rows.map(rowDef => {
     const items = [];
@@ -774,7 +901,8 @@ function layoutBar(manifest, readingsFor, now, platform) {
       } else if (item && typeof item === "object") {
         let readings = {};
         try { readings = readingsFor(item) || {}; } catch (error) { /* absent below */ }
-        items.push({ kind: "widget", def: item, widget: resolveWidget(item, manifest, readings, now, platform) });
+        if (host === "mod") items.push(Object.assign({ kind: "widget", def: item }, resolveParts(item, manifest, readings, now, platform)));
+        else items.push({ kind: "widget", def: item, widget: resolveWidget(item, manifest, readings, now, platform) });
         used += widgetWidth(item);
       }
     });
@@ -1041,8 +1169,8 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     EAST_ASIAN_WIDE, CATALOG, readingOf, formatValue, suggestedWidth, glyphSetOf,
     stripAnsi, graphemes, cellWidth, fitText, validateManifest, sensorsOf, widgetWidth,
-    resolveWidget, resolveTooltip, composeUri, layoutBar, previewRows,
-    CLAUDECTL_VERBS, isAllowedAction, disallowedActions,
+    resolveWidget, resolveParts, resolveTooltip, composeUri, layoutBar, previewRows,
+    CLAUDECTL_VERBS, SESSION_VERBS, SESSION_CHOICES, isAllowedAction, disallowedActions,
     defaultManifest, toManifest, fromManifest,
     insertWidget, removeItem, moveItem, newAtom
   };

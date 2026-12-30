@@ -91,6 +91,9 @@ function findProgram(name, system = process.platform, list = process.env.PATH ||
 // Run as a program (Claude Code pipes session JSON in) vs. required by the
 // engine tests, which only want the functions exported at the end of the file.
 const RUN_AS_PROGRAM = require.main === module;
+// `node statusline.js --layout`: the bar as one line of JSON for a mod, not as
+// text for a terminal (the layout mode section, near the end of this file).
+const LAYOUT_MODE = RUN_AS_PROGRAM && process.argv[2] === "--layout";
 
 // --- shared contract (widget engine v2) -------------------------------------
 //
@@ -190,11 +193,16 @@ if (RUN_AS_PROGRAM && process.argv[2] === "--git-refresh") {
 
 // Render mode: read the session JSON from stdin, print the bar. Skipped when
 // required by the tests (RUN_AS_PROGRAM false), so they don't wait on stdin.
+// Layout mode reads the same stdin and prints layoutLine's JSON instead.
 if (RUN_AS_PROGRAM) {
   let raw = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => (raw += chunk));
   process.stdin.on("end", () => {
+    if (LAYOUT_MODE) {
+      process.stdout.write(layoutLine(raw) + "\n", pruneState);
+      return;
+    }
     let line = CONTRACT ? "status" : CONTRACT_MISSING;   // unparseable stdin still names a missing contract
     try {
       line = render(JSON.parse(raw), raw);
@@ -694,7 +702,9 @@ function petSensor(d) {
 // Readings: stamp ("12:05:09", with seconds, for the tooltip), hm ("12:05",
 // the stamp without its seconds: what the showcase prints), frozen (bool),
 // frozenFor ("3m20s", null unless frozen). Never absent. Reads the raw
-// payload from tick.raw.
+// payload from tick.raw. Layout mode keeps a record of its own (tick.layout):
+// a mod writes its payload text itself, and two texts for one session would
+// each restart the other's clock.
 function staleSensor(d, args, tick) {
   const rawJson = tick && tick.raw;
   try {
@@ -702,7 +712,7 @@ function staleSensor(d, args, tick) {
     let frozenMs = 0;
     const sid = d?.session_id;
     if (sid) {
-      const key = `meta-${safeFile(sid)}.json`;
+      const key = `meta-${safeFile(sid)}${tick && tick.layout ? ".layout" : ""}.json`;
       const h = hash8(String(rawJson));
       const prev = readState(key);
       if (prev && prev.h === h && prev.first) {
@@ -1141,13 +1151,16 @@ function encodeSegment(seg) {
 // isAllowedAction has the table), decided once:
 //   1. $CLAUDECTL_PLATFORM, when it is one of the three (tests)
 //   2. Windows -> "windows"
-//   3. macOS / Linux with our click handler -> "unix": its installer
+//   3. layout mode on macOS / Linux -> "unix", installed handler or not: a
+//      mod starts the handler program itself, so every verb can run
+//   4. macOS / Linux with our click handler -> "unix": its installer
 //      (claudectl-setup.js) writes claudectl-installed.json beside this file
-//   4. else "other": nothing receives claudectl:// links
+//   5. else "other": nothing receives claudectl:// links
 function linkPlatform() {
   const forced = process.env.CLAUDECTL_PLATFORM;
   if (["windows", "unix", "other"].includes(forced)) return forced;
   if (process.platform === "win32") return "windows";
+  if (LAYOUT_MODE) return "unix";
   return fs.existsSync(path.join(__dirname, "claudectl-installed.json")) ? "unix" : "other";
 }
 const LINK_PLATFORM = linkPlatform();
@@ -1516,7 +1529,84 @@ function renderBar(manifest, payload, raw, now, ignored) {
   }
 }
 
-// For tests/engine.tests.js: when required (not run as a program), hand over
-// the contract functions this engine runs on, plus the engine's own.
+// --- layout mode (`node statusline.js --layout`) ---------------------------------
+//
+// The same bar as data, for a mod: plugin code inside Claude Code that draws
+// the bar itself and can run what no terminal link can (the contract's session
+// verbs: switch model, change effort, compact). Same stdin as a tick, same
+// manifest (loadManifest); stdout is ONE line of JSON, and the exit code 0:
+//   { v: 1, platform, ignored, choices, rows: [{ items: [
+//       { kind: "widget", id, state, tooltip, parts: [{ text, color, action }] },
+//       { kind: "sep", text } ] }] }
+//   platform  this run's link platform (linkPlatform: by itself never "other")
+//   ignored   loadManifest's reason the user's file was passed over, "" for
+//             none: a field here, where the status line prints its ⚠ mark
+//   choices   the contract's SESSION_CHOICES, so a mod keeps no copy
+//   rows      the rows that have items, as renderBar prints them. A widget's
+//             parts are the contract's resolveParts: one per atom, each with
+//             the action a press on it runs ("" for none)
+// A failure is { v: 1, error: "<short reason>" }, still one line and exit 0.
+//
+// The line is at most LAYOUT_MAX characters, else the error "bar too large".
+// A manifest within every limit of validateManifest can still ask for far
+// more: 1000 one-cell atoms in a row, each a part carrying its widget's
+// 8192-character action, are 8 MB a row (the status line prints that action
+// once per widget, so it never had this). A mod would take and parse all of
+// it on every tick; a real bar's line is a few thousand characters.
+const LAYOUT_MAX = 1000000;
+const TOO_LARGE = "bar too large";
+
+// layoutJson(manifest, payload, raw, now, ignored) -> that object. Never throws.
+// A bar too large is refused by counting, before any line is built.
+function layoutJson(manifest, payload, raw, now, ignored) {
+  if (!CONTRACT) return { v: 1, error: "statusline-contract.js missing" };
+  if (!manifest) return { v: 1, error: "no manifest" };
+  try {
+    const tick = { now, raw, memo: new Map(), layout: true };
+    const rows = CONTRACT.layoutBar(manifest, def => widgetReadings(def, payload, tick), now, LINK_PLATFORM, "mod")
+      .filter(row => row.items.length > 0)
+      .map(row => ({ items: row.items.map(item => (item.kind === "widget"
+        ? { kind: "widget", id: typeof item.def.id === "string" ? item.def.id : "", state: item.widget.state, tooltip: item.widget.tooltip, parts: item.parts }
+        : { kind: "sep", text: item.text })) }));
+    // The least the line can be: every string as it stands (JSON only ever
+    // lengthens one), and for each part the 34 characters of its keys and
+    // quotes. The parts of a widget share one action string, so this costs a
+    // number per part where writing the line would cost its whole length.
+    let least = 0;
+    for (const row of rows)
+      for (const item of row.items) {
+        if (item.kind === "sep") { least += item.text.length; continue; }
+        least += item.id.length + item.tooltip.length;
+        for (const part of item.parts) least += 34 + part.text.length + part.color.length + part.action.length;
+      }
+    if (least > LAYOUT_MAX) return { v: 1, error: TOO_LARGE };
+    return { v: 1, platform: LINK_PLATFORM, ignored: ignored || "", choices: CONTRACT.SESSION_CHOICES, rows };
+  } catch {
+    return { v: 1, error: "layout failed" };
+  }
+}
+
+// layoutLine(raw) -> what layout mode prints for this stdin. Text that is not
+// a JSON object (nothing, half a payload, a number) is an empty payload: the
+// widgets that need none still show. The limit is on the line itself, so it
+// is measured once more here: quotes and backslashes are longer written out.
+function layoutLine(raw) {
+  try {
+    let payload = null;
+    try {
+      payload = JSON.parse(raw);
+    } catch {}
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) payload = {};
+    const { manifest, ignored } = loadManifest();
+    const line = JSON.stringify(layoutJson(manifest, payload, raw, Date.now(), ignored));
+    return line.length > LAYOUT_MAX ? JSON.stringify({ v: 1, error: TOO_LARGE }) : line;
+  } catch {
+    return JSON.stringify({ v: 1, error: "layout failed" });
+  }
+}
+
+// For tests/engine.tests.js and tests/layout.tests.js: when required (not run
+// as a program), hand over the contract functions this engine runs on, plus
+// the engine's own.
 if (!RUN_AS_PROGRAM)
-  module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget, renderBar, loadManifest, SENSORS, LINK_PLATFORM, pruneState, findProgram }) : {};
+  module.exports = CONTRACT ? Object.assign({}, CONTRACT, { renderWidget, renderBar, layoutJson, loadManifest, SENSORS, LINK_PLATFORM, pruneState, findProgram }) : {};

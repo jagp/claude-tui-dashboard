@@ -1,6 +1,6 @@
 # Runs every test suite on pushes and pull requests.
-#   test (Windows)    — the statusline, engine and webapp suites, plus the
-#                       PowerShell suite for the Windows claudectl:// handler
+#   test (Windows)    — the statusline, engine, layout and webapp suites, plus
+#                       the PowerShell suite for the Windows claudectl:// handler
 #   unix (Linux, macOS) — the same Node suites on real machines, plus the
 #                       macOS/Linux handler suite (that handler refuses to
 #                       install on Windows, so there is nothing to prove there)
@@ -30,6 +30,8 @@ jobs:
         run: node plugins/claude-tui-dashboard/tests/run-tests.js
       - name: Engine contract suite
         run: node plugins/claude-tui-dashboard/tests/engine.tests.js
+      - name: Layout suite
+        run: node plugins/claude-tui-dashboard/tests/layout.tests.js
       - name: Webapp contract suite
         run: node tests/webapp/contract.tests.js
       - name: Protocol handler suite
@@ -51,6 +53,8 @@ jobs:
         run: node plugins/claude-tui-dashboard/tests/run-tests.js
       - name: Engine contract suite
         run: node plugins/claude-tui-dashboard/tests/engine.tests.js
+      - name: Layout suite
+        run: node plugins/claude-tui-dashboard/tests/layout.tests.js
       - name: Webapp contract suite
         run: node tests/webapp/contract.tests.js
       - name: Protocol handler suite

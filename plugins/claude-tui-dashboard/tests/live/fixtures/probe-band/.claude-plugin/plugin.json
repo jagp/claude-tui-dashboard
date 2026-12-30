@@ -1,0 +1,6 @@
+{
+  "name": "live-probe",
+  "version": "0.1.0",
+  "description": "Test fixture for the live harness: a band of one-glyph buttons that records each press.",
+  "types": "./types/index.d.ts"
+}

@@ -1,0 +1,18 @@
+{
+  "name": "claude-tui-dashboard-live-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Live harness: drives a real interactive Claude Code session in a pseudo-terminal against a stand-in model server.",
+  "license": "MIT",
+  "scripts": {
+    "spike": "node spike.live.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@xterm/addon-unicode11": "0.9.0",
+    "@xterm/headless": "6.0.0",
+    "node-pty": "1.1.0"
+  }
+}
