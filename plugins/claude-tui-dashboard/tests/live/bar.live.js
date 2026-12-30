@@ -367,8 +367,9 @@ async function openEffect(session, folder, since) {
     )
     return `a Finder window shows the folder (${seen})`
   }
-  // UNTESTED. Windows: the handler (claudectl-handler.ps1) opens Explorer on
-  // the folder; ask the shell which folders its windows show.
+  // Windows: the handler (claudectl-handler.ps1) opens Explorer on the
+  // folder; ask the shell which folders its windows show. (The window is
+  // left open.)
   await session.waitUntil(
     () => {
       const run = spawnSync(

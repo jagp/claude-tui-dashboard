@@ -128,7 +128,7 @@ served, unused). Request bodies were not compressed; `gzip` is handled.
 - The screen model needs Unicode 11 widths (`@xterm/addon-unicode11`): by default it gives an
   emoji one cell, and every column to its right is then one off the engine's.
 
-**Not proven here.** Anything on Windows or macOS; the Desktop app and VS Code; a signed-in
+**Not proven here.** Anything on macOS; the Desktop app and VS Code; a signed-in
 session (feature flags may differ from this API-key session); real tmux; hover.
 
 ## The real mod: what `bar.live.js` shows (2.1.358, Linux)
@@ -189,27 +189,39 @@ Buttons can be clicked and tabbed.
   placeholder; at 100 columns 3 rows. Nothing is cut off and clicks in wrapped lines land.
 - The placeholder frames (◐ ◓ ◑ ◒) are the same shapes as the effort dial's "medium" (◐).
 
-**Not shown by this test.** Windows and macOS; the Desktop app and VS Code; a signed-in
+**Not shown by this test.** macOS; the Desktop app and VS Code; a signed-in
 session; the PR and CI link marks (the test folder is no repository); a real dialog, terminal
 window or second session (stand-ins took their place).
 
 ## Windows and macOS
 
-Nothing in the scripts is Linux-only by design, but none of it has run elsewhere yet.
+Nothing in the scripts is Linux-only by design. Windows has run (below); macOS has not.
 Where the platform matters, the code is in one place and marked `PLATFORM-SPECIFIC`:
 `findClaude()` (looks for `claude.exe`, then `claude.cmd`), `spawnTarget()` (a `.cmd` goes
 through `cmd.exe /d /s /c`), `buildEnv()` (the variables Windows needs to start a program) and
 `projectSpellings()` (the trust record is seeded under every spelling of the folder, since the
 one the child uses on Windows has not been observed). `bar.live.js` adds `openEffect()`: how
 "the folder was opened" is checked per system (Linux: a stand-in opener; macOS: Finder's
-windows; Windows: Explorer's windows; the last two written, not yet run). The stand-in programs
+windows, written but not yet run; Windows: Explorer's windows). The stand-in programs
 exist only where the handler looks its helpers up on `PATH`, which is Linux: on Windows and
 macOS the dry-run check (F7c), the new-session steps (F8) and the hostile clicks (F9) print
 `NOT RUN`, because a real dialog would open and a person would have to answer it. The no-`node`
 scenario (K1) prints `NOT RUN` where `claude` is the npm script (`claude.cmd`), which itself
-needs node. Open questions for the first Windows run:
-whether ConPTY passes SGR mouse reports on to the child, and whether this build still starts
-fullscreen there (its text names "Windows over SSH" as a case where it does not).
+needs node.
+
+**Windows 11, Claude Code 2.1.358 (`claude.exe`), Node 24, under ConPTY.** Every scenario of
+both files was run and none failed: `spike.live.js` A to E, 34 passed with the same findings as
+on Linux; `bar.live.js` F, then G H I, then J K, 45 passed, with F7b, F7c, F8b and F9b
+`NOT RUN` as said above. K1 ran, since `claude` is `claude.exe` there. What the run showed:
+
+- ConPTY passes SGR mouse reports on to the child: clicks press Buttons as on Linux.
+- With no switch set the build starts fullscreen there too.
+- Run folders were made in `%PUBLIC%\ctd-live` (`%TEMP%` is inside the home folder), no dialog
+  stood before the prompt, and the owner's own `settings.json` and `dashboard.json` were the
+  same bytes after the runs as before.
+- The 📁 press opens a real Explorer window (F7, H2, H4) and nothing closes it: three windows
+  are left open after a whole run, on the folder above the removed run folder.
+- F7 passes by the Explorer window alone; the handler log it also prints was empty.
 
 On a hosted cloud container the binary may also read a sign-in token of the container's own,
 whatever `HOME` says, and show a warning about it. The harness cannot stop the read; it shows
