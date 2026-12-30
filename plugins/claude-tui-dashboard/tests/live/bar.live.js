@@ -268,11 +268,21 @@ function settingsNow(session) {
   }
 }
 
-/** The handler program's own log, in the plugin copy. */
+/**
+ * The handler program's own log. PLATFORM-SPECIFIC: the Node handler writes it
+ * beside itself, in the plugin copy; the PowerShell handler writes it under
+ * %LOCALAPPDATA% (claudectl-handler.ps1#107-123), which the harness points
+ * into the run's temporary home (session.js buildEnv).
+ */
 function handlerLog(session) {
+  const folder =
+    process.platform === 'win32'
+      ? path.join(session.dirs.home, 'AppData', 'Local', 'claudectl')
+      : path.join(session.pluginDirs[0], 'statusline', 'claudectl')
   try {
     return fs
-      .readFileSync(path.join(session.pluginDirs[0], 'statusline', 'claudectl', 'invocations.log'), 'utf8')
+      .readFileSync(path.join(folder, 'invocations.log'), 'utf8')
+      .replace(/^\uFEFF/, '') // Windows PowerShell begins the file with a byte-order mark
       .split(/\r?\n/)
       .filter(Boolean)
       .map(line => line.replace(/^\S+ \S+\s+/, ''))
