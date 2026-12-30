@@ -95,6 +95,64 @@ function spawnTarget(program, args) {
   return { file: program, args }
 }
 
+/** Whether `dir` is `parent` or lies inside it (case as the system compares paths). */
+function isInside(dir, parent) {
+  const rel = path.relative(parent, dir)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+/**
+ * The folder run folders are made in. A session reads CLAUDE.md, rules and
+ * skills from every folder ABOVE its project, so a run folder inside the
+ * person's home would bring their own ~/.claude into the test (seen on
+ * Windows, where %TEMP% is inside the profile: the session stopped at "Allow
+ * external CLAUDE.md file imports?" and had loaded their skills). So: the
+ * system temp folder when it is outside the home, else the first of these
+ * that exists: %PUBLIC%, %ProgramData% (Windows), /var/tmp. CTD_LIVE_TMP
+ * names another one.
+ */
+function runBase() {
+  const home = fs.realpathSync(os.homedir())
+  const usable = dir => {
+    try {
+      return Boolean(dir) && fs.statSync(dir).isDirectory() && !isInside(fs.realpathSync(dir), home)
+    } catch {
+      return false
+    }
+  }
+  const given = process.env.CTD_LIVE_TMP
+  if (given) {
+    if (!usable(given)) throw new Error(`CTD_LIVE_TMP (${given}) must be an existing folder outside your home folder`)
+    return fs.realpathSync(given)
+  }
+  const tmp = fs.realpathSync(os.tmpdir())
+  if (!isInside(tmp, home)) return tmp
+  const others = process.platform === 'win32' ? [process.env.PUBLIC, process.env.ProgramData] : ['/var/tmp']
+  for (const candidate of others) {
+    if (!usable(candidate)) continue
+    const base = path.join(fs.realpathSync(candidate), 'ctd-live')
+    fs.mkdirSync(base, { recursive: true })
+    return base
+  }
+  throw new Error('the temp folder is inside your home folder and no other was found: set CTD_LIVE_TMP to a folder outside it')
+}
+
+/** Makes one run folder in runBase() and returns its real path. */
+function makeRunRoot(prefix) {
+  return fs.realpathSync(fs.mkdtempSync(path.join(runBase(), prefix)))
+}
+
+/** Removes the shared base folder runBase() made, when nothing is left in it. */
+function tidyRunBase(root) {
+  const base = path.dirname(root)
+  if (path.basename(base) !== 'ctd-live') return
+  try {
+    fs.rmdirSync(base)
+  } catch {
+    // Another run is using it, or it is not empty: leave it.
+  }
+}
+
 /** The folders of the parent's PATH a child may have: all but those inside the real ~/.claude. */
 function parentPathEntries() {
   const realClaudeDir = path.join(os.homedir(), '.claude') + path.sep
@@ -279,7 +337,8 @@ class Session {
 
     // realpath: on macOS the temp folder is behind a symlink, and the trust
     // record below is keyed by the path the child itself resolves.
-    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ctd-live-')))
+    // Outside the person's home: see runBase().
+    const root = makeRunRoot('ctd-live-')
     const dirs = {
       root,
       home: path.join(root, 'home'),
@@ -891,6 +950,7 @@ class Session {
     if (this.term) this.term.dispose()
     if (this.dirs && options.keepFiles !== true) {
       fs.rmSync(this.dirs.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+      tidyRunBase(this.dirs.root)
     }
     return { clean, exit: this.exit }
   }
@@ -901,4 +961,4 @@ async function startSession(options) {
   return new Session().start(options)
 }
 
-module.exports = { Session, startSession, findClaude, buildEnv, parentPathEntries, DUMMY_API_KEY, ARTEFACTS_DIR, sleep }
+module.exports = { Session, startSession, findClaude, buildEnv, parentPathEntries, runBase, makeRunRoot, tidyRunBase, DUMMY_API_KEY, ARTEFACTS_DIR, sleep }

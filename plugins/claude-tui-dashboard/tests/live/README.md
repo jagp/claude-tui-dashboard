@@ -56,6 +56,14 @@ if that fails, and removes the run folder.
 
 ## Pre-seeded configuration
 
+**Where the run folder is made.** A session reads `CLAUDE.md`, rules and skills from every
+folder above its project, so a run folder inside your home would bring your own `~/.claude`
+into the test. On Windows `%TEMP%` is inside the profile: the first run there stopped at "Allow
+external CLAUDE.md file imports?" and had loaded the owner's skills. The run folder is therefore
+made in the system temp folder only when that is outside your home; otherwise in `%PUBLIC%\ctd-live`
+or `%ProgramData%\ctd-live` (Windows) or `/var/tmp/ctd-live`. `CTD_LIVE_TMP=<folder>` names
+another one. It is removed after each run.
+
 `<config>/.claude.json`, without which the prompt is behind dialogs:
 
 - `hasCompletedOnboarding: true`, `theme: "dark"`: no welcome screen and theme picker (seen without it).

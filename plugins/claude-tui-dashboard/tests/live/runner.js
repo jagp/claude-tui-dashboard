@@ -18,7 +18,7 @@ const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
 const modelServer = require('./model-server.js')
-const { startSession, findClaude, buildEnv, DUMMY_API_KEY, ARTEFACTS_DIR, sleep } = require('./session.js')
+const { startSession, findClaude, buildEnv, makeRunRoot, tidyRunBase, DUMMY_API_KEY, ARTEFACTS_DIR, sleep } = require('./session.js')
 
 const { REPLY_MARK } = modelServer
 
@@ -136,7 +136,7 @@ function unexpectedAuth(server) {
 function claudeVersion(program) {
   // `claude --version` with the same scrubbed environment and a throwaway
   // configuration folder, so that nothing of the real one is read.
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ctd-live-version-'))
+  const root = makeRunRoot('ctd-live-version-')
   try {
     for (const dir of ['home', 'config', 'tmp']) fs.mkdirSync(path.join(root, dir))
     const { env } = buildEnv({
@@ -150,6 +150,7 @@ function claudeVersion(program) {
     return (run.stdout || run.stderr || '').trim() || `(no answer, exit ${run.status})`
   } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    tidyRunBase(root)
   }
 }
 
