@@ -211,8 +211,9 @@ needs node.
 
 **Windows 11, Claude Code 2.1.358 (`claude.exe`), Node 24, under ConPTY.** Every scenario of
 both files was run and none failed: `spike.live.js` A to E, 34 passed with the same findings as
-on Linux; `bar.live.js` F, then G H I, then J K, 45 passed, with F7b, F7c, F8b and F9b
-`NOT RUN` as said above. K1 ran, since `claude` is `claude.exe` there. What the run showed:
+on Linux; `bar.live.js` in three runs (F, then G H I, then J K), 19 + 15 + 11 passed, J3 and J4
+being counted in each. `NOT RUN`: F7b, F7c, F8b and F9b (F8a and F9a, which only draw, ran).
+K1 ran, since `claude` is `claude.exe` there. What the run showed:
 
 - ConPTY passes SGR mouse reports on to the child: clicks press Buttons as on Linux.
 - With no switch set the build starts fullscreen there too.
@@ -221,7 +222,9 @@ on Linux; `bar.live.js` F, then G H I, then J K, 45 passed, with F7b, F7c, F8b a
   same bytes after the runs as before.
 - The 📁 press opens a real Explorer window (F7, H2, H4) and nothing closes it: three windows
   are left open after a whole run, on the folder above the removed run folder.
-- F7 passes by the Explorer window alone; the handler log it also prints was empty.
+- The PowerShell handler keeps its log under `%LOCALAPPDATA%\claudectl`, not beside itself as
+  the Node handler does. The harness points that into the run's home, so the owner's own log
+  got no line; `handlerLog()` reads it there (F7: `open  <the run's project folder>`).
 
 On a hosted cloud container the binary may also read a sign-in token of the container's own,
 whatever `HOME` says, and show a warning about it. The harness cannot stop the read; it shows
