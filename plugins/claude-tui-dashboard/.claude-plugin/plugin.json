@@ -6,6 +6,7 @@
     "name": "Jared Parmenter"
   },
   "license": "MIT",
+  "types": "./types/index.d.ts",
   "keywords": [
     "statusline",
     "osc8",
