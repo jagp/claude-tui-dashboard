@@ -1505,7 +1505,7 @@ check("showcase: which widgets carry a tooltip, which an action", () => {
     "vim", "thinking", "fast", "agent", "style", "git", "stale"
   ]);
   assert.deepStrictEqual(items.filter(item => item.action !== undefined).map(item => item.id),
-    ["session", "branch", "pr", "ci", "cwd", "logs", "transcript"]);
+    ["gauge", "session", "branch", "pr", "ci", "cwd", "logs", "transcript"]);   /* gauge: compact, a session verb only the mod runs */
 });
 
 /* The exact link each kind of widget resolves to with the sample readings:
