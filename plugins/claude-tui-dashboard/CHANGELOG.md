@@ -4,6 +4,27 @@ All notable changes to the claude-tui-dashboard plugin.
 
 ## Unreleased
 
+### The bar as buttons (first version)
+
+- **A band of real buttons above the prompt.** On Claude Code 2.1.287 or later
+  the plugin also draws your bar above the prompt, and every mark with an action
+  is a button. Click it on the fullscreen screen, or press Ctrl+X then Tab, move
+  with Tab, and press Enter.
+- **Three presses that act on the session:** the medal opens a row of models,
+  the effort dial a row of levels, and the context gauge asks, then compacts.
+- **Your existing actions run from the band** with no `claudectl://` handler
+  registered: copy the session id, open a folder, open in VS Code, start a new
+  session, and web links.
+- **The format grows in two ways, both provisional.** Three actions that only
+  the band can run: `claudectl://model/pick`, `claudectl://effort/pick` and
+  `claudectl://compact/`. And an atom may carry its own `action`, so one widget
+  can hold two buttons. The webapp does not edit either yet.
+- **The status line is unchanged.** It never prints the three new actions as
+  links, and it ignores an atom's own action. With both switched on, your bar
+  shows twice.
+- Tried in a real session on Linux only so far. See
+  [The bar as buttons](README.md#the-bar-as-buttons).
+
 ### Clicks work on macOS and Linux
 
 - **A click handler for macOS and Linux.** Activate now registers
