@@ -1,0 +1,1 @@
+{ "name": "handoff-probe", "version": "0.0.1", "description": "THROWAWAY SPIKE: a band that says which surface it was drawn for and records presses, attaches and detaches.", "license": "MIT", "types": "./types/index.d.ts" }

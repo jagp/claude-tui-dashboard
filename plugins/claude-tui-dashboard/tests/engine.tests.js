@@ -1772,6 +1772,9 @@ const gitAt = folder => sense("git", { workspace: { current_dir: folder } });
 const gitRecords = state => (fs.existsSync(state) ? fs.readdirSync(state).filter(name => /^git-.*\.json$/.test(name)) : []);
 const readRecord = state => JSON.parse(fs.readFileSync(path.join(state, gitRecords(state)[0]), "utf8"));
 const changeRecord = (state, fields) => writeJson(path.join(state, gitRecords(state)[0]), Object.assign(readRecord(state), fields));
+/* The record while a worker may be writing it: the worker rewrites the file in place, so a read can land on an
+   empty or half-written one. That is a record still being written (null), not a failure of the check. */
+const peekRecord = state => { try { return readRecord(state); } catch (error) { return null; } };
 function withEnv(name, value, body) {
   const saved = process.env[name];
   process.env[name] = value;
@@ -1860,7 +1863,7 @@ else {
       assert.ok(took < 700, "tick " + tick + " waited " + took + " ms");
     }
     const began = Date.now();
-    while (!readRecord(state).data && Date.now() - began < 20000) pause(100);
+    while (!(peekRecord(state) || {}).data && Date.now() - began < 20000) pause(100);
     assert.strictEqual(gitAt(repo).staged, 1, "the worker's counts");
     assert.ok(readRecord(state).took >= 2500, "and how slow it was, so ticks keep not waiting");
     while (fs.readdirSync(state).some(name => name.endsWith(".lock")) && Date.now() - began < 20000) pause(50);
@@ -1962,7 +1965,7 @@ else {
     changeRecord(state, { at: Date.now() - 5000, trying: true, data: known });
     withWorkers(() => assert.strictEqual(gitAt(repo).staged, 7, "the known counts while the worker runs"));
     const began = Date.now();
-    while ((readRecord(state).trying || fs.readdirSync(state).some(name => name.endsWith(".lock"))) && Date.now() - began < 20000) pause(50);
+    while (((peekRecord(state) || { trying: true }).trying || fs.readdirSync(state).some(name => name.endsWith(".lock"))) && Date.now() - began < 20000) pause(50);
     assert.strictEqual(gitAt(repo).staged, 1, "then the worker's");
   }));
 }
