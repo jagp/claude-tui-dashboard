@@ -76,17 +76,20 @@ function ancestors() {
   return chain;
 }
 
-/* the chain, remembered per parent id: looking it up costs a process on Windows, and the status line runs often */
-function lineage() {
+/* The chain, remembered per caller. The command's own parent is a fresh shell on every run, so its id is
+   no use as a key; what stays the same for one caller is the session and the set of variables it passes.
+   A remembered chain is used for a minute, then looked up again: on Windows a lookup costs a PowerShell
+   start, and the status line can run every second. */
+function lineage(callerKey, now) {
   const cacheFile = LOG + ".parents.json";
   let cache = {};
   try { cache = JSON.parse(fs.readFileSync(cacheFile, "utf8")); } catch (error) { /* first run */ }
-  const key = String(process.ppid);
-  if (!Array.isArray(cache[key])) {
-    cache[key] = ancestors();
-    try { fs.writeFileSync(cacheFile, JSON.stringify(cache)); } catch (error) { /* the log still gets the chain */ }
-  }
-  return cache[key];
+  const known = cache[callerKey];
+  if (known && Array.isArray(known.chain) && now - known.at < 60000) return known.chain;
+  const chain = ancestors();
+  cache[callerKey] = { at: now, chain };
+  try { fs.writeFileSync(cacheFile, JSON.stringify(cache)); } catch (error) { /* the log still gets the chain */ }
+  return chain;
 }
 
 /* every key path of a value, without the values: "model.id", "cost.total_cost_usd", "rate_limits.five_hour.resets_at" */
@@ -116,14 +119,15 @@ process.stdin.on("end", () => {
   let payload = null;
   try { payload = JSON.parse(raw); } catch (error) { /* recorded as unparsed below */ }
   const count = nextCount();
-  const who = lineage();
-  const names = who.map(one => one.name).filter(Boolean).join(" < ") || "?";
   const now = new Date();
   const env = {};
   for (const name of Object.keys(process.env).sort()) {
     if (!NAME_PATTERN.test(name)) continue;
     env[name] = SAFE_VALUES.includes(name) ? process.env[name] : "(set)";
   }
+  const session_id = payload && typeof payload.session_id === "string" ? payload.session_id : "none";
+  const who = lineage(session_id + " " + Object.keys(env).join(","), now.getTime());
+  const names = who.map(one => one.name).filter(Boolean).join(" < ") || "?";
   const record = {
     n: count,
     at: now.toISOString(),
