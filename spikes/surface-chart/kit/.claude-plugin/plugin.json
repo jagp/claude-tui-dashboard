@@ -1,0 +1,7 @@
+{
+  "name": "surface-probe",
+  "version": "0.0.1",
+  "description": "THROWAWAY SPIKE. Draws one probe tree at a time in the band above the prompt and at the status line site, so its tests can ask Claude Code's test kit what each surface admits. Never install it.",
+  "author": { "name": "spike" },
+  "types": "./types/index.d.ts"
+}

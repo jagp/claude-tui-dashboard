@@ -1,0 +1,6 @@
+{
+  "name": "surface-probe",
+  "version": "0.0.1",
+  "description": "THROWAWAY SPIKE. Draws one test card in the band above the prompt; which card is named in hooks/card.ts.",
+  "types": "./types/index.d.ts"
+}

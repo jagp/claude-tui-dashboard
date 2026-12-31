@@ -1,0 +1,6 @@
+{
+  "statusLine": {
+    "type": "command",
+    "command": "node \"REPLACE_WITH_FULL_PATH/spikes/surface-chart/handoff/statusline-probe.js\""
+  }
+}

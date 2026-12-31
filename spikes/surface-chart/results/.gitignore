@@ -1,0 +1,5 @@
+# Everything a run writes here is throwaway; the two readable reports of the run of 31 December 2026 are kept.
+*
+!.gitignore
+!kit-matrix.md
+!live-terminal.txt
