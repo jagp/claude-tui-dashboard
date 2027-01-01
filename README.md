@@ -51,10 +51,10 @@ removes the click handler.
 
 The bar is a manifest: `~/.claude/dashboard.json` when it is valid, else the
 shipped `dashboard.default.json`. Build one in the
-**webapp**, a public web page with nothing to install: start from the default
-bar, change it, and save the exported file as `~/.claude/dashboard.json`. Its
-address will be listed here when it goes online with 2.0.0. You can also write
-the file by hand; the plugin README explains the format. The badge scales are
+**webapp** at <https://claude-tui-dashboard.jagp.me/>, a public web page with
+nothing to install: start from the default bar, change it, and save the
+exported file as `~/.claude/dashboard.json`. It needs plugin version 2.0.0 or
+later. You can also write the file by hand; the plugin README explains the format. The badge scales are
 glyph sets you can swap. A catalog of ready-made alternative scales
 (psychology 😴🙂🤔🧐🤯, caffeine, creature-size,
 gemstones, …) plus terminal-rendering caveats:

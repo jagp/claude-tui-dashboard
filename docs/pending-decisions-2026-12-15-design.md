@@ -289,7 +289,12 @@ the decision is **one always-latest page that states its version**.
   run.
   *Built 2026-12-28, the part that needs no address:* `node webapp/build.js`
   makes the folder to host, with the contract beside the page and the plugin
-  version on it. No deploy workflow exists yet.
+  version on it.
+  *Online 2027-01-01, with the user's yes:* the address is
+  `claude-tui-dashboard.jagp.me`. Cloudflare Pages is connected to this
+  repository and publishes when `main` changes, in place of a CI job on the
+  release tag: only a release moves `main`, and no deploy key is kept in the
+  repository. Other branches are never published.
 - **Q13 — Old Todoist items: close all three.**
   - Usage-window and burn spinners with no data: settled 12-10, when the
     showcase kept the placeholder and hiding became the per-widget
@@ -380,8 +385,6 @@ None. Every question was answered.
 
 ## Open threads
 
-- **Which subdomain** (Q12) is not named yet. It is needed before the CI
-  deploy can be written.
 - **Q11 option C** (a minimum engine version in exported manifests) was not
   chosen. It is the natural follow-up if version-skew reports appear.
 - **The T1 verbs** from the August docs (`focus`, `resume`, `toast`/`speak`,
