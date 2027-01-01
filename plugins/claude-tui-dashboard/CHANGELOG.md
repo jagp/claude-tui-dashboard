@@ -2,7 +2,7 @@
 
 All notable changes to the claude-tui-dashboard plugin.
 
-## Unreleased
+## 2.0.0 — 2027-01-01
 
 ### The bar as buttons (first version)
 
@@ -53,8 +53,9 @@ All notable changes to the claude-tui-dashboard plugin.
 
 ### The webapp is a public web page
 
-- You build your bar on a public page, with nothing to download or run. It shows
-  the plugin version it matches, and your bar never leaves your browser.
+- You build your bar at <https://claude-tui-dashboard.jagp.me/>, with nothing to
+  download or run. It shows the plugin version it matches, and your bar never
+  leaves your browser.
 - The preview prints the terminal's colors, and each rate-limit window shows its
   own number. You can start from the default bar, undo and redo, import from a
   file, and choose which system's links to preview. On a phone the preview stays
