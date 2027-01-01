@@ -1,9 +1,17 @@
-# Runs both test suites on pushes and pull requests.
-#   1. run-tests.js     — spawns the real statusline with fixture payloads
-#   2. handler.tests.ps1 — dry-run contract tests for the claudectl:// handler
-# Windows runner: the handler suite needs Windows PowerShell, and the
-# statusline emits claudectl:// links on win32 (what the tests assert).
-# The interface-layer pipeline merges release PRs only once these pass.
+# Runs every test suite on pushes and pull requests.
+#   test (Windows)    — the statusline, engine, layout and webapp suites, plus
+#                       the PowerShell suite for the Windows claudectl:// handler
+#   unix (Linux, macOS) — the same Node suites on real machines, plus the
+#                       macOS/Linux handler suite (that handler refuses to
+#                       install on Windows, so there is nothing to prove there)
+#                       and a real click: claudectl-setup.js registers the
+#                       scheme, a link goes through the system's own opener
+#                       (xdg-open, gio or open), and the handler's log must
+#                       show it arrived unchanged
+#   webapp (Linux)    — the builder page and its hosted build in a real browser
+# Each Node suite covers all three link platforms (windows, unix, other) in one
+# run. The job named "test" gates the interface-layer pipeline's release PRs:
+# keep its name.
 name: ci
 
 on:
@@ -20,6 +28,57 @@ jobs:
           node-version: 20
       - name: Statusline suite
         run: node plugins/claude-tui-dashboard/tests/run-tests.js
+      - name: Engine contract suite
+        run: node plugins/claude-tui-dashboard/tests/engine.tests.js
+      - name: Layout suite
+        run: node plugins/claude-tui-dashboard/tests/layout.tests.js
+      - name: Webapp contract suite
+        run: node tests/webapp/contract.tests.js
       - name: Protocol handler suite
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File plugins/claude-tui-dashboard/tests/handler.tests.ps1
+
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Statusline suite
+        run: node plugins/claude-tui-dashboard/tests/run-tests.js
+      - name: Engine contract suite
+        run: node plugins/claude-tui-dashboard/tests/engine.tests.js
+      - name: Layout suite
+        run: node plugins/claude-tui-dashboard/tests/layout.tests.js
+      - name: Webapp contract suite
+        run: node tests/webapp/contract.tests.js
+      - name: Protocol handler suite
+        run: node plugins/claude-tui-dashboard/tests/handler.tests.js
+      - name: Real click (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdg-utils libglib2.0-bin xclip desktop-file-utils
+          xvfb-run -a node plugins/claude-tui-dashboard/tests/click.e2e.js
+      - name: Real click (macOS)
+        if: runner.os == 'macOS'
+        run: node plugins/claude-tui-dashboard/tests/click.e2e.js
+
+  webapp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install the test browser
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Webapp browser suite
+        run: node tests/webapp/browser.tests.js

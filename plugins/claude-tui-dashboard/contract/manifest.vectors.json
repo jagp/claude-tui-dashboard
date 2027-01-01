@@ -1,0 +1,195 @@
+{
+  "$comment": [
+      "PURPOSE: Tests whether dashboard.json files are rejected, and the exact error each one gets.",
+      "Used by: engine tests (and, from the atoms plan's Task 5, webapp tests). reason null means valid; otherwise validateManifest reports this exact reason.",
+      "Checks run in this order: object, version, the pre-atom shape (widgets[]), rows, separators, each row (positive integer budget, items array), then each item in order (widget or separator, id, duplicate id, atoms, each atom's kind and width). A size over a limit is its own reason, checked where that thing is: the whole document after the version, the number of rows, the placeholder frames, each separator, each row's items, each atom, then the row's total width.",
+      "Atom and widget indexes in a reason are 0-based."
+  ],
+  "cases": [
+    {
+      "name": "valid-minimal",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]}]}]},
+      "reason": null
+    },
+    {
+      "name": "valid-separator-only-row",
+      "note": "separator items need no widget; an unknown type is allowed",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"sep":"space"}]}]},
+      "reason": null
+    },
+    {
+      "name": "valid-unknown-glyph-set",
+      "note": "an unknown set id prints blank at its width; it is not a validation error",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"glyph":"no-such-set","width":2}]}]}]},
+      "reason": null
+    },
+    {
+      "name": "valid-inline-glyph",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"glyph":{"on":"git.ahead","stops":[{"present":true,"glyph":"↑"},{"glyph":""}]},"width":3}]}]}]},
+      "reason": null
+    },
+    {
+      "name": "valid-button-dress",
+      "note": "button is read as link, not rejected",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"w","atoms":[{"label":"a","width":1}],"dress":"button","action":"https://x"}]}]},
+      "reason": null
+    },
+    {
+      "name": "not-object",
+      "manifest": [],
+      "reason": "manifest must be a JSON object"
+    },
+    {
+      "name": "version-1",
+      "manifest": {"version":1,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]}]}]},
+      "reason": "version must be 2"
+    },
+    {
+      "name": "old-shape-v2",
+      "note": "a v2 file written before atoms: named, not silently replaced by the default",
+      "manifest": {"version":2,"rows":[{"row":1,"separator":"space","budget":78}],"widgets":[{"id":"a","row":1,"slot":1,"width":1,"label":"a"}]},
+      "reason": "this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp"
+    },
+    {
+      "name": "old-shape-v2-no-rows",
+      "manifest": {"version":2,"widgets":[{"id":"a","row":1,"slot":1,"width":1,"label":"a"}]},
+      "reason": "this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp"
+    },
+    {
+      "name": "valid-leftover-empty-widgets",
+      "note": "rows: [] is valid and unknown fields are ignored: an empty leftover widgets[] is not the old shape",
+      "manifest": {"version":2,"widgets":[],"rows":[]},
+      "reason": null
+    },
+    {
+      "name": "old-shape-empty-widgets-old-rows",
+      "note": "no widgets, but the rows are the old kind",
+      "manifest": {"version":2,"widgets":[],"rows":[{"row":1,"separator":"space","budget":78}]},
+      "reason": "this manifest uses widgets[]; it predates atoms and must be rebuilt in the webapp"
+    },
+    {
+      "name": "rows-not-array",
+      "manifest": {"version":2},
+      "reason": "rows must be an array"
+    },
+    {
+      "name": "separators-not-object",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]}]}],"separators":[]},
+      "reason": "separators must be an object"
+    },
+    {
+      "name": "separator-missing-width",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]}]}],"separators":{"odd":{"text":"x"}}},
+      "reason": "separator \"odd\" needs text and an integer width"
+    },
+    {
+      "name": "separator-width-mismatch",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]}]}],"separators":{"pipe":{"text":" │ ","width":2}}},
+      "reason": "separator \"pipe\" declares width 2 but its text is 3 cells"
+    },
+    {
+      "name": "row-missing-budget",
+      "manifest": {"version":2,"rows":[{"items":[]}]},
+      "reason": "rows[0] needs a positive integer budget and an items array"
+    },
+    {
+      "name": "row-budget-zero",
+      "manifest": {"version":2,"rows":[{"budget":0,"items":[]}]},
+      "reason": "rows[0] needs a positive integer budget and an items array"
+    },
+    {
+      "name": "row-missing-items",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[]},{"budget":150}]},
+      "reason": "rows[1] needs a positive integer budget and an items array"
+    },
+    {
+      "name": "item-not-widget-or-separator",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"sep":"space"},{"foo":1}]}]},
+      "reason": "rows[0].items[1] must be a widget or a separator"
+    },
+    {
+      "name": "item-sep-not-string",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"sep":5}]}]},
+      "reason": "rows[0].items[0] must be a widget or a separator"
+    },
+    {
+      "name": "widget-missing-id",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"atoms":[{"label":"a","width":1}]}]}]},
+      "reason": "widget at rows[0].items[0] needs a non-empty string id"
+    },
+    {
+      "name": "widget-empty-id",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"","atoms":[{"label":"a","width":1}]}]}]},
+      "reason": "widget at rows[0].items[0] needs a non-empty string id"
+    },
+    {
+      "name": "duplicate-id",
+      "note": "ids are unique across rows",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1}]}]},{"budget":150,"items":[{"id":"a","atoms":[{"label":"b","width":1}]}]}]},
+      "reason": "duplicate widget id \"a\""
+    },
+    {
+      "name": "atoms-empty",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[]}]}]},
+      "reason": "widget \"a\" needs a non-empty atoms array"
+    },
+    {
+      "name": "atoms-missing",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a"}]}]},
+      "reason": "widget \"a\" needs a non-empty atoms array"
+    },
+    {
+      "name": "atom-two-kinds",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1},{"label":"b","value":"cost.usd","width":1}]}]}]},
+      "reason": "widget \"a\" atom 1 must be one label, value or glyph"
+    },
+    {
+      "name": "atom-no-kind",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"width":1}]}]}]},
+      "reason": "widget \"a\" atom 0 must be one label, value or glyph"
+    },
+    {
+      "name": "atom-bad-glyph",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"glyph":5,"width":1}]}]}]},
+      "reason": "widget \"a\" atom 0 must be one label, value or glyph"
+    },
+    {
+      "name": "atom-missing-width",
+      "note": "D15: no width, no manifest",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1},{"value":"cost.usd"}]}]}]},
+      "reason": "widget \"a\" atom 1 needs a positive integer width"
+    },
+    {
+      "name": "atom-width-zero",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":0}]}]}]},
+      "reason": "widget \"a\" atom 0 needs a positive integer width"
+    },
+    {
+      "name": "atom-width-fraction",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1.5}]}]}]},
+      "reason": "widget \"a\" atom 0 needs a positive integer width"
+    },
+    {
+      "name": "valid-widest-row",
+      "note": "1000 cells is the limit for one atom, one separator and a whole row; a shown bar is about 150",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1000}]}]}]},
+      "reason": null
+    },
+    {
+      "name": "atom-too-wide",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":1},{"label":"b","width":20000000}]}]}]},
+      "reason": "widget \"a\" atom 1 is wider than 1000 cells"
+    },
+    {
+      "name": "separator-too-wide",
+      "manifest": {"version":2,"separators":{"wide":{"text":"-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------","width":1001}},"rows":[]},
+      "reason": "separator \"wide\" is wider than 1000 cells"
+    },
+    {
+      "name": "row-too-wide",
+      "note": "separators count too: 600 + 3 + 398 = 1001",
+      "manifest": {"version":2,"rows":[{"budget":150,"items":[]},{"budget":150,"items":[{"id":"a","atoms":[{"label":"a","width":600}]},{"sep":"pipe"},{"id":"b","atoms":[{"label":"b","width":398}]}]}]},
+      "reason": "rows[1] is wider than 1000 cells"
+    }
+  ]
+}

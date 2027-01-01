@@ -1,0 +1,79 @@
+{
+  "$comment": [
+    "PURPOSE: sample readings for every sensor, so the webapp preview has data to show.",
+    "Used by: the webapp (embedded as SAMPLE_READINGS; a webapp test checks the copy matches this file) and the engine's sensor test.",
+    "One entry per sensor id in the August draft section 7, with exactly that sensor's reading keys.",
+    "Values are modelled on plugins/claude-tui-dashboard/tests/fixtures/full.json (the same model, cost, context, tokens, session, modes), not produced from it: workspace, pr, ci and transcript use placeholder names (you/my-repo) and paths, burn, cache, stale and account come from state files and the clock, and the pet readings are what the pet sensor computes from this sample's own churn, wall time and tokens (150 lines + 90 min + 96.31 ktok = 336.31, level 5).",
+    "A reading that is null here is one the sensor leaves null at zero or when it does not apply (ci.fail, ci.pending, git.behind, ...); CATALOG.widths sizes those.",
+    "The links and copyHint are the Windows ones. With the macOS/Linux click handler the paths differ and the verbs are the same; without a handler vscodeUrl, newSessionUrl and copyHint are null and the path links are file:///."
+  ],
+  "identity": {"model": {"tier": "fable", "name": "Fable 5"}, "effort": {"level": "high"}, "version": "2.0.32"},
+  "context": {"used": 42.3, "percent": 42, "size": 200000, "usedTok": 84600, "usableSize": 167000, "usable": 50.7, "usablePct": "50.7%", "remaining": 57.7, "trap": true},
+  "windows": {"count": 2, "key": "five_hour", "short": "5h", "used": 23.4, "remaining": 77, "resetStamp": "14:40"},
+  "burn": {
+    "rate": 4.2,
+    "rateText": "4.2",
+    "emptyAt": "18:40",
+    "dryBeforeReset": false,
+    "resetAt": "14:40",
+    "sevenDayUsed": 61,
+    "samples": 12
+  },
+  "tokens": {"total": 96310, "in": 1200, "out": 350, "cacheRead": 80210, "cacheWrite": 2450, "cacheHit": "95.6%"},
+  "cost": {"usd": "$3.42", "wallMs": 5400000, "wall": "1h30m", "apiMs": 483000, "api": "8m3s", "apiShare": 9, "rate": 2.28, "rateText": "$2.28/h"},
+  "cache": {"state": "warm", "left": "4:12", "leftMs": 252000, "ttl": "5m", "expiredAt": null},
+  "session": {"id": "0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b", "name": "dashboard-possibility", "hue": 143, "copyHint": "click copies id"},
+  "churn": {"added": 120, "removed": 30, "net": "+90"},
+  "modes": {"vim": "NORMAL", "thinking": true, "fast": true, "agentName": "reviewer", "agentShort": "reviewer", "style": "explanatory", "addedDirs": [], "addedCount": null, "addedList": null},
+  "account": {"email": "dev@example.com", "org": "Example Org"},
+  "pet": {"score": 336.31, "level": 5, "mood": "busy", "fedK": 96, "alive": "1h30m", "lines": 150},
+  "stale": {"stamp": "12:05:09", "hm": "12:05", "frozen": false, "frozenFor": null},
+  "workspace": {
+    "branch": "feature/dashboard-possibility-space",
+    "branchShort": "f/dashboard-possibility-space",
+    "path": "C:\\Users\\you\\Projects\\my-repo",
+    "pathUrl": "claudectl://open/C:/Users/you/Projects/my-repo",
+    "vscodeUrl": "claudectl://vsexplorer/C:/Users/you/Projects/my-repo",
+    "newSessionUrl": "claudectl://spawn/C:/Users/you/Projects/my-repo",
+    "basename": "my-repo",
+    "folder": null,
+    "wtName": "dashboard-possibility-space",
+    "wtChip": true,
+    "repoOwner": "you",
+    "repoName": "my-repo",
+    "repoUrl": "https://github.com/you/my-repo",
+    "baseBranch": "develop",
+    "baseTarget": "https://github.com/you/my-repo/tree/develop"
+  },
+  "git": {
+    "ahead": 2,
+    "behind": null,
+    "staged": 3,
+    "modified": 1,
+    "untracked": null,
+    "conflicts": null,
+    "stash": null,
+    "op": null,
+    "clean": false
+  },
+  "pr": {
+    "number": 12,
+    "url": "https://github.com/you/my-repo/pull/12",
+    "reviewState": "approved",
+    "checksUrl": "https://github.com/you/my-repo/pull/12/checks"
+  },
+  "ci": {
+    "tally": "5/5",
+    "pass": 5,
+    "fail": null,
+    "pending": null,
+    "total": 5,
+    "checksUrl": "https://github.com/you/my-repo/pull/12/checks"
+  },
+  "transcript": {
+    "path": "C:\\Users\\you\\.claude\\projects\\C--Users-you-Projects-my-repo\\transcript.jsonl",
+    "pathUrl": "claudectl://open/C:/Users/you/.claude/projects/C--Users-you-Projects-my-repo/transcript.jsonl",
+    "logsDir": "C:\\Users\\you\\.claude\\projects\\C--Users-you-Projects-my-repo",
+    "logsUrl": "claudectl://open/C:/Users/you/.claude/projects/C--Users-you-Projects-my-repo"
+  }
+}

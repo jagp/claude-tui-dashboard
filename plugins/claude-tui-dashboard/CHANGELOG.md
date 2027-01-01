@@ -2,6 +2,168 @@
 
 All notable changes to the claude-tui-dashboard plugin.
 
+## 2.0.0 — 2027-01-01
+
+### The bar as buttons (first version)
+
+- **A band of real buttons above the prompt.** On Claude Code 2.1.287 or later
+  the plugin also draws your bar above the prompt, and every mark with an action
+  is a button. Click it on the fullscreen screen, or press Ctrl+X then Tab, move
+  with Tab, and press Enter.
+- **Three presses that act on the session:** the medal opens a row of models,
+  the effort dial a row of levels, and the context gauge asks, then compacts.
+- **Your existing actions run from the band** with no `claudectl://` handler
+  registered: copy the session id, open a folder, open in VS Code, start a new
+  session, and web links.
+- **The format grows in two ways, both provisional.** Three actions that only
+  the band can run: `claudectl://model/pick`, `claudectl://effort/pick` and
+  `claudectl://compact/`. And an atom may carry its own `action`, so one widget
+  can hold two buttons. The webapp does not edit either yet.
+- **The status line is unchanged.** It never prints the three new actions as
+  links, and it ignores an atom's own action. With both switched on, your bar
+  shows twice.
+- Tried in a real session on Linux only so far. See
+  [The bar as buttons](README.md#the-bar-as-buttons).
+
+### Clicks work on macOS and Linux
+
+- **A click handler for macOS and Linux.** Activate now registers
+  `claudectl://` there too, for your user only and without admin rights. Open a
+  folder, copy the session id, start a new session and open in VS Code work as
+  they do on Windows, with the same confirmations and refusals. A file is only
+  ever shown in its folder, never opened, and an app or `.desktop` file is never
+  launched. Deactivate removes it all.
+- In WSL, or on a machine with no desktop, the handler is not installed and
+  folder links stay plain `file://` links. There, a widget with a tooltip and an
+  action now opens the action, and the session tooltip no longer promises to
+  copy. In your own dashboard.json, replace the words `click`, `copies`, `id`
+  with `{session.copyHint}`.
+- **New actions:** open the folder in VS Code, and start a new Claude session
+  there.
+
+### Fixes
+
+- The git widget works in any subfolder of a repository, in worktrees and
+  submodules, and with thousands of changed files. A slow `git status` no longer
+  holds up every refresh: the bar waits once, 1.5 seconds at most, then updates
+  in the background.
+- Burn rate now appears with a fast `refreshInterval`, such as 1 second.
+- State files untouched for 7 days are removed once a day.
+- Each refresh is about 8 ms faster (measured on Linux).
+
+### The webapp is a public web page
+
+- You build your bar at <https://claude-tui-dashboard.jagp.me/>, with nothing to
+  download or run. It shows the plugin version it matches, and your bar never
+  leaves your browser.
+- The preview prints the terminal's colors, and each rate-limit window shows its
+  own number. You can start from the default bar, undo and redo, import from a
+  file, and choose which system's links to preview. On a phone the preview stays
+  in view while you edit.
+
+### Activating twice no longer breaks deactivate
+
+- Activate recognises its own deployed statusline (a marker line, or the
+  `claudectl://` links every older copy has) and never backs it up as your
+  previous statusline. Before, activating twice on a machine with no earlier
+  statusline made deactivate "restore" the dashboard. Deactivate now discards
+  such a backup, removes the dashboard's `statusline.js` when there was no
+  statusline before, and then removes the `statusLine` setting.
+
+### New handler verb: `vsexplorer`
+
+- `claudectl://vsexplorer/<path>` opens a local path in VS Code's current
+  window: a folder is added to its Explorer, a file opens in a tab. It uses
+  the same path checks as `open`, needs VS Code's `code` command on PATH (a
+  dialog says so when it is missing), and refuses a path containing `%`. A
+  manifest can use it instead of a `vscode://` link, which is not allowed.
+
+### ⚠ when your dashboard.json is ignored
+
+- When `~/.claude/dashboard.json` exists but is an old shape or invalid, the
+  bar falls back to the default as before, and now starts with a yellow ⚠.
+  Hover it for the reason ("old shape" or "invalid"); the diagnose skill
+  prints the full one. A missing file shows no mark.
+
+### Security: only allowed links, safer spawn and tip links
+
+- **Only allowed links.** A widget's action becomes a link only when it is a
+  `claudectl://` link to a verb the handler implements (Windows, or macOS/Linux
+  with the click handler installed), a `file:///` path with no host
+  (macOS/Linux), or an `https://` URL with a host. Anything
+  else prints but doesn't click. The contract's verb list is tested against
+  the handler's, so the two can't drift. The webapp names every such widget
+  when you import a manifest.
+- **`spawn` shows the whole prompt** in its confirmation, and refuses a
+  prompt containing `;`, `&`, `|`, a backtick or a line break, one starting
+  with `-`, one over 500 characters, and a directory containing `;`. It also
+  refuses a prompt that is one plain word: Claude Code would have run a
+  subcommand of that name, such as `purge` or `update`, instead of starting a
+  session.
+- **Tip links can open web pages.** A widget with a tooltip and an `https://`
+  action now opens in the browser (no confirmation) instead of doing nothing.
+- **File links stay on this machine.** On macOS and Linux, a `file:///` link is
+  refused when its path could reach another computer (a second slash, a drive
+  letter, or `/net`, `/Network`, `/afs`). With the click handler installed, a
+  file link shows the file instead of opening it.
+- **The bar's own `git status`** no longer runs a repository's
+  `core.fsmonitor` command or contacts a remote. Clean filters, such as Git
+  LFS, still run.
+- **Size limits.** A `dashboard.json` is refused when an atom, a separator or a
+  row is wider than 1000 cells, or when it has more than 50 rows or 200,000
+  characters.
+
+### Widget engine v2: the bar is a manifest of atoms
+
+- **The bar is a manifest.** `statusline.js` is now an engine plus sensors.
+  Every row comes from `~/.claude/dashboard.json` (`version: 2`) when it is
+  valid, else from the shipped `dashboard.default.json`. Spec:
+  `docs/superpowers/specs/2026-11-22-widget-engine-lean.md`.
+- **Widgets are strings of atoms.** A widget is a list of atoms, each a label
+  (fixed text), a value (a sensor reading, printed with its unit: `%`, `%/h`)
+  or a glyph (one glyph picked by a reading). A row is its widgets and
+  separators in the order written; there are no row or slot numbers.
+  Separators are items you place yourself, and nothing adds one at render time.
+- **Every atom states its width.** The engine never works one out, and it
+  prints exactly what the webapp previews. Text too long for its width is cut
+  and ends in `…`; shorter text is padded, so nothing shifts between renders.
+- **New default bar.** The shipped bar is now a two-row showcase (rows of 150
+  and 141 cells): vitals on row 1, modes and links on row 2. It shows what the
+  manifest can do; it is not a limit, and nothing caps a width. A widget
+  whose sensors have no data shows a dim spinning ◐ at its full width. Set
+  `hideAbsent` on the bar or on one widget to show blank cells instead; the
+  shipped bar keeps the placeholder.
+- **New readings.** `stale.hm` (the render time as hours and minutes) beside
+  `stale.stamp`, and `ci.tally` (checks passed over total, such as `5/5`)
+  beside `ci.pass` and `ci.total`.
+- **Action needed if you have your own `~/.claude/dashboard.json`.** A file in
+  the earlier shape (a top-level `widgets` list with `row` and `slot`) is not
+  valid now, and the statusline uses the shipped default instead, starting with
+  a yellow ⚠. To see why a file is ignored, import it in the webapp, or
+  run `/claude-tui-dashboard:activate-dashboard` with the file's JSON as its
+  argument (config mode: it only validates and names the reason, and deploys
+  nothing); `/claude-tui-dashboard:diagnose` runs the same check. Then rebuild
+  your bar in the webapp (it now builds widgets from atoms), or rewrite the
+  file by hand; see the plugin README.
+- **Action needed on upgrade: run the activate skill again.** Updating the
+  plugin does not touch the copies in `~/.claude`. Run
+  `/claude-tui-dashboard:activate-dashboard` to deploy the three files the new
+  statusline needs side by side: `statusline.js`, `statusline-contract.js` and
+  `dashboard.default.json`.
+- **Breaking: v1 retired.** The old `dashboard.json` row-3 format
+  (`version: 1`) is no longer read; such a file falls back to the default
+  bar. The "line 2 always shows two links" padding is gone.
+- **One set of rules, two users.** Cell width, fitting, layout, atoms, the
+  glyph catalog and validation live in `statusline/statusline-contract.js`,
+  which the statusline and the webapp both load. Activation now deploys three
+  files: `statusline.js`, `statusline-contract.js` and
+  `dashboard.default.json`. The deactivate skill removes them again.
+- **Glyph sets.** The badge glyphs, gauge blocks, thresholds and colors are
+  catalog glyph sets you name by id, or inline sets you write in an atom (see
+  `docs/customizing-glyphs.md`).
+- Without `statusline-contract.js` beside it, the statusline prints one line
+  naming the missing file and the fix.
+
 ## 1.1.0 — 2026-11-14
 
 ### Fixes

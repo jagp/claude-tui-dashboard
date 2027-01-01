@@ -4,15 +4,23 @@
 // any failure. HOME/USERPROFILE are redirected into a temp dir so renders
 // never read the developer's real ~/.claude/dashboard.json or write burn-rate
 // state files outside the sandbox.
+//
+// Which links are right depends on the platform, so the suite runs once per link
+// platform (fixtures/platform.js): with CLAUDECTL_PLATFORM unset one command
+// covers windows, unix and other on any machine; set, only that one.
 
 const { spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { LINK, localPath, fullPayload, finish } = require("./fixtures/platform.js");
 
 const SCRIPT = path.join(__dirname, "..", "statusline", "statusline.js");
 const FIX = path.join(__dirname, "fixtures");
 const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "claude-tui-dashboard-test-"));
+// The sensor checks below read a fixture manifest (atom shape) that carries a
+// widget for every sensor, so they do not depend on what the shipped default shows.
+const FIXTURE_MANIFEST = path.join(FIX, "manifest-v2.json");
 
 function run(input, extraEnv) {
   return spawnSync(process.execPath, [SCRIPT], {
@@ -24,6 +32,8 @@ function run(input, extraEnv) {
       USERPROFILE: fakeHome,
       HOME: fakeHome,
       CLAUDE_TUI_DASHBOARD_NO_SPAWN: "1",
+      DASHBOARD_DEFAULT_JSON: "", // never a developer's own default manifest
+      DASHBOARD_JSON: FIXTURE_MANIFEST, // overridden per call by the fallback checks
       ...extraEnv,
     },
   });
@@ -48,7 +58,7 @@ function ok(cond, label, detail) {
   }
 }
 
-const full = fs.readFileSync(path.join(FIX, "full.json"), "utf8");
+const full = JSON.stringify(fullPayload());
 const minimal = fs.readFileSync(path.join(FIX, "minimal.json"), "utf8");
 
 // --- full payload: every badge lights up -------------------------------------
@@ -73,9 +83,13 @@ ok(
   r.stdout.includes("claudectl://tip/in+1200+out+350+cache-r+80210+cache-w+2450"),
   "full: token tooltip from current_usage",
 );
+// The session chip copies its id through the click handler. Without one there is
+// no action, and the tooltip must not promise it.
+const copyTip = "claudectl://tip/session+0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b";
+const copyAction = "/do/" + encodeURIComponent("claudectl://copy/0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b");
 ok(
-  r.stdout.includes("/do/" + encodeURIComponent("claudectl://copy/0f8a3c21-77de-4b52-9c40-1b2f3d4e5a6b")),
-  "full: session chip click-to-copy action",
+  r.stdout.includes("\x1b]8;;" + copyTip + (LINK === "other" ? "" : "+click+copies+id" + copyAction) + "\x1b\\"),
+  "full: session chip " + (LINK === "other" ? "tooltip alone, no copy promise" : "click-to-copy action"),
 );
 ok(r.stdout.includes("dashboard-possibility"), "full: session name chip");
 ok(r.stdout.includes("\x1b[4;32m"), "full: PR link green for approved");
@@ -94,11 +108,20 @@ fs.writeFileSync(
   path.join(stateDir, sid + ".json"),
   JSON.stringify([{ t: Date.now() - 300000, five_hour_used: 20, seven_day_used: 60 }]),
 );
+const burnStart = Date.now();
 r = run(full);
 ok(r.status === 0, "burn: exit 0");
 ok(r.stdout.includes("🔋"), "burn: battery segment rendered");
 ok(/%\/h/.test(r.stdout), "burn: rate unit %/h in display");
-ok(r.stdout.includes("empty ~"), "burn: empty-at projection");
+// The " empty ~" label atom prints whatever the reading is, so pin the projected time itself:
+// 20% -> 23.4% in 5 minutes leaves (100 - 23.4) / 3.4 * 5 = 112.65 minutes, local clock H:MM.
+{
+  const projected = /empty ~(\d{1,2}):(\d{2})/.exec(r.stdout.replace(/\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\/g, ""));
+  const wanted = new Date(burnStart + 112.65 * 60000);
+  const wantedMinutes = wanted.getHours() * 60 + wanted.getMinutes();
+  const off = projected ? (((Number(projected[1]) * 60 + Number(projected[2]) - wantedMinutes) % 1440) + 1440) % 1440 : NaN;
+  ok(off <= 2 || off >= 1438, "burn: empty-at projection", "printed " + (projected ? projected[0] : "no time after 'empty ~'") + ", wanted about " + wanted.getHours() + ":" + String(wanted.getMinutes()).padStart(2, "0"));
+}
 ok(r.stdout.includes("claudectl://tip/burn+"), "burn: tooltip prose");
 const state = JSON.parse(fs.readFileSync(path.join(stateDir, sid + ".json"), "utf8"));
 ok(Array.isArray(state) && state.length === 2, "burn: history appended (2 samples)");
@@ -130,34 +153,48 @@ for (const garbage of ["{", "", "null", "[1,2", "\x00\x01"]) {
   );
 }
 
-// --- dashboard.json row 3 ------------------------------------------------------
-const dashEnv = { DASHBOARD_JSON: path.join(FIX, "dashboard-sample.json") };
+// --- dashboard.json (v2 atom manifest) ---------------------------------------------
+// A valid file is the whole bar: its rows and nothing else. Anything else (a v1 file,
+// a pre-atoms v2 file, a missing file, bad JSON) silently falls back to the default
+// manifest: the same number of lines as a run with no dashboard.json at all, exit 0.
+const dashEnv = { DASHBOARD_JSON: FIXTURE_MANIFEST };
+const bareText = (text) => text.replace(/\x1b\][^\x1b]*\x1b\\|\x1b\[[0-9;]*m/g, "");   // drop OSC 8 links and colors
 r = run(full, dashEnv);
 ok(r.status === 0, "dash: exit 0");
-ok(r.stdout.includes("🔥"), "dash: button glyph on row 3");
-ok(r.stdout.includes("📈"), "dash: second button glyph");
+ok(r.stdout.split("\n")[0].includes("🚀") && r.stdout.split("\n")[0].includes("📈"), "dash: v2 widgets on the first row");
 ok(
   r.stdout.includes(
-    "claudectl://tip/cache+hot+4:12+left/do/" +
-      encodeURIComponent("claudectl://open/C:/Users/jared"),
+    "\x1b]8;;claudectl://tip/cache+hot+4:12+left" +
+      (LINK === "other" ? "" : "/do/" + encodeURIComponent("claudectl://open/C:/Users/jared")) + "\x1b\\",
   ),
-  "dash: tip+do URI composition",
+  LINK === "other" ? "dash: no handler, so the action is dropped and the tip stays" : "dash: tip+do URI composition",
 );
-ok(r.stdout.includes("claudectl://tip/tokens+today+81k"), "dash: tooltip-only button URI");
-ok(r.stdout.split("\n").filter(Boolean).length === 3, "dash: exactly three rows");
+ok(r.stdout.includes("claudectl://tip/tokens+today+81k"), "dash: tooltip-only URI");
+ok(bareText(r.stdout.split("\n")[0]).includes("🚀 │ 📈"), "dash: item sep \"pipe\" between the two");
+const fixtureRows = JSON.parse(fs.readFileSync(FIXTURE_MANIFEST, "utf8")).rows.length;
+ok(r.stdout.split("\n").filter(Boolean).length === fixtureRows, "dash: the manifest is the whole bar (one line per row)");
 
-// flex spreads across COLUMNS when the terminal reports a width
-r = run(full, { ...dashEnv, COLUMNS: "80" });
-ok(r.status === 0 && /  {10,}/.test(r.stdout.split("\n")[2] || ""), "dash: flex gap widens under COLUMNS=80");
-
-// invalid file → silently no row 3
 const badPath = path.join(fakeHome, "bad.json");
-fs.writeFileSync(badPath, "{nope");
-r = run(full, { DASHBOARD_JSON: badPath });
-ok(r.status === 0 && !r.stdout.includes("🔥"), "dash-invalid: bad JSON silently skipped");
-fs.writeFileSync(badPath, JSON.stringify({ version: 2, row: [] }));
-r = run(full, { DASHBOARD_JSON: badPath });
-ok(r.status === 0 && r.stdout.split("\n").filter(Boolean).length === 2, "dash-invalid: wrong version skipped");
+const defaultLines = run(full, { DASHBOARD_JSON: path.join(fakeHome, "no-such.json") }).stdout.split("\n").filter(Boolean).length;  // the shipped default
+const oldShape = { version: 2, rows: [{ row: 1, separator: "space", budget: 40 }], widgets: [{ id: "x", row: 1, slot: 1, width: 2, label: "🚀" }] };
+const noWidth = { version: 2, rows: [{ budget: 20, items: [{ id: "x", atoms: [{ label: "🚀" }] }] }] };
+const fallbacks = [
+  ["v1 file", JSON.stringify({ version: 1, row: [{ type: "button", glyph: "🚀" }] })],
+  ["pre-atoms v2 file (widgets, row, slot)", JSON.stringify(oldShape)],
+  ["atom without a width", JSON.stringify(noWidth)],
+  ["bad JSON", "{nope"],
+  ["missing file", null],
+];
+for (const [name, body] of fallbacks) {
+  if (body === null) fs.rmSync(badPath, { force: true });
+  else fs.writeFileSync(badPath, body);
+  r = run(full, { DASHBOARD_JSON: badPath });
+  ok(
+    r.status === 0 && !r.stdout.includes("🚀") && r.stdout.includes("🏆") && r.stdout.split("\n").filter(Boolean).length === defaultLines,
+    `dash-fallback: ${name} renders the default bar`,
+    `status=${r.status} stdout=${JSON.stringify(r.stdout)}`,
+  );
+}
 
 // --- goal-state T0 segments ----------------------------------------------------
 // (possibility-space catalog §2/§3: churn, clock, spend rate, usable %, colored
@@ -279,7 +316,7 @@ for (const doneState of ["MERGED", "CLOSED"]) {
   ok(!r.stdout.includes("PR #12"), `pr-state: ${doneState} PR link hidden`);
   ok(!r.stdout.includes("🚦"), `pr-state: ${doneState} PR hides CI too`);
   // Absence checks pass vacuously if line 2 never rendered — pin that it did.
-  ok(r.stdout.includes("⑂"), `pr-state: ${doneState} line 2 still renders`);
+  ok(r.stdout.includes("⑂"), `pr-state: ${doneState} the branch row still renders`);
 }
 fs.writeFileSync(
   ciCacheFile,
@@ -290,7 +327,7 @@ ok(r.stdout.includes("PR #12"), "pr-state: OPEN PR link still shown");
 
 // Added-dirs chip.
 const dirsObj = JSON.parse(full);
-dirsObj.workspace.added_dirs = ["C:\\one", "C:\\two"];
+dirsObj.workspace.added_dirs = [localPath("C:\\one"), localPath("C:\\two")];
 r = run(JSON.stringify(dirsObj));
 ok(r.stdout.includes("📂+2"), "added-dirs: count chip");
 
@@ -316,7 +353,7 @@ ok(!r.stdout.includes("🐉"), "pet: hidden under CLAUDE_TUI_DASHBOARD_NO_PET");
 // + account chip + CI cache all emitting URIs at once.
 const denseObj = JSON.parse(full);
 denseObj.transcript_path = transcript;
-denseObj.workspace.added_dirs = ["C:\\one", "C:\\two"];
+denseObj.workspace.added_dirs = [localPath("C:\\one"), localPath("C:\\two")];
 r = run(JSON.stringify(denseObj), dashEnv);
 const uris = [...r.stdout.matchAll(/\x1b\]8;;([^\x07\x1b]*)/g)].map((m) => m[1]).filter(Boolean);
 ok(uris.length > 0, "uris: links present");
@@ -329,10 +366,21 @@ ok(
   uris.every((u) => [...u].every((ch) => ch.charCodeAt(0) >= 33 && ch.charCodeAt(0) <= 126)),
   "uris: printable ASCII only",
 );
+// Each printed link is one this platform can follow (statusline-contract.js isAllowedAction).
+const followable = {
+  windows: /^(?:claudectl:\/\/(?:open|copy|tip)\/|https:\/\/)/,
+  unix: /^(?:claudectl:\/\/(?:open|copy|tip)\/|https:\/\/)/,
+  other: /^(?:claudectl:\/\/tip\/(?!.*\/do\/)|file:\/\/\/|https:\/\/)/,
+}[LINK];
+ok(
+  uris.every((u) => followable.test(u)) && uris.some((u) => /\/open\/|^file:/.test(u)),
+  "uris: only links this platform can follow",
+  uris.filter((u) => !followable.test(u)).join(" | "),
+);
 
 // --- wrap up -------------------------------------------------------------------
 try {
   fs.rmSync(fakeHome, { recursive: true, force: true });
 } catch {}
-console.log(failures ? `\n${failures}/${checks} checks FAILED` : `\nall ${checks} checks passed`);
-process.exit(failures ? 1 : 0);
+console.log(failures ? `\n${LINK}: ${failures}/${checks} checks FAILED` : `\n${LINK}: all ${checks} checks passed`);
+finish(__filename, failures);
