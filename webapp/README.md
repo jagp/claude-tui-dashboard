@@ -33,7 +33,7 @@ where this README and the spec disagree, the spec wins.
 The webapp is **one public web page**, published by this project from its own
 domain. People who use the plugin open that page; they don't download, build or
 run anything. It works in a current browser on a computer, a tablet or a phone.
-(The address goes here when the page is online.)
+Its address is <https://claude-tui-dashboard.jagp.me/>.
 
 This folder is the page's source, for people working on the project. See
 [Work on the page](#work-on-the-page) and [Publish it](#publish-it).
@@ -65,15 +65,17 @@ loads one shared script,
 
 ## Publish it
 
-For the maintainer. The page and the plugin are released together, so the page
-is built again for each plugin release:
+For the maintainer. The page and the plugin are released together, and nothing
+needs doing by hand: Cloudflare Pages (project `claude-tui-dashboard`) is
+connected to this repository and publishes the page whenever `main` changes,
+which only a release does. It runs this command and serves `webapp/dist/`:
 
 ```bash
-node webapp/build.js --url https://bar.example.com/   # the site's address
+node webapp/build.js --url https://claude-tui-dashboard.jagp.me/
 ```
 
 This writes `webapp/dist/`: the page, the contract file, the fonts and their
-licenses. Everything in that folder goes to the web host. The page's title shows
+licenses. The page's title shows
 the plugin version it was built from. `--url` adds the page's address to its
 link-preview tags and changes nothing else; `--out <folder>` writes somewhere
 else.
